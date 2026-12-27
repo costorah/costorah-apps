@@ -266,7 +266,8 @@ The dashboard has the same on its **Undo** page.
   `0` turns undo off.
 
 **Not copied:** files that hold secrets by their name (`.env`, keys), files over 20 MB, folders that tools make again
-(`node_modules`, `target`, `dist`).
+(`node_modules`, `target`, `dist`). Because no copy of your keys is kept, Costorah asks before a command deletes or replaces a file
+with keys in it.
 
 **Outside the project** Costorah cannot look at everything. There it copies the files that a command, or a script it runs, calls by
 name, and up to 200 files of a folder it names: `sed -i ... ~/Documents/letter.txt` can be undone, a program that finds the letter

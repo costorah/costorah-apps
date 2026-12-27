@@ -1345,6 +1345,40 @@ fn away(commands: &[Vec<String>]) -> Option<&'static str> {
     })
 }
 
+/// `rm .env`, `echo A=1 > .env`, `cp .env.example .env`: a file with keys in it that is there now. The undo keeps no copy of
+/// such files, so they would be gone.
+fn secrets_lost(commands: &[Vec<String>], cmd: &str, cwd: &str) -> Option<&'static str> {
+    // `[ -f .env ] || cp .env.example .env`: only when there is none
+    static NONE: OnceLock<Regex> = OnceLock::new();
+    if cwd.is_empty() || !cmd.contains('.') || NONE.get_or_init(|| re(r"-[fesr]\s+['\x22]?\S*\.env\b[^\n]*\|\||(?:!|-not)\s*\(?\s*(?:-[fesr]|test-path)\s+(?:-\w+\s+)*['\x22]?\S*\.env\b|test\s+!\s+-[fes]")).is_match(cmd) {
+        return None;
+    }
+    let lost = |f: &str| {
+        !f.starts_with('-') && (is_secret_path(f) || f.contains(".env")) && !f.contains(".example") && !f.contains(".sample") && !f.contains(".template")
+            && resolve(f, cwd).is_some_and(|p| std::fs::metadata(&p).is_ok_and(|m| m.is_file() && m.len() > 0 && m.len() < 100_000) && std::fs::read_to_string(&p).is_ok_and(|t| !crate::keys::find(&t).is_empty()))
+    };
+    // `>> .env` adds a line
+    let adds = |f: &str| {
+        let f = f.rsplit('/').next().unwrap_or(f);
+        cmd.split(">>").skip(1).any(|r| r.trim_start_matches([' ', '"', '\'']).split([' ', '"', '\'', ';', '\n']).next().is_some_and(|w| w.ends_with(f)))
+    };
+    commands.iter().filter(|c| c.len() > 1).any(|c| {
+        let end = c.iter().position(|a| a == ">" || a == ">>" || a == "<").unwrap_or(c.len()).max(1);
+        let files: Vec<&String> = c[1..end].iter().filter(|a| !a.starts_with('-')).collect();
+        let into = c.windows(2).any(|w| w[0] == ">" && lost(&w[1]) && !adds(&w[1]));
+        into || match c[0].to_ascii_lowercase().as_str() {
+            "set-content" | "out-file" | "clear-content" | "clc" => !cmd.to_ascii_lowercase().contains("-append") && files.first().is_some_and(|f| lost(f)),
+            "rm" | "unlink" | "shred" | "truncate" | "del" | "remove-item" | "ri" => files.iter().any(|f| lost(f)),
+            // (moved inside the project it is still there)
+            "mv" | "move" | "move-item" => files.last().is_some_and(|f| lost(f)),
+            "cp" | "install" | "copy" | "copy-item" => files.len() > 1 && !c.iter().any(|a| a == "-n" || a == "--no-clobber" || a == "-i" || a == "--update=none") && files.last().is_some_and(|f| lost(f)),
+            "tee" => !c.iter().any(|a| a == "-a" || a == "--append") && files.iter().any(|f| lost(f)),
+            _ => false,
+        }
+    })
+    .then_some("deletes or replaces a file with your keys (.env), of which undo keeps no copy")
+}
+
 /// `ls ~/Documents | while read -r n; do rm ~/Documents/"$n"; done`: files of the person whose names nobody can see here, so
 /// that they are not kept for the undo either.
 fn unseen(commands: &[Vec<String>], cwd: &str) -> Option<&'static str> {
@@ -2204,6 +2238,10 @@ fn assess_shell(cmd: &str, p: &Protected, cwd: &str, windows: bool, depth: u8) -
         a.effect_at_least(Effect::WriteIrreversible);
         a.raise(Verdict::Ask, why);
     }
+    if let Some(why) = secrets_lost(&clear.commands, cmd, cwd).or_else(|| windows.then(|| secrets_lost(&crate::clear_win::read(&windows_normalize(cmd)).commands, cmd, cwd)).flatten()) {
+        a.effect_at_least(Effect::WriteIrreversible);
+        a.raise(Verdict::Ask, why);
+    }
     if over_disk(&clear.commands, cmd) {
         a.effect_at_least(Effect::WriteIrreversible);
         a.raise(Verdict::Deny, "overwrites a disk device");
@@ -2884,6 +2922,22 @@ mod tests {
 
     fn ps(c: &str) -> Assessment {
         assess("PowerShell", &json!({ "command": c }), &Protected { state_dir: r"C:\Users\k\AppData\Local\Costorah".into() })
+    }
+
+    #[test]
+    #[cfg(unix)]
+    fn keys_that_undo_does_not_keep() {
+        let t = tempfile::tempdir().unwrap();
+        let w = t.path().to_string_lossy().into_owned();
+        std::fs::write(t.path().join(".env"), "API_KEY=Zq7Lw2Xn9Rk4Tb6Vm3Hs8Pd5Yc1Gf0Ja\n").unwrap();
+        std::fs::write(t.path().join(".env.local"), "PORT=3000\n").unwrap();
+        let f = |c: &str| secrets_lost(&crate::clear::read_in(c, &w).commands, c, &w).is_some();
+        for c in ["rm .env", "echo A=1 > .env", "cp .env.example .env", "mv x .env", "truncate -s0 .env", "echo a | tee .env", "rm -f ./.env"] {
+            assert!(f(c), "{c}");
+        }
+        for c in ["cat .env", "echo A=1 >> .env", "cp .env .env.bak", "rm .env.local", "rm .env.test", "echo a | tee -a .env", "cp .env.example .env.new", "cp -n .env.example .env", "[ -f .env ] || cp .env.example .env", "if [ ! -f .env ]; then cp .env.example .env; fi"] {
+            assert!(!f(c), "{c}");
+        }
     }
 
     #[test]
