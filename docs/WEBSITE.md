@@ -81,5 +81,5 @@ changes, update the pages in the same pull request.
 With every new version, search `site/` and the README for the old version number (now `0.1.3`).
 
 With every release, or when an audit finding is fixed, also check: the version on Home, Install, Docs and Security; the numbers
-and lists on Security, Home and Docs (they come from `security/PRE_BETA_SECURITY_AUDIT.md`); and the README's Security and Update
+and lists on Security, Home and Docs (the detailed reports are kept outside this repository); and the README's Security and Update
 sections.

@@ -41,7 +41,7 @@
 
 <main id="main">
   <section class="wrap page-hero">
-    <p class="pill"><span class="dot" aria-hidden="true"></span>Security · v0.1.3 · 26 December 2026</p>
+    <p class="pill"><span class="dot" aria-hidden="true"></span>Security · v0.1.3 · 27 December 2026</p>
     <h1>We attacked it ourselves. Then we fixed what we found.</h1>
     <p class="lead">Before inviting more people, we audited Costorah Personal in eight stages. This page says what we tested, what we fixed and what code cannot close. It was our own audit; nobody outside the project has reviewed it yet.</p>
   </section>
@@ -67,6 +67,29 @@
         <li>If you use the hard lock on Ubuntu, run <code>aineb-agent hardlock enable</code> again.</li>
         <li>Finish with <code>aineb-agent doctor</code>. Your rules, log and settings are kept.</li>
       </ol>
+    </div>
+  </section>
+
+  <section class="wrap block-title" id="known">
+    <h2 class="section-title">Known issues in v0.1.3</h2>
+    <p class="muted">We keep testing after a release. These are the latest weaknesses we found in v0.1.3. They are repaired in the code and will come with the next version; there is no date yet.</p>
+  </section>
+  <section class="wrap grid g3">
+    <div class="card"><h3>Deletes written in another way</h3><p class="muted">Deleting your home folder or a system folder is blocked. But some unusual ways of writing a command that deletes a project folder run without a question.</p></div>
+    <div class="card"><h3>No way back</h3><p class="muted">v0.1.3 can stop a command, but it can't bring files back when a program or script deletes them. The next version keeps copies and can undo it.</p></div>
+    <div class="card"><h3>A second try</h3><p class="muted">When you refuse a step, an agent may reach the same files or the same site in another way. v0.1.3 does not always notice that it is the same thing.</p></div>
+    <div class="card"><h3>Your own papers</h3><p class="muted">v0.1.3 looks for keys and passwords in what leaves your computer. It does not ask about documents or photos without a key in them.</p></div>
+    <div class="card"><h3>Costorah's own files</h3><p class="muted">Direct attempts to stop or change Costorah are refused. Some indirect ways to move or replace its folder are not.</p></div>
+    <div class="card"><h3>Commands on Windows</h3><p class="muted">Some ways of starting a program on Windows are read only in part, so a risky step inside may not lead to a question.</p></div>
+  </section>
+  <section class="wrap block">
+    <div class="card lime">
+      <h2>Until the next version is out</h2>
+      <ul class="list">
+        <li>Commit your work often and keep a backup, so a deleted file is not lost</li>
+        <li>Leave your agent's own permission questions on</li>
+        <li>Start your agent with <code>aineb-run</code> for work that matters: inside the hard lock it can't change files outside your project</li>
+      </ul>
     </div>
   </section>
 
@@ -218,7 +241,7 @@
 
   <section class="wrap block-title" id="fixed-012">
     <h2 class="section-title">Fixed in v0.1.2</h2>
-    <p class="muted">33 more fixes. These are the ones you will notice. The <a href="https://github.com/muhammedimrans/Costorah_Personal/blob/main/security/VULNERABILITY_REGISTER.md">full list</a> has every finding with its status.</p>
+    <p class="muted">33 more fixes. These are the ones you will notice.</p>
   </section>
   <section class="wrap grid g3">
     <div class="card"><h3>Projects that switch hooks off</h3><p class="muted"><code>claude -p</code> in a folder Claude Code did not know could run without Costorah. <code>aineb-agent managed-hooks enable</code> now saves the hooks where no project can switch them off. (<span class="nb">CP-02</span>)</p></div>
@@ -234,7 +257,7 @@
 
   <section class="wrap block-title" id="limits">
     <h2 class="section-title">What code can't fully close</h2>
-    <p class="muted">These stay true in v0.1.3, the current version.</p>
+    <p class="muted">These stay true in v0.1.3, the current version, and in the next one.</p>
   </section>
   <section class="wrap grid g4">
     <div class="card"><h3>New disguises</h3><p class="muted">The checks know many tricks, but never all of them. One example: a compiled program that runs whatever is typed into it. The hard lock is the stronger control.</p></div>
@@ -268,8 +291,8 @@
 
   <section class="wrap grid g2">
     <div class="card">
-      <h2>Read the full reports</h2>
-      <p class="links"><a href="https://github.com/muhammedimrans/Costorah_Personal/blob/main/security/PRE_BETA_SECURITY_AUDIT.md">Final report</a><a href="https://github.com/muhammedimrans/Costorah_Personal/blob/main/security/SECURITY_TEST_RESULTS.md">Every test and result</a><a href="https://github.com/muhammedimrans/Costorah_Personal/blob/main/security/DATA_LEAKAGE_ASSESSMENT.md">Data leaks</a><a href="https://github.com/muhammedimrans/Costorah_Personal/blob/main/security/OS_ENFORCEMENT_ASSESSMENT.md">Hard lock</a></p>
+      <h2>About these results</h2>
+      <p class="muted">This page is the summary of our own tests. We keep the detailed reports to ourselves, because they show step by step how to get around older versions. What Costorah defends against, and what it does not, is in the <a href="https://github.com/muhammedimrans/Costorah_Personal/blob/main/docs/THREAT_MODEL.md">threat model</a>.</p>
       <p class="muted">No test can show that a program is secure. Costorah lowers the risk; it does not remove it.</p>
     </div>
     <div class="card dark">
