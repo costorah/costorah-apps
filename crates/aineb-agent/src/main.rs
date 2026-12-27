@@ -37,6 +37,7 @@ mod origins;
 mod papers;
 mod pinned;
 mod planted;
+mod rare;
 mod policy;
 mod rules;
 mod seatbelt;

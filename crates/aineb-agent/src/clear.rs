@@ -1547,6 +1547,10 @@ fn prints(name: &str, args: &[String], stdin: Option<String>, file: impl Fn(&str
                 return None; // see `program`
             }
             let (mut out, mut text) = (String::new(), String::new());
+            // the text is used again as long as there are words left: `printf '%s\n' a b`
+            let holes = f.matches("%s").count() + f.matches("%b").count() + f.matches("%d").count() + f.matches("%q").count();
+            let again = if holes > 0 { rest.len().div_ceil(holes).clamp(1, 200) } else { 1 };
+            let f = f.repeat(again);
             let mut it = f.chars().peekable();
             while let Some(c) = it.next() {
                 if c == '%' && it.peek().is_some_and(|x| "sbdq".contains(*x)) {

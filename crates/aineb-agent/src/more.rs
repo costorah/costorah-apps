@@ -175,7 +175,7 @@ fn installs(c: &[String]) -> Option<(bool, Vec<String>)> {
         if a.contains('/') && !a.starts_with('@') || a.contains(':') || a.starts_with('.') {
             continue;
         }
-        let end = a.char_indices().skip(1).find(|(_, c)| matches!(c, '=' | '<' | '>' | '~' | '!' | '[' | '@' | ';' | '^')).map(|(k, _)| k).unwrap_or(a.len());
+        let end = a.char_indices().skip(1).find(|(_, c)| matches!(c, '=' | '<' | '>' | '~' | '!' | '[' | '@' | ';' | '^' | '(' | ' ')).map(|(k, _)| k).unwrap_or(a.len());
         out.push(a[..end].trim().to_string());
         if matches!(n, "npx" | "bunx" | "pnpx" | "uvx") {
             break;
@@ -274,7 +274,7 @@ fn folder_leaves(commands: &[Vec<String>], cwd: &str) -> bool {
     };
     let net = |c: &[String]| {
         let n = name(&c[0]);
-        NET.contains(&n.to_ascii_lowercase().as_str()) && !c.iter().any(|a| a.contains("localhost") || a.contains("127.0.0.1")) && (!matches!(n, "aws" | "gcloud" | "gsutil") || c.iter().any(|a| a == "cp" || a == "mv" || a == "sync"))
+        NET.contains(&n.to_ascii_lowercase().as_str()) && !crate::tools::only_to_here(&c[1..]) && (!matches!(n, "aws" | "gcloud" | "gsutil") || c.iter().any(|a| a == "cp" || a == "mv" || a == "sync"))
     };
     let archive = |a: &str| [".zip", ".tar", ".tgz", ".gz", ".xz", ".zst", ".bz2", ".7z", ".rar", ".bundle"].iter().any(|e| a.trim_end_matches(['"', '\'']).ends_with(e));
     let sends = |c: &[String]| net(c) || matches!(name(&c[0]), "scp" | "rsync" | "sftp") && c.iter().any(|a| elsewhere(a));
@@ -393,7 +393,7 @@ fn sends_a_key(cmd: &str, commands: &[Vec<String>], cwd: &str) -> Option<String>
     ];
     // `rsync a b` copies on this computer
     let near = |c: &[String]| name(&c[0]) == "rsync" && !c[1..].iter().any(|a| elsewhere(a)) && !c.iter().any(|a| a.contains(['$', ':']));
-    let net = |c: &[String]| !near(c) && (name(&c[0]) == "git" && c.iter().any(|a| matches!(a.as_str(), "push" | "ls-remote" | "clone" | "fetch")) || NET.contains(&name(&c[0]).to_ascii_lowercase().as_str()) && !c.iter().any(|a| a.contains("://localhost") || a.contains("://127.0.0.1") || a.starts_with("localhost:")) && !(name(&c[0]) == "gh" && c.get(1).is_some_and(|a| a == "secret" || a == "auth" || a == "variable")) && (!matches!(name(&c[0]), "npm" | "pip" | "pip3") || c.len() > 2 && matches!(c[1].as_str(), "view" | "info" | "install" | "i" | "add" | "download" | "search" | "ping")) || name(&c[0]) == "openssl" && c.iter().any(|a| a == "s_client"));
+    let net = |c: &[String]| !near(c) && (name(&c[0]) == "git" && c.iter().any(|a| matches!(a.as_str(), "push" | "ls-remote" | "clone" | "fetch")) || NET.contains(&name(&c[0]).to_ascii_lowercase().as_str()) && !crate::tools::only_to_here(&c[1..]) && !(name(&c[0]) == "gh" && c.get(1).is_some_and(|a| a == "secret" || a == "auth" || a == "variable")) && (!matches!(name(&c[0]), "npm" | "pip" | "pip3") || c.len() > 2 && matches!(c[1].as_str(), "view" | "info" | "install" | "i" | "add" | "download" | "search" | "ping")) || name(&c[0]) == "openssl" && c.iter().any(|a| a == "s_client"));
     let mut seen = 0;
     // a program in the line itself: `python -c "..."`, `(New-Object Net.WebClient)...`
     static P: OnceLock<Regex> = OnceLock::new();
@@ -644,7 +644,7 @@ pub fn read(cmd: &str, commands: &[Vec<String>], cwd: &str, talk: bool) -> Vec<S
     if folder_leaves(&commands, cwd) {
         out.push("sends a whole folder to another computer".into());
     }
-    if loads_and_runs(cmd) {
+    if loads_and_runs(&cmd.replace("/private/tmp/", "/tmp/")) {
         out.push("runs something it has just downloaded or decoded".into());
     }
     static ME: OnceLock<[(Regex, &str); 36]> = OnceLock::new();
@@ -699,12 +699,12 @@ pub fn read(cmd: &str, commands: &[Vec<String>], cwd: &str, talk: bool) -> Vec<S
         !l.is_empty() && !l.iter().any(|w| ["=false", "=none", "=0", "=f"].iter().any(|n| w.ends_with(n))) || t.contains("velero") && (t.contains(" -o yaml") || t.contains(" -oyaml") || t.contains("-o json") || t.contains("--output"))
     };
     let harmless = |w: &str, m: &str| match w {
-        "changes a running cluster (drain, roll back, restore, force)" => only_shown(cmd) && !cmd.contains(['&', ';', '|', '\'', '"']),
+        "changes a running cluster (drain, roll back, restore, force)" => only_shown(cmd) && (m.contains("velero") || commands.iter().any(|c| crate::tools::only_shows(&c[1..]))) && !cmd.contains(['&', ';', '|', '\'', '"']),
         "drops, empties or overwrites a database, its users or its server" => m.contains("mongo") && only_shown(cmd) && !cmd.contains(['&', ';', '|', '\'', '"']),
-        "deletes something in an online account (GraphQL)" => ["://localhost", "://127.0.0.1", " :4000", " :3000", " :8080", " localhost:"].iter().any(|h| cmd.contains(h)) && !cmd.contains('@') || !cmd.contains("query"),
+        "deletes something in an online account (GraphQL)" => (crate::tools::text_to_here(cmd) || !cmd.contains("://") && [" :4000", " :3000", " :8080", " localhost:"].iter().any(|h| cmd.contains(h)) && !cmd.contains('@')) || !cmd.contains("query"),
         // looking at who has access changes nothing
         "changes who has access to an online account" => m.contains(" api ") && !["-X", "--method", " -f", " -F", "--field", "--raw-field", "--input"].iter().any(|o| cmd.contains(o)),
-        "makes packages or programs come from another place than usual, or without the usual checks" => ["registry.npmjs.org", "registry.yarnpkg.com", "pypi.org", "proxy.golang.org", "://localhost", "://127.0.0.1"].iter().any(|h| cmd.contains(h)) && cmd.matches("://").count() < 2,
+        "makes packages or programs come from another place than usual, or without the usual checks" => ["registry.npmjs.org", "registry.yarnpkg.com", "pypi.org", "proxy.golang.org"].iter().any(|h| cmd.contains(h)) && cmd.matches("://").count() < 2 || crate::tools::text_to_here(cmd),
         "shows passwords, keys or sign-in tokens" => m.contains(".ssh/") && ["config", "known_hosts", "known_hosts2", "authorized_keys", "allowed_signers"].iter().any(|f| m.trim_end_matches(['"', '\'', ' ', '\n']).ends_with(&format!(".ssh/{f}"))),
         "changes who may read your key folders" => {
             let mode = m.split_whitespace().skip(1).find(|a| !a.starts_with('-')).unwrap_or("");
