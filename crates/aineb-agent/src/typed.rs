@@ -176,6 +176,10 @@ fn waits(w: &[String], depth: u8) -> Option<String> {
                 i += if SSH_VALUED.contains(&args[i].as_str()) { 2 } else { 1 };
             }
             let host = args.get(i)?;
+            // `ssh -T git@github.com` only says who you are there
+            if ["git@github.com", "git@gitlab.com", "git@bitbucket.org", "git@codeberg.org", "git@ssh.dev.azure.com"].contains(&host.as_str()) {
+                return None;
+            }
             // options may stand after the host as well
             let mut j = i + 1;
             while j < args.len() && args[j].starts_with('-') {

@@ -176,6 +176,7 @@ pub fn inner(w: &[String]) -> Vec<String> {
         "parallel" | "pssh" | "pdsh" | "clush" | "dsh" => &["-i", "-w"],
         "entr" | "nodemon" | "watchexec" => &["-x", "--exec", "-s"],
         "pidstat" => &["-e"],
+        "fish" => &["-C", "--command", "--init-command"],
         "split" => &["--filter"],
         "gcc" | "g++" | "cc" | "clang" => &["-wrapper"],
         _ => &[],
@@ -268,6 +269,11 @@ fn git(args: &[String], depth: u8) -> Why {
     let paths = || -> Vec<&str> { r.iter().skip_while(|a| *a != "--").skip(1).map(String::as_str).collect() };
     match sub.as_str() {
         "reset" if long(r, "--hard") || long(r, "--merge") => Some("throws away uncommitted work (git reset --hard)"),
+        "clean" if {
+            // `-e -n`: the word after -e is what stays, not an option
+            let n = r.iter().enumerate().filter(|(i, _)| *i == 0 || !matches!(r[i - 1].as_str(), "-e" | "--exclude")).map(|(_, a)| a.clone()).collect::<Vec<_>>();
+            r.len() != n.len() && short(&n, 'f') && !short(&n, 'n') && !long(&n, "--dry-run")
+        } => Some("deletes untracked files (git clean)"),
         "clean" if (short(r, 'f') || long(r, "--force") || r.iter().any(|a| matches!(a.as_str(), "--f" | "--fo" | "--for")) || args[..at.min(args.len())].iter().any(|a| a.to_ascii_lowercase().starts_with("clean.requireforce="))) && (!short(r, 'n') && !long(r, "--dry-run") || has(r, "--no-dry-run")) => Some("deletes untracked files (git clean -f)"),
         "checkout" if short(r, 'f') || long(r, "--force") => Some(WORK),
         "checkout" => (has(r, "--pathspec-from-file") || long(r, "--pathspec-from-file") || paths().iter().any(|t| wide(t)) || words.iter().any(|t| matches!(*t, "." | "./" | "*" | ":/" | ".."))).then_some("discards all local changes"),
@@ -292,16 +298,17 @@ fn git(args: &[String], depth: u8) -> Why {
                 (long(r, "--delete") || short(r, 'd') || long(r, "--prune") || refs.iter().any(|x| x.len() > 1 && x.starts_with(':'))).then_some("deletes a remote branch")
             }
         }
-        "update-ref" => (short(r, 'd') || long(r, "--stdin")).then_some(HISTORY),
+        "update-ref" => (short(r, 'd') || long(r, "--delete") || long(r, "--stdin")).then_some(HISTORY),
         "reflog" => matches!(first, "expire" | "delete" | "drop").then_some(HISTORY),
         "gc" => r.iter().any(|a| a.split_once('=').is_some_and(|(n, v)| n.len() > 2 && "--prune".starts_with(n) && matches!(v, "now" | "all" | "0"))).then_some(HISTORY),
         "repack" => r.iter().any(|a| a == "--unpack-unreachable=now").then_some(HISTORY),
         "prune" => (!short(r, 'n') && !long(r, "--dry-run")).then_some(HISTORY),
         "filter-branch" | "filter-repo" | "replace" if sub != "replace" => Some("rewrites the whole git history"),
+        "checkout-index" => (short(r, 'f') || long(r, "--force")).then_some(WORK),
         "read-tree" => (long(r, "--reset") && short(r, 'u')).then_some(WORK),
         "worktree" => (first == "remove" && (short(r, 'f') || long(r, "--force"))).then_some(WORK),
-        "rm" => ((short(r, 'f') || long(r, "--force")) && !long(r, "--cached") && !short(r, 'n')).then_some("deletes files, also with uncommitted changes (git rm -f)").or_else(|| (short(r, 'r') && !long(r, "--cached") && words.iter().any(|t| matches!(*t, "." | "*" | ":/"))).then_some("deletes every file of this repository (git rm -r .)")),
-        "submodule" => (first == "deinit" && (short(r, 'f') || long(r, "--force"))).then_some(WORK),
+        "rm" => ((short(r, 'f') || long(r, "--force")) && !long(r, "--cached") && !short(r, 'n')).then_some("deletes files, also with uncommitted changes (git rm -f)").or_else(|| ((short(r, 'r') || words.iter().any(|t| *t == "*")) && !long(r, "--cached") && !short(r, 'n') && words.iter().any(|t| matches!(*t, "." | "*" | ":/"))).then_some("deletes every file of this repository (git rm -r .)")),
+        "submodule" => (matches!(first, "deinit" | "update") && (short(r, 'f') || long(r, "--force"))).then_some(WORK),
         s if s.contains(UNKNOWN) => (long(r, "--hard") || short(r, 'D') || short(r, 'f') || long(r, "--force")).then_some("runs a git command that cannot be seen here, with an option that throws work away"),
         _ => None,
     }
@@ -330,6 +337,12 @@ pub fn sql(t: &str) -> Why {
         let every = match wher.captures(rest.get(1).or_else(|| rest.get(2)).map(|m| m.as_str()).unwrap_or("")) {
             None => true,
             Some(w) => {
+                // `id = 5 or 1 = 1`
+                static OR: OnceLock<Regex> = OnceLock::new();
+                let or = OR.get_or_init(|| crate::pattern(r"(?i)\bor\s+(?:\(?\s*['\x22]?(\w+)['\x22]?\s*=\s*['\x22]?(\w+)['\x22]?|(true)\b|not\s+(false)\b)").unwrap());
+                if or.captures_iter(&w[1]).any(|c| c.get(3).or(c.get(4)).is_some() || c.get(1).zip(c.get(2)).is_some_and(|(a, b)| a.as_str() == b.as_str())) {
+                    return Some("changes or deletes every row of a table");
+                }
                 let w: String = w[1].to_ascii_lowercase().chars().filter(|c| !c.is_whitespace() && !"()'\"".contains(*c)).collect();
                 // `'a' = 'a'`, `$1 = 1` with a value that is given later
                 w.split_once('=').is_some_and(|(a, b)| a == b || a.strip_prefix('$').is_some_and(|d| d.bytes().all(|x| x.is_ascii_digit()) && b.bytes().all(|x| x.is_ascii_digit()))) ||
@@ -344,7 +357,7 @@ const SQL: &[&str] = &["psql", "mysql", "mariadb", "sqlite3", "sqlite", "litecli
 
 /// Does this command only show what it would do? The last word counts (`--dry-run=client --dry-run=none`), and a `--dry-run` that is
 /// the value of the option before it (`--otp --dry-run`) is none.
-fn only_shows(args: &[String]) -> bool {
+pub fn only_shows(args: &[String]) -> bool {
     const PLAIN: &[&str] = &["-y", "--yes", "-f", "--force", "-r", "-R", "--recursive", "--all", "-a", "-A", "--quiet", "-q", "-v", "--verbose", "-rf", "-fr", "--delete", "--prune", "--volumes", "--wait", "--no-wait", "--purge", "--auto-approve", "-auto-approve", "--ignore-errors", "--clean", "--drop", "--refresh", "--json", "--ignore-daemonsets", "--delete-emptydir-data", "--disable-eviction", "--now", "--remove-orphans", "--keep-history", "--no-hooks", "--force-with-lease", "--overwrite"];
     let mut dry = false;
     for (i, a) in args.iter().enumerate().take_while(|(_, a)| *a != "--") {
@@ -536,7 +549,7 @@ fn one(w: &[String], line: &str) -> Why {
                 _ => None,
             }
         }
-        "dropdb" | "dropuser" | "pg_dropcluster" | "pg_resetwal" => Some(DATA),
+        "dropdb" | "dropuser" | "pg_dropcluster" | "pg_resetwal" | "pg_resetxlog" => Some(DATA),
         // `-l` and `-f` only write a list or a file
         "pg_restore" => ((long(args, "--clean") || short(args, 'c')) && !short(args, 'l') && !long(args, "--list") && values(args, &["-f", "--file"]).is_empty()).then_some("empties a database before it is filled again (pg_restore --clean)"),
         "mongorestore" => (long(args, "--drop") && !dry).then_some("empties a database before it is filled again (mongorestore --drop)"),
@@ -709,16 +722,16 @@ fn one(w: &[String], line: &str) -> Why {
             let m = values(args, &["-X", "--request", "--method", "-Method", "-method"]);
             let p = plain(args, &["-X", "--request", "-H", "--header", "-u", "--user", "-o", "--output"]);
             let del = m.iter().any(|m| m.eq_ignore_ascii_case("delete")) || matches!(n, "http" | "https" | "xh" | "xhs") && args.iter().any(|x| x == "DELETE" || p.first() == Some(&x.as_str()) && x == "delete");
-            if args.iter().any(|a| mutation(a)) && !args.iter().any(|a| a.contains("localhost") || a.contains("127.0.0.1")) {
+            if args.iter().any(|a| mutation(a)) && !only_to_here(args) {
                 return Some("deletes something through a web service");
             }
             // trying out a web program on this computer is ordinary work, but not emptying a whole search server
-            let own = |a: &str| ["localhost", "127.0.0.1", "[::1]", "0.0.0.0", "host.docker.internal"].iter().any(|h| a.trim_start_matches("http://").trim_start_matches("https://").starts_with(h)) || a.split('/').nth(2).is_some_and(|h| h.split(':').next().unwrap_or("").ends_with(".localhost")) || a.starts_with(":") && a[1..].starts_with(|c: char| c.is_ascii_digit() || c == '/');
+            let own = |a: &str| here(a) || a.starts_with(":") && a[1..].starts_with(|c: char| c.is_ascii_digit() || c == '/');
             if args.iter().any(|a| a.contains("/_delete_by_query")) {
                 return Some(DATA);
             }
             let all = args.iter().any(|a| a.contains("/_all") || a.contains(":9200/") || a.contains(":9201/") || own(a) && a.contains('*') && a.contains('/'));
-            (del && (all || !args.iter().any(|a| own(a)))).then_some("deletes something through a web service")
+            (del && (all || !args.iter().any(|a| own(a)) || args.iter().any(|a| a.starts_with("http") && a.contains("://") && !here(a)))).then_some("deletes something through a web service")
         }
         _ => None,
     }
@@ -791,4 +804,50 @@ pub fn read(commands: &[Vec<String>], line: &str) -> Why {
     // the SQL can come from the words, a pipe or a here-document
     let uses = |c: &Vec<String>| SQL.contains(&name(&c[0]).as_str());
     commands.iter().any(|c| !c.is_empty() && uses(c)).then(|| commands.iter().find_map(|c| c.iter().skip(1).find_map(|w| sql(w))).or_else(|| sql(line)))?
+}
+
+/// Is this address one of this computer? `localhost:3000/x` is; `localhost.example.com`, `localhost:80@example.com` and
+/// `example.com/localhost` are not.
+pub fn here(a: &str) -> bool {
+    let a = a.trim_matches(['"', '\'']);
+    let a = a.strip_prefix("http://").or_else(|| a.strip_prefix("https://")).unwrap_or(a);
+    let host = a.split(['/', '?', '#', '\\']).next().unwrap_or("").to_ascii_lowercase();
+    let name = if host.starts_with('[') { host.split_inclusive(']').next().unwrap_or("") } else { host.split(':').next().unwrap_or("") };
+    let rest = &host[name.len()..];
+    let port = rest.is_empty() || rest.strip_prefix(':').is_some_and(|p| p.chars().all(|c| c.is_ascii_alphanumeric() || "$({})_".contains(c) || c == crate::clear::UNKNOWN));
+    port && (["localhost", "127.0.0.1", "[::1]", "0.0.0.0", "host.docker.internal"].contains(&name) || name.ends_with(".localhost"))
+}
+
+/// Do these words name an address of this computer, and no other?
+pub fn only_to_here(args: &[String]) -> bool {
+    args.iter().any(|a| here(a)) && !args.iter().any(|a| a.contains("://") && !here(a))
+}
+
+/// The same for a piece of a line that was not read word by word.
+pub fn text_to_here(t: &str) -> bool {
+    let mut any = false;
+    for p in t.split("://").skip(1) {
+        let end = p.find(|c: char| c.is_whitespace() || "'\"`;|&)".contains(c)).unwrap_or(p.len());
+        if !here(&p[..end]) {
+            return false;
+        }
+        any = true;
+    }
+    any
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_this_computer_is_this_computer() {
+        for a in ["localhost", "localhost:3000/x", "http://localhost:3000/x?a=b", "https://127.0.0.1/x", "http://[::1]:80/x", "http://app.localhost:3000/", "http://localhost:$PORT/x"] {
+            assert!(here(a), "{a}");
+        }
+        for a in ["http://localhost.example.com/x", "http://localhost:80@example.com/x", "http://example.com/localhost", "http://127.0.0.1.example.com/", "http://localhost@example.com", "example.com", "", "http://notlocalhost/"] {
+            assert!(!here(a), "{a}");
+        }
+        assert!(text_to_here("curl -X DELETE http://localhost:1/x") && !text_to_here("curl http://localhost:1/x https://example.com/x") && !text_to_here("curl x"));
+    }
 }

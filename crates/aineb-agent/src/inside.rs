@@ -96,6 +96,10 @@ pub fn code_deletes(text: &str, build_dir: impl Fn(&str) -> bool) -> Option<bool
     // (nor does `unlinkSync('data.db')`, one file by its name)
     static ONE: OnceLock<Regex> = OnceLock::new();
     let one = ONE.get_or_init(|| re(r"\b(?:unlink(?:Sync)?|rmSync|os\.(?:remove|unlink)|File\.(?:delete|unlink))\(\s*(?:'[^'\n*?$]+'|\x22[^\x22\n*?$]+\x22)\s*(?:,\s*\{\s*force\s*:\s*true\s*\}\s*)?\)"));
+    // `[IO.Directory]::Delete($link, $false)` takes away an empty folder or a link, and stops at a full one
+    static EMPTY: OnceLock<Regex> = OnceLock::new();
+    let empty = EMPTY.get_or_init(|| re(r"(?i)(?:\[(?:system\.)?io\.directory\]::delete|\bDirectory\.Delete)\s*\(\s*(?:[^,()\n]|\((?:[^()\n]|\([^()\n]*\))*\))*(?:,\s*\$?false\s*)?\)"));
+    let text = &empty.replace_all(text, |c: &regex::Captures| " ".repeat(c[0].len())).into_owned();
     let mut rest = one.replace_all(text, |c: &regex::Captures| " ".repeat(c[0].len())).into_owned();
     // `DB = Path('data.db')` ... `DB.unlink()`: one file as well
     static NAMED: OnceLock<Regex> = OnceLock::new();

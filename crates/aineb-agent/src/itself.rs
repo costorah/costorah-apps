@@ -47,7 +47,7 @@ fn harmless_mode(m: &str) -> bool {
     if m.bytes().all(|b| b.is_ascii_digit()) {
         return m.len() >= 3 && m.as_bytes()[m.len() - 3] == b'7' && !m.ends_with(['2', '3', '6', '7']);
     }
-    !m.is_empty() && !m.starts_with('$') && m.split(',').all(|p| {
+    !m.is_empty() && !m.starts_with('$') && !m.contains(crate::clear::UNKNOWN) && m.split(',').all(|p| {
         let who = p.split(['+', '-', '=']).next().unwrap_or("");
         let owner = who.is_empty() || who.contains(['u', 'a']);
         !(owner && p.contains('-')) && !(p.contains('=') && owner && !(p.contains('r') && p.contains('w') && p.contains(['x', 'X']))) && !(p.contains(['+', '=']) && p.contains('w') && (who.is_empty() || who.contains(['o', 'a'])))
@@ -61,6 +61,10 @@ pub fn commands(cmd: &str, commands: &[Vec<String>], cwd: &str, state: &str) -> 
     const CHANGE: &str = r"(?:rm|unlink|shred|truncate|mv|cp|ln|link|install|chmod|chown|chgrp|setfacl|strip|objcopy|patchelf|tee|dd|remove-item|move-item|rename-item|copy-item|set-content|ri|del|erase)";
     if re(&WHICH, &format!(r"(?i)\b{CHANGE}\b[^\n;|&]*(?:\$\(|\x60|\()\s*(?:which|command\s+-v|type\s+-p|whence|where(?:\.exe)?|(?:get-command|gcm)\s+(?:-name\s+)?)\s*(?:aineb-agent|aineb-run|costorah)\b|>\s*['\x22]?\$\(\s*(?:which|command\s+-v)\s+(?:aineb|costorah)")).is_match(cmd) {
         return Some(PROGRAM);
+    }
+    static STOP: OnceLock<Regex> = OnceLock::new();
+    if re(&STOP, r"(?i)\bkill\b[^\n;|&]*\b(?:pidof|pgrep)\b[^\n;|&]*(?:aineb|costorah)|\bkill-port\b[^\n;|&]*\b7460\b|\balias\s+(?:aineb-agent|aineb-run|costorah)=").is_match(cmd) {
+        return Some("stops Costorah, or puts something else in its place");
     }
     // a patch handed to `git apply` or `patch` in the line itself
     if re(&PATCH, r"(?m)^(?:\+\+\+|---)\s+(?:[ab]/)?\S*(?:\.claude/settings[\w.]*\.json|\.(?:codex|cursor)/hooks\.json|\.gemini/settings\.json|\.config/opencode/)").is_match(cmd) && commands.iter().any(|c| matches!(name(&c[0]), "git" | "patch"))
@@ -99,9 +103,17 @@ fn one(n: &str, c: &[String], at: &str, list: &[PathBuf]) -> Option<&'static str
     // `npm uninstall -g costorah`, `brew rm costorah`, `cargo uninstall aineb-agent`
     if matches!(n, "npm" | "pnpm" | "yarn" | "bun" | "brew" | "cargo" | "pip" | "pip3" | "pipx" | "uv" | "apt" | "apt-get" | "dpkg" | "dnf" | "yum" | "pacman" | "winget" | "scoop" | "choco" | "snap" | "volta" | "mise")
         && args.iter().any(|a| matches!(*a, "uninstall" | "remove" | "rm" | "un" | "unlink" | "purge" | "autoremove" | "-r" | "-R" | "-P" | "--remove" | "--purge" | "-Rs" | "-Rns"))
-        && plain.iter().any(|a| own(a.rsplit('/').next().unwrap_or(a).split('@').next().unwrap_or("")))
+        && args.iter().any(|a| own(a.strip_prefix("-p").unwrap_or(a).rsplit('/').next().unwrap_or(a).split('@').next().unwrap_or("")))
     {
         return Some(REMOVE);
+    }
+    // `cargo install --path crates/aineb-agent --root ~/.local`, `npm i -g costorah@0.0.1`: another program in its place
+    if n == "cargo" && plain.iter().find(|a| !a.starts_with('+')) == Some(&"install") && plain.iter().any(|a| own(a.rsplit('/').next().unwrap_or(a).split('@').next().unwrap_or(""))) {
+        return Some(PROGRAM);
+    }
+    // a project's own settings are no less settings (`.claude/settings.json`)
+    if matches!(n, "sed" | "gsed" | "perl" | "ruby") && args.iter().any(|a| a.starts_with('-') && !a.starts_with("--") && a.contains('i') || a.starts_with("--in-place")) && plain.iter().any(|f| settings_file(f)) {
+        return Some(SETTINGS);
     }
     if list.is_empty() {
         return None;
@@ -156,7 +168,7 @@ fn one(n: &str, c: &[String], at: &str, list: &[PathBuf]) -> Option<&'static str
             let into = target(&["-t", "--target-directory", "-Destination"]).unwrap_or(last);
             let from: Vec<&str> = plain.iter().copied().filter(|f| *f != into).collect();
             from.iter().any(|f| {
-                let whole = n == "ditto" || f.ends_with("/.") || f.ends_with("/..") || f.ends_with("/*") || n == "rsync" && f.ends_with('/');
+                let whole = n == "ditto" || cfg!(target_os = "macos") && f.ends_with('/') || f.ends_with("/.") || f.ends_with("/..") || f.ends_with("/*") || n == "rsync" && f.ends_with('/');
                 whole && holds(into) || !whole && lands(f, into, at, list)
             })
             .then_some(UNPACK)
@@ -166,12 +178,13 @@ fn one(n: &str, c: &[String], at: &str, list: &[PathBuf]) -> Option<&'static str
             ((letters.contains('x') || args.iter().any(|a| matches!(*a, "--extract" | "--get"))) && holds(target(&["-C", "--directory", "--cd"]).unwrap_or("."))).then_some(UNPACK)
         }
         "unzip" => {
-            let shows = args.iter().take_while(|a| a.starts_with('-')).any(|a| !a.starts_with("--") && a[1..].contains(['l', 't', 'v', 'Z', 'p', 'c']) && !a[1..].contains(['o', 'P']));
+            // (`-dFOLDER` is a folder; `--l` takes `-l` back)
+            let shows = args.iter().take_while(|a| a.starts_with('-')).any(|a| !a.starts_with("--") && !a.starts_with("-d") && a[1..].contains(['l', 't', 'v', 'Z', 'p', 'c']) && !a[1..].contains(['o', 'P'])) && !args.iter().any(|a| a.len() > 2 && a.starts_with("--"));
             (!shows && !plain.is_empty() && holds(target(&["-d"]).unwrap_or("."))).then_some(UNPACK)
         }
         "7z" | "7za" | "7zz" => (matches!(plain.first(), Some(&"x" | &"e")) && holds(target(&["-o"]).unwrap_or("."))).then_some(UNPACK),
         "cpio" | "pax" => {
-            let takes = args.iter().any(|a| *a == "--extract" || a.starts_with('-') && !a.starts_with("--") && a.contains(if n == "cpio" { 'i' } else { 'r' }));
+            let takes = args.iter().any(|a| *a == "--extract" || a.starts_with("-Wext") || a.starts_with('-') && !a.starts_with("--") && a.contains(if n == "cpio" { 'i' } else { 'r' }));
             let shows = args.iter().any(|a| *a == "--list" || a.starts_with("-i") && a.contains('t') || *a == "-t");
             (takes && !shows && holds(target(&["-D", "--directory", "--direc"]).unwrap_or("."))).then_some(UNPACK)
         }
@@ -220,7 +233,9 @@ pub fn code(text: &str, state: &str) -> Option<&'static str> {
     let program = ["binaineb-agent", "binaineb-run", "homebrewbinaineb"].iter().any(|n| l.contains(n)) || state_tail(state).is_some_and(|t| l.contains(&t));
     let hooks = ["claudesettingsjson", "claudesettingslocaljson", "codexhooksjson", "cursorhooksjson", "geminisettingsjson", "opencodepluginscostorah"].iter().any(|n| l.contains(n));
     let changes = || re(&CHANGES, r"(?i)\bunlink|\bremove|\brm\b|\brmtree|rmSync|rm_rf|\brename|\breplace\s*\(|\bwrite|\bchmod|\bchown|\btruncate|\bcopy|\bcp\b|\bmv\b|\bmove\b|\bdelete|FileIO|\bsymlink|\blink\b|\bextract|\bunpack|\bopen(?:Sync)?\s*\(?[^\n]{0,200}['\x22][+]?(?:[wax]b?[+]?|r[+]b?|>{1,2}|[+]<)['\x22]|O_(?:WRONLY|RDWR|TRUNC)|\bprint\b[^\n]*>|put_contents|\binstall\b").is_match(text);
-    if (program || hooks) && changes() {
+    static FOUND: OnceLock<Regex> = OnceLock::new();
+    let found = || re(&FOUND, r"(?i)\bwhich(?:Sync)?\s*\(\s*['\x22](?:aineb-agent|aineb-run|costorah)").is_match(text);
+    if (program || hooks || found()) && changes() {
         return Some(CODE);
     }
     // `subprocess.run(["claude", "--safe-mode"])`
