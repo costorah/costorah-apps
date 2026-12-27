@@ -252,6 +252,7 @@ files. So Costorah looks at your project before and after each command of an age
 ```bash
 aineb-agent undo          # what commands deleted or changed in the last week
 aineb-agent undo 12       # put the files of number 12 back (asks you to type a number; an agent cannot do it)
+aineb-agent undo since 12 # put the project back as it was before number 12: that command and all after it
 ```
 
 The dashboard has the same on its **Undo** page.
@@ -260,14 +261,22 @@ The dashboard has the same on its **Undo** page.
   command of that conversation needs your OK.
 - A folder that the same conversation made itself in the last half hour, and that nobody touched since, can be deleted without a
   question. A folder that was moved or renamed is not a new one.
+- `undo since` takes a whole piece of work back. Files that only came to be since then stay; nothing is deleted.
 - Your present version is copied before anything is put back, so an undo can be undone.
 - A deleted `.git` folder comes back too.
-- The copies are in Costorah's own folder on this computer, for a week, up to 500 MB. Change that with `undo_mb` in `config.json`;
-  `0` turns undo off.
+- The copies are in Costorah's own folder on this computer. What was deleted or changed stays for a week, up to 500 MB. The files as
+  they are now take up to 500 MB more; beyond that, files over 256 KB get a second name on the disk instead of a copy: deleted ones
+  come back, ones that a program changes from inside do not (see large files). Change the 500 MB with `undo_mb` in `config.json`; `0`
+  turns undo off.
 
-**Not copied:** files that hold secrets by their name (`.env`, keys), files over 20 MB, folders that tools make again
+**Not copied:** files that hold secrets by their name (`.env`, keys), files over 2 GB, folders that tools make again
 (`node_modules`, `target`, `dist`). Because no copy of your keys is kept, Costorah asks before a command deletes or replaces a file
 with keys in it.
+
+**Large files** (20 MB to 2 GB) get no full copy at once, which would take too long. Costorah gives them a second name on the disk, so a
+deleted or replaced video comes back. A program that writes into the file itself changes both names. So a file up to 128 MB that nobody
+changed in the last minute is really copied as well, if there is time; otherwise the log says that there is no copy. Large files are
+held for two days, 4 GB at most, and not when a command had made them. The project must be on the same disk as Costorah's folder.
 
 **Outside the project** Costorah cannot look at everything. There it copies the files that a command, or a script it runs, calls by
 name, and up to 200 files of a folder it names: `sed -i ... ~/Documents/letter.txt` can be undone, a program that finds the letter

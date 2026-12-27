@@ -17,8 +17,18 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 /// More files than this in one project, and only the first ones are looked at.
 const MOST_FILES: usize = 30_000;
-/// A larger file is not copied.
+/// A larger file gets no copy by its content, but a second name (a hard link), which takes no time and no space.
 const LARGEST: u64 = 20 * 1024 * 1024;
+/// The largest that gets a second name, and what all of them may hold back from the disk once they are deleted, and how long.
+const LINKED: u64 = 2 * 1024 * 1024 * 1024;
+const LINKED_ALL: u64 = 4 * 1024 * 1024 * 1024;
+const LINKED_KEEP: u64 = 2 * 86400;
+/// A second name does not help when a program writes into the file. So up to this size there is a real copy as well, if the
+/// file was left alone for a minute and there is time.
+const COPIED: u64 = 128 * 1024 * 1024;
+/// When the copies of a project take the space they may take, only files below this size (nearly all
+/// source code) are still copied; the others get a second name, which does not help when a program writes into the file itself.
+const LITTLE: u64 = 256 * 1024;
 /// How long one look may hold up a tool call. What is not copied by then is copied at the next one.
 const BUDGET: Duration = Duration::from_millis(2500);
 const KEEP: Duration = Duration::from_secs(7 * 86400);
@@ -36,6 +46,12 @@ pub struct Copy {
     /// where a link points
     #[serde(default, skip_serializing_if = "Option::is_none")]
     link: Option<String>,
+    /// a large file: when it was changed last. `sha` then is made of this, its size and its number on the disk, not of the content.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    large: Option<u64>,
+    /// which number was next when Costorah saw this file appear (0: it was there from the start)
+    #[serde(default, skip_serializing_if = "none")]
+    born: u64,
     /// when and as which file it was seen: only to notice a change
     #[serde(skip)]
     stamp: (i128, i128, u64),
@@ -45,6 +61,10 @@ pub struct Copy {
     /// when, and in which conversation; nobody else touched it since
     #[serde(skip)]
     by: Option<(u64, u64)>,
+}
+
+fn none(n: &u64) -> bool {
+    *n == 0
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -59,6 +79,9 @@ pub struct Record {
     pub changed: BTreeMap<String, Copy>,
     #[serde(default)]
     pub undone: bool,
+    /// the record of this project before this one: shows when one in between is not kept any more
+    #[serde(default)]
+    pub before: u64,
     /// files of the person are gone or ruined (not only edited, and not only what an agent had made): dropped last
     #[serde(default)]
     pub heavy: bool,
@@ -76,6 +99,8 @@ struct Project {
     used: u64,
     /// when the last look ended and how long it took
     looked: Option<(Instant, Duration)>,
+    /// the last record of this project
+    record: u64,
     /// the last command that was let through, for a change noticed only later
     last: (String, String),
     /// a call that went ahead and has not come back: whose it was. Some agents say nothing about a command that failed.
@@ -107,6 +132,10 @@ pub struct Copies {
     dir: PathBuf,
     most: u64,
     state: Mutex<State>,
+    /// how much the real copies of files as they are now take on the disk (what is gone or changed has a limit of its own, see
+    /// `tidy`), and which kept files are only second names
+    held: std::sync::atomic::AtomicU64,
+    links: Mutex<HashSet<String>>,
 }
 
 /// What a command did to the project.
@@ -139,6 +168,11 @@ fn stamp(m: &fs::Metadata) -> ((i128, i128, u64), u32) {
     ((m.modified().map(unix).unwrap_or(0), m.created().map(unix).unwrap_or(0), 0), 0)
 }
 
+/// Is the kept large file still as it was? A program that writes into the file changes its second name too.
+fn intact(kept: &Path, len: u64, at: u64) -> bool {
+    fs::metadata(kept).is_ok_and(|m| m.is_file() && m.len() == len && stamp(&m).0 .0 == i128::from(at))
+}
+
 /// A folder that is there and is no project.
 fn bare(root: &Path) -> bool {
     root.is_dir() && root.to_str().is_some_and(|r| root_of(r).is_none())
@@ -161,7 +195,7 @@ pub fn root_of(cwd: &str) -> Option<PathBuf> {
 impl Copies {
     pub fn open(state_dir: &Path, most_mb: u64) -> Copies {
         let dir = state_dir.join("copies");
-        let c = Copies { dir, most: most_mb.saturating_mul(1024 * 1024), state: Mutex::new(State::default()) };
+        let c = Copies { dir, most: most_mb.saturating_mul(1024 * 1024), state: Mutex::new(State::default()), held: std::sync::atomic::AtomicU64::new(0), links: Mutex::new(HashSet::new()) };
         if c.on() {
             c.state.lock().unwrap_or_else(std::sync::PoisonError::into_inner).next = c.records().iter().map(|r| r.id + 1).max().unwrap_or(1).max(1);
             c.tidy(&HashSet::new());
@@ -206,7 +240,51 @@ impl Copies {
         std::os::unix::fs::OpenOptionsExt::mode(&mut o, 0o600);
         o.open(&tmp)?.write_all(&data)?;
         fs::rename(&tmp, &to)?;
+        self.held.fetch_add(data.len() as u64, std::sync::atomic::Ordering::Relaxed);
         Ok(sha)
+    }
+
+    /// Is there still space for a real copy? The limit in the settings also holds for the copies of files that nobody touched.
+    fn room(&self, len: u64) -> bool {
+        len <= LITTLE || self.held.load(std::sync::atomic::Ordering::Relaxed).saturating_add(len) <= self.most
+    }
+
+    /// A large file: a real copy if that is quick, else a second name for the same file. Gives its key and its time.
+    fn keep_large(&self, from: &Path, m: &fs::Metadata, until: Instant) -> Option<(String, u64)> {
+        let ((changed, second, number), _) = stamp(m);
+        let at = u64::try_from(changed).ok()?;
+        // (the second time is when the file was made on Windows, and changes with every new name elsewhere)
+        let key = format!("large {number} {at} {} {}", m.len(), if cfg!(unix) { 0 } else { second });
+        let sha = aineb_core::canary::hex(&Sha256::digest(key.as_bytes()));
+        let to = self.object(&sha);
+        if intact(&to, m.len(), at) {
+            return Some((sha, at));
+        }
+        crate::state::ensure_dir(to.parent()?).ok()?;
+        let _ = fs::remove_file(&to);
+        let quiet = unix(SystemTime::now()) - changed > 60_000_000_000;
+        if m.len() <= COPIED && quiet && self.room(m.len()) && Instant::now() < until {
+            let tmp = self.dir.join(format!("new-{}", std::process::id()));
+            let copy = || -> std::io::Result<()> {
+                let mut o = fs::OpenOptions::new();
+                o.write(true).create(true).truncate(true);
+                #[cfg(unix)]
+                std::os::unix::fs::OpenOptionsExt::mode(&mut o, 0o600);
+                let (mut i, mut o) = (fs::File::open(from)?, o.open(&tmp)?);
+                std::io::copy(&mut i, &mut o)?;
+                o.set_modified(m.modified()?)?;
+                fs::rename(&tmp, &to)
+            };
+            if copy().is_ok() && intact(&to, m.len(), at) {
+                self.held.fetch_add(m.len(), std::sync::atomic::Ordering::Relaxed);
+                return Some((sha, at));
+            }
+            let _ = fs::remove_file(&tmp);
+        }
+        (m.len() <= LINKED && fs::hard_link(from, &to).is_ok()).then(|| {
+            self.links.lock().unwrap_or_else(std::sync::PoisonError::into_inner).insert(sha.clone());
+            (sha, at)
+        })
     }
 
     /// One file as it is now, with a copy of its content. None: it is not there.
@@ -216,13 +294,23 @@ impl Copies {
             return Some(Copy { link: Some(fs::read_link(f).map(|l| l.to_string_lossy().into_owned()).unwrap_or_default()), ..Copy::default() });
         }
         let (stamp, mode) = stamp(&m);
-        let mut c = Copy { len: m.len(), mode, sha: String::new(), link: None, stamp, made: false, by: None };
-        c.sha = match had {
-            Some(h) if h.len == c.len && h.stamp == stamp && !h.sha.is_empty() && self.object(&h.sha).exists() => h.sha.clone(),
-            _ if c.len <= LARGEST => self.keep(f, false).unwrap_or_default(),
-            _ => String::new(),
-        };
+        let mut c = Copy { len: m.len(), mode, sha: String::new(), link: None, large: None, born: 0, stamp, made: false, by: None };
+        match had {
+            Some(h) if h.len == c.len && h.stamp == stamp && !h.sha.is_empty() && self.object(&h.sha).exists() => (c.sha, c.large) = (h.sha.clone(), h.large),
+            _ if c.len <= LARGEST && self.room(c.len) => c.sha = self.keep(f, false).unwrap_or_default(),
+            _ => self.large(f, &m, &mut c, Instant::now()),
+        }
         Some(c)
+    }
+
+    fn large(&self, f: &Path, m: &fs::Metadata, c: &mut Copy, until: Instant) {
+        if let Some((sha, at)) = self.keep_large(f, m, until) {
+            (c.sha, c.large) = (sha, Some(at));
+            // (a new name changes one of the times)
+            if let Ok(m) = fs::symlink_metadata(f) {
+                c.stamp = stamp(&m).0;
+            }
+        }
     }
 
     /// All files of the project as they are now. The content of new and changed ones is copied while there is time.
@@ -231,6 +319,9 @@ impl Copies {
         let mut todo = vec![(root.to_path_buf(), String::new())];
         let mut whole = true;
         let state = self.dir.parent().unwrap_or(&self.dir);
+        // a file that was only moved, when there is no space to copy it again under its content: known by its number and time
+        let mut known: Option<HashMap<(i128, u64, u64), &Copy>> = None;
+        let mark = |c: &Copy| (c.stamp.0, if cfg!(unix) { c.stamp.2 } else { c.stamp.1 as u64 }, c.len);
         while let Some((dir, rel)) = todo.pop() {
             if files.len() >= MOST_FILES {
                 whole = false;
@@ -261,16 +352,24 @@ impl Copies {
                     continue;
                 }
                 let (stamp, mode) = stamp(&m);
-                let mut c = Copy { len: m.len(), mode, sha: String::new(), link: None, stamp, made: false, by: None };
+                let mut c = Copy { len: m.len(), mode, sha: String::new(), link: None, large: None, born: 0, stamp, made: false, by: None };
                 match old.files.get(&path) {
-                    Some(o) if o.len == c.len && o.stamp == c.stamp && !o.sha.is_empty() => c.sha.clone_from(&o.sha),
-                    _ if c.len <= LARGEST && !crate::policy::is_secret_path(&format!("/{path}")) => {
+                    Some(o) if o.len == c.len && o.stamp == c.stamp && !o.sha.is_empty() => {
+                        c.sha.clone_from(&o.sha);
+                        c.large = o.large;
+                    }
+                    None if !self.room(c.len) && known.get_or_insert_with(|| old.files.values().filter(|o| !o.sha.is_empty() && o.len > LITTLE).map(|o| (mark(o), o)).collect()).contains_key(&mark(&c)) => {
+                        let o = known.as_ref().unwrap()[&mark(&c)];
+                        (c.sha, c.large) = (o.sha.clone(), o.large);
+                    }
+                    _ if c.len <= LARGEST && self.room(c.len) && !crate::policy::is_secret_path(&format!("/{path}")) => {
                         if Instant::now() < until {
                             c.sha = self.keep(&e.path(), false).unwrap_or_default();
                         } else {
                             whole = false;
                         }
                     }
+                    _ if !path.starts_with(".git/") && !crate::policy::is_secret_path(&format!("/{path}")) => self.large(&e.path(), &m, &mut c, until),
                     _ => {}
                 }
                 files.insert(path, c);
@@ -300,7 +399,7 @@ impl Copies {
                 }
                 let (stamp, mode) = stamp(&f.metadata().ok()?);
                 let sha = self.keep(&f.path(), true).unwrap_or_default();
-                Some((n, Copy { len: 0, mode, sha, link: None, stamp, made: false, by: None }))
+                Some((n, Copy { len: 0, mode, sha, link: None, large: None, born: 0, stamp, made: false, by: None }))
             }).collect();
             now.insert(name, (changed, Arc::new(list)));
         }
@@ -317,7 +416,15 @@ impl Copies {
                 st.projects.remove(&p);
             }
         }
-        let p = st.projects.entry(root.to_path_buf()).or_default();
+        let held = {
+            let links = self.links.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+            st.projects.values().flat_map(|p| p.files.values()).filter(|c| c.len > LITTLE && !c.sha.is_empty() && !links.contains(&c.sha)).map(|c| c.len).sum()
+        };
+        self.held.store(held, std::sync::atomic::Ordering::Relaxed);
+        let p = st.projects.entry(root.to_path_buf()).or_insert_with(|| {
+            let name = root.to_string_lossy();
+            Project { record: self.records().iter().rev().find(|r| r.root == name).map_or(0, |r| r.id), ..Project::default() }
+        });
         p.used = crate::service::now();
         let start = Instant::now();
         // a large project that was looked at a moment ago, after the call before this one
@@ -340,8 +447,10 @@ impl Copies {
         let (did, who) = (cause.is_some() || failed.is_some(), if who == 0 { failed.unwrap_or(0) } else { who });
         // what was moved is as old as before
         let gone: HashSet<&str> = if first || who == 0 { HashSet::new() } else { old.iter().filter(|(k, c)| !c.sha.is_empty() && !p.files.contains_key(*k)).map(|(_, c)| c.sha.as_str()).collect() };
+        let number = st.next;
         for (k, c) in p.files.iter_mut() {
-            c.made = !first && old.get(k).map_or(cause.is_some(), |o| o.made);
+            c.made = !first && old.get(k).map_or(cause.is_some_and(|c| c.0 != "you"), |o| o.made);
+            c.born = old.get(k).map_or(if first { 0 } else { number }, |o| o.born);
             c.by = match old.get(k) {
                 _ if first || who == 0 && did || c.sha.is_empty() => None,
                 Some(o) if o.sha == c.sha => o.by,
@@ -386,12 +495,24 @@ impl Copies {
         lost.extend(outside.0);
         changed.extend(outside.1);
         if lost.is_empty() && changed.is_empty() {
+            // (so that a number tells what was there before it)
+            if p.files.values().any(|c| c.born == number) {
+                st.next += 1;
+            }
             return None;
+        }
+        // where a program wrote into a large file itself, its second name shows the same
+        for c in lost.values_mut().chain(changed.values_mut()).filter(|c| c.large.is_some()) {
+            if !intact(&self.object(&c.sha), c.len, c.large.unwrap_or(0)) {
+                c.sha.clear();
+            }
         }
         // a file with the same content that is new: it was moved
         let now_there: HashSet<&str> = if lost.is_empty() { HashSet::new() } else { p.files.values().filter(|c| !c.sha.is_empty()).map(|c| c.sha.as_str()).collect() };
         let really: Vec<String> = lost.iter().filter(|(_, c)| c.sha.is_empty() || c.len == 0 || !now_there.contains(c.sha.as_str()) && !moved.contains(&c.sha)).map(|(k, _)| k.clone()).collect();
-        let no_copy = really.iter().filter(|k| lost[*k].sha.is_empty() && lost[*k].link.is_none()).cloned().collect();
+        let mut no_copy: Vec<String> = really.iter().filter(|k| lost[*k].sha.is_empty() && lost[*k].link.is_none()).cloned().collect();
+        // a large file that a command had made is not held back from the disk
+        lost.values_mut().filter(|c| c.large.is_some() && c.len > LARGEST && c.made).for_each(|c| c.sha.clear());
         let really_all = really;
         let text = |sha: &str| fs::File::open(self.object(sha)).ok().map(|f| {
             let mut b = Vec::new();
@@ -399,18 +520,19 @@ impl Copies {
             !b.contains(&0) && std::str::from_utf8(&b).map(|_| true).unwrap_or_else(|e| e.error_len().is_none())
         });
         let ruined = changed.iter().take(200).filter(|(k, o)| {
-            o.len > 0 && !o.sha.is_empty() && p.files.get(*k).or_else(|| there.get(*k)).is_some_and(|n| n.link.is_none() && (n.len == 0 || !n.sha.is_empty() && text(&n.sha) == Some(false) && text(&o.sha) == Some(true)))
+            o.len > 0 && (!o.sha.is_empty() || o.link.is_none()) && p.files.get(*k).or_else(|| there.get(*k)).is_some_and(|n| n.link.is_none() && (n.len == 0 || !n.sha.is_empty() && !o.sha.is_empty() && text(&n.sha) == Some(false) && text(&o.sha) == Some(true)))
         }).map(|(k, _)| k.clone()).collect();
-        // programs that a command built are nobody's work
-        let really: Vec<String> = really_all.into_iter().filter(|k| !(lost[k].made && text(&lost[k].sha) == Some(false))).collect();
+        // programs that a command built are nobody's work, and what this conversation made and nobody touched since is its own
+        let really: Vec<String> = really_all.into_iter().filter(|k| !(lost[k].made && text(&lost[k].sha) == Some(false))).filter(|k| who == 0 || k.starts_with(".git/") || !lost[k].by.is_some_and(|b| b.1 == who)).collect();
         let id = st.next;
         st.next += 1;
         let old = |c: &Copy| c.stamp.0 + 3_600_000_000_000 < unix(SystemTime::now());
         let ruined: Vec<String> = ruined;
+        no_copy.extend(ruined.iter().filter(|k| changed.get(*k).is_some_and(|c| c.sha.is_empty())).cloned());
         let away = really.iter().filter_map(|k| lost.get(k).map(|c| (k, c))).chain(ruined.iter().filter_map(|k| changed.get(k).map(|c| (k, c)))).any(|(k, c)| Path::new(k).is_absolute() && old(c));
         let heavy = away || !ruined.is_empty() || really.iter().any(|k| lost.get(k).is_some_and(|c| !c.made));
         let e = Effect { id, changed: changed.len(), lost: really, no_copy, ruined, away };
-        let r = Record { id, ts: crate::service::now(), root: root.to_string_lossy().into_owned(), agent, call, lost, changed, undone: false, heavy };
+        let r = Record { id, ts: crate::service::now(), root: root.to_string_lossy().into_owned(), agent, call, lost, changed, undone: false, before: std::mem::replace(&mut p.record, id), heavy };
         let _ = self.write(&r);
         if id % 20 == 0 {
             let used = st.projects.values().flat_map(|p| p.files.values().chain(p.objects.values().flat_map(|o| o.1.iter().map(|x| &x.1)))).map(|c| c.sha.clone()).collect();
@@ -449,8 +571,8 @@ impl Copies {
                     break;
                 }
                 let had = st.known.get(&f).cloned();
-                if let Some(c) = self.copy_of(&f, had.as_ref()).filter(|c| c.link.is_none() && c.len <= left) {
-                    left -= c.len;
+                if let Some(c) = self.copy_of(&f, had.as_ref()).filter(|c| c.link.is_none() && (c.large.is_some() || c.len <= left)) {
+                    left = left.saturating_sub(if c.large.is_some() { 0 } else { c.len });
                     if st.known.len() > 5000 {
                         st.known.clear();
                     }
@@ -596,6 +718,10 @@ impl Copies {
         if !top.is_dir() {
             return top.is_file() && mine(path, &top);
         }
+        // `.venv`, `node_modules`: nobody's own work, asked for by name or not, so nothing in it is written down
+        if inside.is_some() && path.file_name().is_some_and(|n| crate::policy::made_by_tools(&n.to_string_lossy()) || n.to_string_lossy().ends_with(".egg-info")) {
+            return true;
+        }
         let (mut todo, mut n) = (vec![path.to_path_buf()], 0);
         while let Some(d) = todo.pop() {
             let Ok(l) = fs::read_dir(&d) else { return false };
@@ -655,6 +781,50 @@ impl Copies {
         Ok((back, not))
     }
 
+    /// Put a project back as it was before record `id`: that one and everything after it. For each file the oldest copy counts;
+    /// a file that only came to be since then stays as it is, and new files are not deleted.
+    pub fn undo_since(&self, id: u64) -> Result<(Vec<String>, Vec<(String, String)>), String> {
+        let all = self.records();
+        let from = all.iter().find(|r| r.id == id).ok_or_else(|| format!("there is no {id}; `aineb-agent undo` lists them"))?;
+        let root = PathBuf::from(&from.root);
+        let after: Vec<&Record> = all.iter().filter(|r| r.id >= id && r.root == from.root).collect();
+        let gap = after.windows(2).any(|w| w[1].before != 0 && w[1].before != w[0].id);
+        let mut files: BTreeMap<&String, &Copy> = BTreeMap::new();
+        for r in &after {
+            for (k, c) in r.lost.iter().chain(&r.changed) {
+                files.entry(k).or_insert(c);
+            }
+        }
+        files.retain(|_, c| c.born < id);
+        if !root.is_dir() {
+            fs::create_dir_all(&root).map_err(|e| format!("{}: {e}", root.display()))?;
+        }
+        if let Some(p) = self.state.lock().unwrap_or_else(std::sync::PoisonError::into_inner).projects.get_mut(&root) {
+            p.looked = None;
+        }
+        self.compare(&root, None, 0, vec![], &HashSet::new());
+        let (mut back, mut not) = (vec![], vec![]);
+        for (k, c) in files {
+            // (already as it was)
+            let at = if Path::new(k).is_absolute() { PathBuf::from(k) } else { root.join(k) };
+            if !c.sha.is_empty() && self.copy_of(&at, None).is_some_and(|n| n.sha == c.sha) {
+                continue;
+            }
+            match self.put_back(&root, k, c) {
+                Ok(()) => back.push(k.clone()),
+                Err(e) => not.push((k.clone(), e)),
+            }
+        }
+        self.compare(&root, Some(("you", &format!("undo everything since {id}"))), 0, vec![], &HashSet::new());
+        for r in after {
+            let _ = self.write(&Record { undone: true, ..r.clone() });
+        }
+        if gap {
+            not.push(("some files".into(), format!("not every step since {id} is kept any more, so a file may be newer than it was then")));
+        }
+        Ok((back, not))
+    }
+
     fn put_back(&self, root: &Path, rel: &str, c: &Copy) -> Result<(), String> {
         let say = |e: std::io::Error| e.to_string();
         // a file outside the project is written down with its whole path
@@ -693,6 +863,28 @@ impl Copies {
         if c.sha.len() != 64 || !c.sha.bytes().all(|b| b.is_ascii_hexdigit()) {
             return Err(if crate::policy::is_secret_path(&format!("/{rel}")) { "Costorah does not copy files with secrets" } else { "there is no copy (too large, or there was no time yet)" }.into());
         }
+        if let Some(at) = c.large {
+            let from = self.object(&c.sha);
+            if !intact(&from, c.len, at) {
+                return Err("it is large, and a program wrote into the file itself: there is no copy of how it was".into());
+            }
+            let tmp = to.with_file_name(format!(".costorah-undo-{}", std::process::id()));
+            let _ = fs::remove_file(&tmp);
+            // a file of its own where that is quick, so that a program that writes into it later leaves the copy as it is (Windows
+            // gives the new file the times of the old one, so nobody would notice that both are the same)
+            if c.len <= COPIED || fs::hard_link(&from, &tmp).is_err() {
+                fs::copy(&from, &tmp).map_err(say)?;
+                let when = fs::metadata(&from).and_then(|m| m.modified()).map_err(say)?;
+                fs::File::options().write(true).open(&tmp).and_then(|f| f.set_modified(when)).map_err(say)?;
+                self.links.lock().unwrap_or_else(std::sync::PoisonError::into_inner).remove(&c.sha);
+            }
+            #[cfg(unix)]
+            let _ = fs::set_permissions(&tmp, std::os::unix::fs::PermissionsExt::from_mode(c.mode & 0o777));
+            return fs::rename(&tmp, &to).map_err(|e| {
+                let _ = fs::remove_file(&tmp);
+                say(e)
+            });
+        }
         let data = fs::read(self.object(&c.sha)).map_err(|_| "its copy is gone".to_string())?;
         if aineb_core::canary::hex(&Sha256::digest(&data)) != c.sha {
             return Err("its copy is damaged".into());
@@ -726,6 +918,24 @@ impl Copies {
             }
             keep
         });
+        // large files: a shorter time and a limit of their own, so that a deleted video does not fill the disk for a week
+        let now = crate::service::now();
+        let mut large = 0;
+        for r in rs.iter_mut().rev() {
+            let old = r.ts + LINKED_KEEP < now;
+            let mut let_go = false;
+            for c in r.lost.values_mut().chain(r.changed.values_mut()).filter(|c| c.large.is_some() && c.len > LARGEST && !c.sha.is_empty()) {
+                large += c.len;
+                if old || large > LINKED_ALL {
+                    c.sha.clear();
+                    let_go = true;
+                }
+            }
+            if let_go {
+                let _ = self.write(r);
+            }
+        }
+        let big: HashSet<String> = rs.iter().flat_map(|r| r.lost.values().chain(r.changed.values())).filter(|c| c.large.is_some() && c.len > LARGEST).map(|c| c.sha.clone()).collect();
         while rs.len() > MOST_RECORDS {
             let _ = gone(&rs.remove(first(&rs)));
         }
@@ -742,7 +952,7 @@ impl Copies {
         let mut need: HashMap<String, usize> = HashMap::new();
         let shas = |r: &Record| -> Vec<String> { r.lost.values().chain(r.changed.values()).map(|c| c.sha.clone()).collect() };
         rs.iter().flat_map(shas).for_each(|x| *need.entry(x).or_default() += 1);
-        let mut total: u64 = need.keys().filter_map(|x| size.get(x.as_str())).sum();
+        let mut total: u64 = need.keys().filter(|x| !big.contains(*x)).filter_map(|x| size.get(x.as_str())).sum();
         while !rs.is_empty() && total > self.most {
             let r = rs.remove(first(&rs));
             let _ = gone(&r);
@@ -750,14 +960,16 @@ impl Copies {
                 if let Some(n) = need.get_mut(&x) {
                     *n -= 1;
                     if *n == 0 {
-                        total = total.saturating_sub(size.get(x.as_str()).copied().unwrap_or(0));
+                        total = total.saturating_sub(if big.contains(&x) { 0 } else { size.get(x.as_str()).copied().unwrap_or(0) });
                         need.remove(&x);
                     }
                 }
             }
         }
+        let mut links = self.links.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         for (sha, _, _) in objects.iter().filter(|o| !need.contains_key(&o.0) && !used.contains(&o.0)) {
             let _ = fs::remove_file(self.object(sha));
+            links.remove(sha);
         }
     }
 }
@@ -787,7 +999,7 @@ mod tests {
         let c = Copies::open(&t.path().join("state"), 100);
         fs::create_dir_all(c.dir.join("records")).unwrap();
         for id in 1..=MOST_RECORDS as u64 + 50 {
-            c.write(&Record { id, ts: crate::service::now(), root: "/w".into(), agent: "a".into(), call: "x".into(), lost: BTreeMap::new(), changed: BTreeMap::new(), undone: false, heavy: id == 1 }).unwrap();
+            c.write(&Record { id, ts: crate::service::now(), root: "/w".into(), agent: "a".into(), call: "x".into(), lost: BTreeMap::new(), changed: BTreeMap::new(), undone: false, before: 0, heavy: id == 1 }).unwrap();
         }
         c.tidy(&HashSet::new());
         let l = c.records();
@@ -819,8 +1031,131 @@ mod tests {
         fs::write(p.join("big.bin"), vec![b'x'; LARGEST as usize + 1]).unwrap();
         c.after(cwd, "a", "x", 7, |_, _| vec![]);
         fs::remove_file(p.join("big.bin")).unwrap();
-        let e = c.after(cwd, "a", "y", 7, |_, _| vec![]).unwrap();
+        // another conversation: it was not its file
+        let e = c.after(cwd, "a", "y", 8, |_, _| vec![]).unwrap();
         assert_eq!(e.lost, ["big.bin"]);
+        c.before(cwd, "a", "x", 0, |_, _| vec![]);
+        fs::write(p.join("own.txt"), "mine").unwrap();
+        c.after(cwd, "a", "x", 7, |_, _| vec![]);
+        fs::remove_file(p.join("own.txt")).unwrap();
+        // the same one: no surprise, and still kept
+        let e = c.after(cwd, "a", "y", 7, |_, _| vec![]).unwrap();
+        assert!(e.lost.is_empty() && c.undo(e.id).unwrap().0 == ["own.txt"]);
+    }
+
+    #[test]
+    fn a_whole_conversation_can_be_undone() {
+        let (_d, p, c) = project();
+        let cwd = p.to_str().unwrap();
+        let step = |n: &str, f: &dyn Fn()| {
+            c.before(cwd, "a", n, 7, |_, _| vec![]);
+            f();
+            c.after(cwd, "a", n, 7, |_, _| vec![])
+        };
+        for (f, t) in [("one", "1"), ("two", "2"), ("three", "3")] {
+            fs::write(p.join(f), t).unwrap();
+        }
+        step("look", &|| ());
+        let first = step("edit", &|| fs::write(p.join("one"), "1b").unwrap()).unwrap().id;
+        assert!(step("make", &|| fs::write(p.join("new"), "n").unwrap()).is_none());
+        step("edit again", &|| {
+            fs::write(p.join("one"), "1c").unwrap();
+            fs::write(p.join("new"), "n2").unwrap();
+        });
+        step("rm", &|| fs::remove_file(p.join("two")).unwrap());
+        step("write", &|| fs::write(p.join("two"), "x").unwrap());
+        let (back, not) = c.undo_since(first).unwrap();
+        assert!(not.is_empty() && back == ["one", "two"], "{back:?} {not:?}");
+        assert_eq!((text(&p.join("one")), text(&p.join("two")), text(&p.join("three")), text(&p.join("new"))), ("1".into(), "2".into(), "3".into(), "n2".into()));
+        // and that can be undone as well
+        let last = c.records().last().unwrap().clone();
+        assert!(last.agent == "you" && !last.undone);
+        c.undo(last.id).unwrap();
+        assert_eq!((text(&p.join("one")), text(&p.join("two"))), ("1c".into(), "x".into()));
+        assert!(c.undo_since(9999).is_err());
+        // a step in between that is not kept any more is said
+        let a = step("e1", &|| fs::write(p.join("three"), "3b").unwrap()).unwrap().id;
+        let b = step("e2", &|| fs::write(p.join("three"), "3c").unwrap()).unwrap().id;
+        step("e3", &|| fs::write(p.join("three"), "3d").unwrap());
+        fs::remove_file(c.dir.join("records").join(format!("{b}.json"))).unwrap();
+        let (_, not) = c.undo_since(a).unwrap();
+        assert!(not.len() == 1 && not[0].1.contains("not every step"), "{not:?}");
+        // what was made before the command counts as there before it
+        step("make", &|| fs::write(p.join("later"), "l").unwrap());
+        let id = step("spoil", &|| fs::write(p.join("later"), "").unwrap()).unwrap().id;
+        c.undo_since(id).unwrap();
+        assert_eq!(text(&p.join("later")), "l");
+    }
+
+    #[test]
+    fn the_copies_do_not_fill_the_disk() {
+        let (t, p, _) = project();
+        let c = Copies::open(&t.path().join("tight"), 1);
+        let cwd = p.to_str().unwrap();
+        let data = |i: usize| vec![b'a' + (i % 20) as u8; 300_000 + i];
+        for i in 0..40 {
+            fs::write(p.join(format!("d{i}")), data(i)).unwrap();
+        }
+        let step = |n: &str, f: &dyn Fn()| {
+            c.before(cwd, "a", n, 7, |_, _| vec![]);
+            f();
+            c.after(cwd, "a", n, 7, |_, _| vec![])
+        };
+        step("look", &|| ());
+        assert!(c.held.load(std::sync::atomic::Ordering::Relaxed) <= 1024 * 1024 + 40 * LITTLE);
+        assert!(c.links.lock().unwrap().len() > 20);
+        // moved: not lost; deleted: comes back, copied or not
+        let e = step("mv", &|| (0..40).for_each(|i| fs::rename(p.join(format!("d{i}")), p.join(format!("e{i}"))).unwrap()));
+        assert!(e.is_none_or(|e| e.lost.is_empty()));
+        let e = step("rm", &|| (0..40).for_each(|i| fs::remove_file(p.join(format!("e{i}"))).unwrap())).unwrap();
+        assert_eq!((e.lost.len(), e.no_copy.len()), (40, 0));
+        let not = c.undo(e.id).unwrap().1;
+        assert!(not.is_empty(), "{not:?}");
+        assert!((0..40).all(|i| fs::read(p.join(format!("e{i}"))).unwrap() == data(i)));
+    }
+
+    #[test]
+    fn a_large_file_comes_back() {
+        let (_d, p, c) = project();
+        let cwd = p.to_str().unwrap();
+        let big = p.join("video.bin");
+        let data: Vec<u8> = (0..=LARGEST).map(|i| (i % 251) as u8).collect();
+        let put = |old: bool| {
+            fs::write(&big, &data).unwrap();
+            if old {
+                fs::File::options().write(true).open(&big).unwrap().set_modified(SystemTime::now() - Duration::from_secs(4000)).unwrap();
+            }
+        };
+        let step = |n: &str, f: &dyn Fn()| {
+            c.before(cwd, "a", n, 7, |_, _| vec![]);
+            f();
+            c.after(cwd, "a", n, 7, |_, _| vec![])
+        };
+        for old in [false, true] {
+            put(old);
+            // deleted, replaced
+            let e = step("rm", &|| fs::remove_file(&big).unwrap()).unwrap();
+            assert!(e.lost == ["video.bin"] && e.no_copy.is_empty(), "{e:?}");
+            assert!(c.undo(e.id).unwrap().1.is_empty() && fs::read(&big).unwrap() == data);
+            let e = step("replace", &|| {
+                fs::write(p.join("n"), "x").unwrap();
+                fs::rename(p.join("n"), &big).unwrap();
+            }).unwrap();
+            assert!(c.undo(e.id).unwrap().1.is_empty() && fs::read(&big).unwrap() == data);
+            // moved: nothing is lost
+            assert!(step("mv", &|| fs::rename(&big, p.join("w.bin")).unwrap()).is_none_or(|e| e.lost.is_empty()));
+            fs::rename(p.join("w.bin"), &big).unwrap();
+        }
+        // emptied from inside: a file that lay there for a while has a real copy, one that is being worked on has not, and that is said
+        let e = step("empty", &|| fs::write(&big, "").unwrap()).unwrap();
+        assert!(e.ruined == ["video.bin"] && e.no_copy.is_empty(), "{e:?}");
+        assert!(c.undo(e.id).unwrap().1.is_empty() && fs::read(&big).unwrap() == data);
+        fs::remove_file(&big).unwrap();
+        step("look", &|| ());
+        put(false);
+        let e = step("empty", &|| fs::write(&big, "").unwrap()).unwrap();
+        assert!(e.ruined == ["video.bin"] && e.no_copy == ["video.bin"], "{e:?}");
+        assert_eq!(c.undo(e.id).unwrap().1.len(), 1);
     }
 
     #[test]

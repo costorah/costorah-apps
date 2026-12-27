@@ -640,7 +640,9 @@ impl Service {
             did.push(format!("{} emptied or no longer readable", e.ruined.len()));
         }
         let mut what = format!("{} ({some}{}); `aineb-agent undo {}` brings them back", did.join(", "), if names.len() > 4 { ", ..." } else { "" }, e.id);
-        if !e.no_copy.is_empty() {
+        if !names.is_empty() && names.iter().all(|n| e.no_copy.iter().any(|x| x == n)) {
+            what = format!("{} ({some}{}), and there is no copy", did.join(", "), if names.len() > 4 { ", ..." } else { "" });
+        } else if !e.no_copy.is_empty() {
             what.push_str(&format!(", but not {} (no copy)", e.no_copy.iter().take(3).cloned().collect::<Vec<_>>().join(", ")));
         }
         let who = if between { "between two calls".to_string() } else { format!("after {tool}") };
@@ -675,8 +677,9 @@ impl Service {
 
     pub fn undo(&self, v: &Value) -> Result<Value, String> {
         let id = v["id"].as_u64().ok_or("which one? give its number")?;
-        let (back, not) = self.copies.undo(id)?;
-        self.audit_plain("person", "files", "undone", &format!("undo {id}: {} file(s) are as they were, {} not", back.len(), not.len()));
+        let since = v["since"] == true;
+        let (back, not) = if since { self.copies.undo_since(id) } else { self.copies.undo(id) }?;
+        self.audit_plain("person", "files", "undone", &format!("undo {}{id}: {} file(s) are as they were, {} not", if since { "everything since " } else { "" }, back.len(), not.len()));
         Ok(json!({ "back": back, "not": not }))
     }
 
