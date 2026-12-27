@@ -229,7 +229,9 @@ mod tests {
         assert_eq!(n("rm a.txt", None), "a.txt");
         assert_eq!(n("echo > '../other dir/b.txt'", Some(&p)), "b.txt");
         assert_eq!(n("cp a.txt ../other\\ dir/*.txt", Some(&p)), if cfg!(windows) { "" } else { "b.txt c.txt" });
-        assert_eq!(n("cd '../other dir' && rm b.txt .env", Some(&p)), "b.txt");
+        // (below the home folder the whole folder is kept, elsewhere the named file; never the secrets)
+        let l = n("cd '../other dir' && rm b.txt .env", Some(&p));
+        assert!(l == "b.txt" || l == "b.txt c.txt", "{l}");
         assert_eq!(n(&format!("python3 -c \"open('{ob}','w')\""), Some(&p)), "b.txt");
         assert_eq!(n(&format!("dd if=/dev/null of='{ob}'"), Some(&p)), "b.txt");
         let w = outside("Write", &serde_json::json!({ "file_path": ob, "content": "" }), &cwd, Some(&p), Path::new("/nowhere"));

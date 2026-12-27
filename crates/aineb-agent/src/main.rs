@@ -21,6 +21,7 @@ mod history;
 mod hook;
 mod inside;
 mod install;
+mod itself;
 mod judge;
 mod keystore;
 #[cfg(feature = "macos-extensions")]

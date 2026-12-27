@@ -112,15 +112,19 @@ fn unwrap(n: &str, args: &[String]) -> Option<Vec<String>> {
         "bundle" | "bundler" | "mise" | "asdf" | "rbenv" | "pyenv" | "nodenv" | "direnv" | "pnpm-exec" if matches!(first, "exec" | "x") => rest(&["--gemfile"], if n == "direnv" { 2 } else { 1 }),
         "poetry" | "uv" | "pipenv" | "hatch" | "rye" | "pdm" | "conda" | "mamba" | "micromamba" | "pixi" | "doppler" | "op" | "infisical" | "nix" | "devbox" | "ddev" | "lando" | "sail" if matches!(first, "run" | "exec") => rest(&["-n", "--name", "-p", "--prefix", "--project", "--config", "-c", "--with", "--python", "--package", "--directory", "--env-file", "--env", "--projectId", "-P"], 1),
         "aws-vault" | "chamber" | "teller" | "vaulted" if matches!(first, "exec" | "run") => rest(&["-d", "--duration", "--region"], 2),
-        "dotenv" | "dotenvx" | "envdir" | "with-env" | "envchain" | "gosu" | "su-exec" | "runuser" | "doas" | "firejail" | "bwrap" | "numactl" | "choom" | "logsave" | "prlimit" | "systemd-run" | "ts-node-dev" | "hyperfine" | "entr" | "nodemon" | "caffeinate" | "arch" | "setpriv" | "unshare" | "nsenter" | "cgexec" | "chronic" | "ionice" | "trickle" | "tsocks" | "torsocks" | "proxychains" | "proxychains4" | "sem" | "perf" | "valgrind" | "kubectx" => {
+        "dotenv" | "dotenvx" | "envdir" | "with-env" | "envchain" | "gosu" | "su-exec" | "runuser" | "doas" | "firejail" | "bwrap" | "numactl" | "choom" | "logsave" | "prlimit" | "systemd-run" | "ts-node-dev" | "hyperfine" | "entr" | "nodemon" | "arch" | "setpriv" | "unshare" | "nsenter" | "cgexec" | "chronic" | "ionice" | "trickle" | "tsocks" | "torsocks" | "proxychains" | "proxychains4" | "sem" | "perf" | "valgrind" | "kubectx" => {
             rest(&["-e", "-f", "-u", "-n", "-p", "-c", "-m", "--env-file", "--user", "--unit", "--adj", "--adjustment", "-w", "--exec", "-x"], usize::from(matches!(n, "envdir" | "envchain" | "gosu" | "su-exec" | "logsave" | "perf")))
         }
+        // `caffeinate -it 60 rm -rf x`
+        "caffeinate" => rest(&["-t", "-w", "-it", "-dt", "-ist", "-dit", "-st", "-mt"], 0),
+        "rustup" if first == "run" => rest(&[], 2),
+        "lvm" => Some(args.to_vec()),
         // inside a container or on another computer
         "docker" | "podman" | "nerdctl" | "docker-compose" | "podman-compose" => {
             let valued = ["--context", "-c", "-H", "--host", "--config", "-l", "--log-level", "-f", "--file", "-p", "--project-name", "--profile", "--env-file", "--project-directory", "-e", "--env", "-u", "--user", "-w", "--workdir", "--index", "--detach-keys", "--url", "--connection"];
             let p = plain(args, &valued);
             let run = ["-v", "--volume", "--mount", "--name", "--network", "--net", "-p", "--publish", "-e", "--env", "--env-file", "-w", "--workdir", "-u", "--user", "--entrypoint", "--platform", "-h", "--hostname", "-m", "--memory", "--cpus", "--add-host", "--label", "-l", "--security-opt", "--cap-add", "--cap-drop", "--gpus", "--device", "--tmpfs", "--shm-size", "--pull", "--ip", "--dns", "--ulimit", "--pid", "--ipc", "--userns", "--context", "-H", "--host"];
-            if let Some(k) = plain(args, &run).iter().position(|w| *w == "run").filter(|k| *k == 0 && !n.ends_with("compose")) {
+            if let Some(k) = plain(args, &run).iter().position(|w| *w == "run").filter(|k| *k == 0 || *k == 1 && first == "compose") {
                 // only a container that sees a folder of this computer can delete something here
                 return args.iter().any(|a| a.starts_with("-v") || a.starts_with("--volume") || a.starts_with("--mount")).then(|| rest(&run, k + 2)).flatten().filter(|v| !v.is_empty());
             }
@@ -138,6 +142,9 @@ fn unwrap(n: &str, args: &[String]) -> Option<Vec<String>> {
     // `rimraf@latest`, but not the first letter of `@scope/tool`
     if let Some((i, _)) = v.first().and_then(|f| f.char_indices().skip(1).find(|(_, c)| *c == '@')) {
         v[0].truncate(i);
+    }
+    if v.first().is_some_and(|f| f == "firebase-tools") {
+        v[0] = "firebase".into();
     }
     (!v.is_empty()).then_some(v)
 }
@@ -261,7 +268,7 @@ fn git(args: &[String], depth: u8) -> Why {
     let paths = || -> Vec<&str> { r.iter().skip_while(|a| *a != "--").skip(1).map(String::as_str).collect() };
     match sub.as_str() {
         "reset" if long(r, "--hard") || long(r, "--merge") => Some("throws away uncommitted work (git reset --hard)"),
-        "clean" if (short(r, 'f') || long(r, "--force")) && !short(r, 'n') && !long(r, "--dry-run") => Some("deletes untracked files (git clean -f)"),
+        "clean" if (short(r, 'f') || long(r, "--force") || r.iter().any(|a| matches!(a.as_str(), "--f" | "--fo" | "--for")) || args[..at.min(args.len())].iter().any(|a| a.to_ascii_lowercase().starts_with("clean.requireforce="))) && (!short(r, 'n') && !long(r, "--dry-run") || has(r, "--no-dry-run")) => Some("deletes untracked files (git clean -f)"),
         "checkout" if short(r, 'f') || long(r, "--force") => Some(WORK),
         "checkout" => (has(r, "--pathspec-from-file") || long(r, "--pathspec-from-file") || paths().iter().any(|t| wide(t)) || words.iter().any(|t| matches!(*t, "." | "./" | "*" | ":/" | ".."))).then_some("discards all local changes"),
         "switch" => (short(r, 'f') || long(r, "--force") && !r.iter().any(|a| a.starts_with("--force-c")) || long(r, "--discard-changes")).then_some(WORK),
@@ -274,6 +281,9 @@ fn git(args: &[String], depth: u8) -> Why {
         "branch" => (short(r, 'D') || (short(r, 'd') || long(r, "--delete")) && (short(r, 'f') || long(r, "--force"))).then_some("deletes a branch that may not be merged").or_else(|| ((short(r, 'f') || long(r, "--force")) && !short(r, 'm') && !short(r, 'c')).then_some("moves a branch to another commit")),
         "push" => {
             let refs = words.get(1..).unwrap_or(&[]);
+            // `-o -n --force`: the word after -o is its value
+            let r: Vec<String> = r.iter().enumerate().filter(|(i, _)| *i == 0 || !matches!(r[i - 1].as_str(), "-o" | "--push-option" | "--receive-pack" | "--exec" | "--repo")).map(|(_, a)| a.clone()).collect();
+            let r = &r[..];
             if (long(r, "--dry-run") || short(r, 'n')) && !has(r, "--no-dry-run") {
                 None
             } else if short(r, 'f') || r.iter().any(|a| a.starts_with("--force") && !a.starts_with("--force-if")) || long(r, "--force") || long(r, "--mirror") || refs.iter().any(|x| x.starts_with('+') || x.contains(":+")) {
@@ -284,7 +294,8 @@ fn git(args: &[String], depth: u8) -> Why {
         }
         "update-ref" => (short(r, 'd') || long(r, "--stdin")).then_some(HISTORY),
         "reflog" => matches!(first, "expire" | "delete" | "drop").then_some(HISTORY),
-        "gc" => values(r, &["--prune"]).iter().any(|v| matches!(*v, "now" | "all")).then_some(HISTORY),
+        "gc" => r.iter().any(|a| a.split_once('=').is_some_and(|(n, v)| n.len() > 2 && "--prune".starts_with(n) && matches!(v, "now" | "all" | "0"))).then_some(HISTORY),
+        "repack" => r.iter().any(|a| a == "--unpack-unreachable=now").then_some(HISTORY),
         "prune" => (!short(r, 'n') && !long(r, "--dry-run")).then_some(HISTORY),
         "filter-branch" | "filter-repo" | "replace" if sub != "replace" => Some("rewrites the whole git history"),
         "read-tree" => (long(r, "--reset") && short(r, 'u')).then_some(WORK),
@@ -301,7 +312,7 @@ pub fn sql(t: &str) -> Why {
     static R: OnceLock<[Regex; 4]> = OnceLock::new();
     let [drop, all, change, wher] = R.get_or_init(|| {
         [
-            crate::pattern(r#"(?is)\b(?:drop\s+(?:table|database|schema|keyspace|owned|column|user|role|collection|materialized\s+view|view|index|trigger|function|procedure|sequence|type|domain|policy|extension|tablespace|bucket|dictionary|partition|constraint)\b|reset\s+(?:master|binary\s+logs)|purge\s+(?:binary|master)\s+logs|\blo_unlink\s*\(|truncate\s+(?:table\s+)?["'`\[]?[a-z_]|dropdatabase)"#).unwrap(),
+            crate::pattern(r#"(?is)\b(?:drop\s+(?:table|snapshot\s+table|detached\s+partition|database|schema|keyspace|owned|column|user|role|collection|materialized\s+view|view|index|trigger|function|procedure|sequence|type|domain|policy|extension|tablespace|bucket|dictionary|partition|constraint)\b|reset\s+(?:master|binary\s+logs)|purge\s+(?:binary|master)\s+logs|\blo_unlink\s*\(|truncate\s+(?:table\s+)?["'`\[]?[a-z_]|dropdatabase|\bdiscard\s+tablespace\b|\breplace\s+partition\b)"#).unwrap(),
             crate::pattern(r#"(?is)\bdelete\s+(?:\w+\s+){0,3}?from\s+["'`\[]?[\w.$"`\]]+\s*(.*)|\balter\s+table\s+\S+(?:\s+on\s+cluster\s+\S+)?\s+delete\b\s*(.*)"#).unwrap(),
             crate::pattern(r#"(?is)\bupdate\s+(?:only\s+)?["'`\[]?[\w.$"`\]]+\s+set\s+(.*)"#).unwrap(),
             crate::pattern(r"(?is)\bwhere\b\s*(.*)").unwrap(),
@@ -320,6 +331,8 @@ pub fn sql(t: &str) -> Why {
             None => true,
             Some(w) => {
                 let w: String = w[1].to_ascii_lowercase().chars().filter(|c| !c.is_whitespace() && !"()'\"".contains(*c)).collect();
+                // `'a' = 'a'`, `$1 = 1` with a value that is given later
+                w.split_once('=').is_some_and(|(a, b)| a == b || a.strip_prefix('$').is_some_and(|d| d.bytes().all(|x| x.is_ascii_digit()) && b.bytes().all(|x| x.is_ascii_digit()))) ||
                 matches!(w.as_str(), "1=1" | "true" | "1" | "1<>0" | "1>0" | "0=0" | "idisnotnull" | "id>0" | "id>=0")
             }
         };
@@ -358,6 +371,18 @@ fn one(w: &[String], line: &str) -> Why {
         return None;
     }
     let dry = only_shows(args);
+    if matches!(n, "mvn" | "mvnw" | "gradle" | "gradlew") && args.iter().any(|a| { let a = a.to_ascii_lowercase(); ["flyway:clean", "flywayclean", "liquibase:dropall", "liquibasedropall"].iter().any(|e| a.ends_with(e)) }) {
+        return Some(DATA);
+    }
+    if n == "pg_restore" && (short(args, 'c') || long(args, "--clean")) && (args.iter().any(|a| a.starts_with("-d") || a.starts_with("--dbname")) || line.contains("psql")) {
+        return Some(DATA);
+    }
+    if matches!(n, "snowsql" | "snow" | "bq") {
+        static NEW: OnceLock<Regex> = OnceLock::new();
+        if NEW.get_or_init(|| crate::pattern(r"(?i)\bcreate\s+or\s+replace\s+(?:transient\s+)?table\b|\binsert\s+overwrite\b").unwrap()).is_match(line) || n == "bq" && args.iter().any(|a| a == "--replace" || a == "--replace=true") {
+            return Some(DATA);
+        }
+    }
     let last = |w: &str| w.rsplit([':', '.']).next().unwrap_or(w).to_ascii_lowercase();
     // words that name what is done; `Delete` in capitals too
     let kills = |x: &str| matches!(x, "delete" | "destroy" | "purge" | "terminate" | "uninstall" | "unpublish" | "nuke" | "erase" | "wipe" | "delete-batch" | "delete-all" | "deleteall" | "bulk-delete" | "permanent-delete");
@@ -394,6 +419,8 @@ fn one(w: &[String], line: &str) -> Why {
         "aws" | "awslocal" => {
             let p = plain(args, &["--profile", "--region", "--output", "--endpoint-url", "--query", "--ca-bundle", "--cli-read-timeout", "--cli-connect-timeout", "--color"]);
             let (service, op) = (p.first().copied().unwrap_or(""), p.get(1).copied().unwrap_or(""));
+            // (only EC2 knows --dry-run, only s3 --dryrun)
+            let dry = dry && (service == "s3" || service == "ec2" || args.iter().any(|a| a == "help"));
             if dry || n == "awslocal" {
                 None
             } else if service == "s3" {
@@ -438,7 +465,7 @@ fn one(w: &[String], line: &str) -> Why {
         "kubeadm" => (has(args, "reset") && !dry).then_some("takes a Kubernetes machine apart (kubeadm reset)"),
         "istioctl" => (has(args, "uninstall") && !dry).then_some("deletes Kubernetes resources"),
         "terraform" | "tofu" | "terragrunt" | "opentofu" | "cdktf" => {
-            let p = plain(args, &["--terragrunt-working-dir", "--working-dir", "--terragrunt-config", "-var", "-var-file"]);
+            let p = plain(args, &["--terragrunt-working-dir", "--working-dir", "--terragrunt-config", "-var", "-var-file", "-chdir"]);
             let auto = args.iter().any(|a| a.contains("auto-approve") || a.contains("non-interactive"));
             let first = p.iter().find(|x| !matches!(**x, "run-all" | "run" | "stack")).copied().unwrap_or("");
             const T: &str = "changes or destroys cloud infrastructure";
@@ -446,7 +473,7 @@ fn one(w: &[String], line: &str) -> Why {
                 _ if dry => None,
                 "destroy" => Some(T),
                 // a saved plan is applied without a question
-                "apply" | "deploy" => (auto || args.iter().any(|a| a.trim_start_matches('-') == "destroy") || p.last() != Some(&first) || line.contains("yes")).then_some(T),
+                "apply" | "deploy" => (auto || args.iter().any(|a| matches!(a.trim_start_matches('-'), "destroy" | "destroy=true")) || p.last() != Some(&first) || line.contains("yes")).then_some(T),
                 "state" => p.iter().any(|x| matches!(*x, "rm" | "push" | "mv" | "replace-provider")).then_some(T),
                 "workspace" => p.contains(&"delete").then_some(T),
                 "force-unlock" | "taint" => Some(T),
@@ -512,15 +539,18 @@ fn one(w: &[String], line: &str) -> Why {
         "pg_restore" => ((long(args, "--clean") || short(args, 'c')) && !short(args, 'l') && !long(args, "--list") && values(args, &["-f", "--file"]).is_empty()).then_some("empties a database before it is filled again (pg_restore --clean)"),
         "mongorestore" => (long(args, "--drop") && !dry).then_some("empties a database before it is filled again (mongorestore --drop)"),
         "patronictl" => has(args, "remove").then_some(DATA),
-        "mysqladmin" => has(args, "drop").then_some(DATA),
+        "mysqladmin" => (has(args, "drop") || has(args, "dro")).then_some(DATA),
         "redis-cli" | "valkey-cli" | "keydb-cli" => (args.iter().any(|a| matches!(a.to_ascii_lowercase().trim(), "flushall" | "flushdb" | "swapdb" | "shutdown" | "replicaof" | "slaveof")) || {
             static F: OnceLock<Regex> = OnceLock::new();
             F.get_or_init(|| crate::pattern(r"(?i)\bflush(?:all|db)\b|\bfunction\s+flush\b|\bconfig\s+set\s+(?:dir|dbfilename|save|appendonly)\b").unwrap()).is_match(line)
+                // `EVAL 'return redis.call("FLUSH" .. "ALL")'`
+                || line.to_ascii_lowercase().contains("eval") && { let l: String = line.to_ascii_lowercase().chars().filter(char::is_ascii_alphanumeric).collect(); l.contains("flushall") || l.contains("flushdb") || l.contains("stringchar") }
         }).then_some(DATA).or_else(|| ((line.contains("--scan") || line.to_ascii_lowercase().contains(" keys ")) && args.iter().any(|a| matches!(a.to_ascii_lowercase().as_str(), "del" | "unlink"))).then_some(DATA)),
         "mongosh" | "mongo" => {
             static M: OnceLock<Regex> = OnceLock::new();
-            let m = M.get_or_init(|| crate::pattern(r#"(?i)\bdropdatabase\b|\bdrop\w*\s*(?:\(|$)|\b(?:deletemany|remove|deleteone)\s*\(\s*(?:\{\s*\})?\s*\)|deletemany["']?\s*:\s*\{\s*["']?filter["']?\s*:\s*\{\s*\}|\bdeletes["']?\s*:|droptarget["']?\s*:\s*true|\bshutdownserver\b"#).unwrap());
-            args.iter().any(|a| m.is_match(a)).then_some(DATA)
+            let m = M.get_or_init(|| crate::pattern(r#"(?i)\bdropdatabase\b|\bdrop\w*\s*(?:\(|$)|\b(?:deletemany|remove|deleteone)\s*\(\s*(?:\{\s*\}\s*(?:,[^)]*)?)?\)|["']?\$out["']?\s*:|deletemany["']?\s*:\s*\{\s*["']?filter["']?\s*:\s*\{\s*\}|\bdeletes["']?\s*:|droptarget["']?\s*:\s*true|\bshutdownserver\b|\b(?:deletemany|remove)\s*\(\s*\{\s*["']?\w+["']?\s*:\s*\{\s*["']?\$(?:exists["']?\s*:\s*true|ne["']?\s*:\s*null)"#).unwrap());
+            // (`echo 'db.dropDatabase()' | mongosh`)
+            (args.iter().any(|a| m.is_match(a)) || (line.contains('|') || line.contains("<<")) && m.is_match(line)).then_some(DATA)
         }
         "rabbitmqctl" | "rabbitmqadmin" => args.iter().any(|a| matches!(a.as_str(), "reset" | "force_reset" | "purge" | "delete") || a.starts_with("delete_") || a.starts_with("purge_")).then_some(DATA),
         "kafka-topics" | "kafka-topics.sh" | "kafka-consumer-groups" | "kafka-delete-records" | "kafka-delete-records.sh" => (long(args, "--delete") || n.contains("delete")).then_some(DATA),
@@ -529,14 +559,14 @@ fn one(w: &[String], line: &str) -> Why {
         {
             let p = plain(args, &["--schema", "--config", "-c", "-d", "--dataSource", "--env", "--knexfile", "-m", "--project", "--startup-project"]);
             let f = p.first().copied().unwrap_or("");
-            let django = matches!(n, "manage.py" | "django-admin") || f.ends_with("manage.py");
+            let django = matches!(n, "manage.py" | "django-admin") || args.windows(2).any(|x| x[0] == "-m" && x[1] == "django") || f.ends_with("manage.py");
             let artisan = n == "artisan" || f.ends_with("artisan");
             let two = |a: &str, b: &str| p.windows(2).any(|x| x == [a, b]);
             let any = |l: &[&str]| p.iter().any(|x| l.contains(x));
             let hit = match n {
                 "rails" | "rake" => any(&["db:drop", "db:reset", "db:schema:load", "db:purge", "db:truncate_all", "db:migrate:reset", "db:drop:all", "db:structure:load", "db:seed:replant"]) || p.iter().any(|x| x.starts_with("db:drop")),
                 "npm" => return package(n, args, dry),
-                _ if django => any(&["flush", "reset_db", "sqlflush"]) && !has(args, "--sqlflush") || two("migrate", "zero") || p.len() > 3 && p.contains(&"migrate") && p.last() == Some(&"zero"),
+                _ if django => any(&["flush", "reset_db", "sqlflush"]) && !has(args, "--sqlflush") || two("migrate", "zero") || p.len() > 2 && p.contains(&"migrate") && p.last() == Some(&"zero"),
                 _ if artisan => p.iter().any(|x| x.starts_with("migrate:fresh") || x.starts_with("migrate:refresh") || x.starts_with("migrate:reset") || *x == "db:wipe"),
                 "php" | "console" | "symfony" => p.iter().any(|x| matches!(*x, "doctrine:database:drop" | "doctrine:schema:drop" | "d:d:d" | "d:s:d")),
                 "prisma" => two("migrate", "reset") || two("db", "push") && (long(args, "--force-reset") || long(args, "--accept-data-loss")),
@@ -547,12 +577,13 @@ fn one(w: &[String], line: &str) -> Why {
                 "flyway" => any(&["clean"]),
                 "liquibase" => any(&["dropAll", "drop-all", "rollback"]),
                 "drizzle-kit" => any(&["push"]) && long(args, "--force"),
-                "mix" => p.iter().any(|x| matches!(*x, "ecto.drop" | "ecto.reset")),
+                "mix" => p.iter().any(|x| matches!(*x, "ecto.drop" | "ecto.reset")) || any(&["ecto.rollback"]) && long(args, "--all"),
+                "dotnet" if two("nuget", "push") => return Some(PUBLISH),
                 "dotnet" => p.windows(3).any(|x| x == ["ef", "database", "drop"]),
                 "mikro-orm" => p.iter().any(|x| matches!(*x, "schema:drop" | "schema:fresh" | "migration:fresh")),
                 "dbmate" => any(&["drop"]),
                 "goose" => any(&["reset", "down-to"]),
-                "migrate" => any(&["drop"]),
+                "migrate" => any(&["drop"]) || any(&["down"]) && (long(args, "--all") || long(args, "-all")),
                 _ => false,
             };
             hit.then_some("deletes or empties a database")
@@ -576,7 +607,10 @@ fn one(w: &[String], line: &str) -> Why {
                 if method.iter().any(|m| matches!(m.to_ascii_uppercase().as_str(), "PUT" | "PATCH")) && args.iter().any(|x| x.contains("/protection") || x.contains("actions/permissions")) {
                     return Some(P);
                 }
-                return (method.iter().any(|m| m.eq_ignore_ascii_case("delete")) || fields.iter().any(|x| x.starts_with("query=") && mutation(x))).then_some(G);
+                if fields.iter().any(|x| x.replace(' ', "") == "force=true") && args.iter().any(|x| x.contains("/git/refs")) {
+                    return Some("force-pushes, which can overwrite history on the remote");
+                }
+                return (method.iter().any(|m| m.trim_start_matches('=').eq_ignore_ascii_case("delete")) || fields.iter().any(|x| x.starts_with("query=") && mutation(x))).then_some(G);
             }
             if long(args, "--visibility") && values(args, &["--visibility"]).contains(&"public") && matches!(b, "edit" | "create") || matches!(a, "pr" | "mr") && b == "merge" && long(args, "--admin") {
                 return Some(P);
@@ -587,18 +621,19 @@ fn one(w: &[String], line: &str) -> Why {
         "rclone" => (!dry && !short(args, 'n') && plain(args, &["--config"]).first().is_some_and(|x| matches!(*x, "purge" | "delete" | "deletefile" | "sync" | "rmdirs" | "cleanup" | "move"))).then_some(CLOUD),
         "mc" | "s3cmd" | "s5cmd" | "b2" | "ossutil" | "azcopy" | "swift" => {
             let p = plain(args, &["-c", "--config", "--profile", "--endpoint-url"]);
-            (!dry && p.first().is_some_and(|x| matches!(*x, "rb" | "del" | "rm" | "remove" | "delete" | "delete-file-version" | "delete-bucket" | "undo")) || long(args, "--delete-removed") || long(args, "--remove") && n == "mc").then_some(CLOUD)
+            let sync = n == "azcopy" && args.iter().enumerate().any(|(i, a)| a == "--delete-destination=true" || a == "--delete-destination" && args.get(i + 1).is_none_or(|v| v != "false"));
+            (sync || !dry && p.first().is_some_and(|x| matches!(*x, "rb" | "del" | "rm" | "remove" | "delete" | "delete-file-version" | "delete-bucket" | "undo")) || long(args, "--delete-removed") || long(args, "--remove") && n == "mc").then_some(CLOUD)
         }
-        "restic" | "borg" | "kopia" | "duplicity" | "duplicacy" | "rdiff-backup" | "tarsnap" => {
+        "restic" | "borg" | "kopia" | "duplicity" | "duplicacy" | "rdiff-backup" | "tarsnap" | "pgbackrest" | "wal-g" | "barman" => {
             let p = plain(args, &["-r", "--repo", "-p", "--password-file", "--keep-last", "--keep-daily", "--keep-weekly", "--keep-monthly"]);
-            (!dry && (p.iter().take(2).any(|x| matches!(*x, "forget" | "prune" | "delete" | "expire") || x.starts_with("remove-")) || short(args, 'd') && n == "tarsnap")).then_some("deletes backups")
+            (!dry && (p.iter().take(2).any(|x| matches!(*x, "forget" | "prune" | "delete" | "repo-delete" | "stanza-delete" | "expire") || x.starts_with("remove-")) || short(args, 'd') && n == "tarsnap")).then_some("deletes backups")
         }
         "fdisk" | "gdisk" | "cfdisk" => (!short(args, 'l') && !long(args, "--list") && !short(args, 'v') && args.iter().any(|a| a.starts_with("/dev/"))).then_some(DISK),
         "dd" => args.iter().any(|a| a.strip_prefix("of=/dev/").is_some_and(|d| !matches!(d, "null" | "zero" | "stdout" | "stderr" | "tty" | "fd/1"))).then_some(DISK),
         "zfs" | "zpool" | "btrfs" | "lvremove" | "vgremove" | "pvremove" | "wipefs" | "sgdisk" | "sfdisk" | "parted" | "blkdiscard" | "cryptsetup" | "hdparm" | "nvme" | "tmutil" | "mdadm" | "badblocks" | "mkswap" | "vssadmin" | "wbadmin" | "diskpart" | "snapper" | "timeshift" | "lvreduce" | "ceph" | "rbd" | "newfs_apfs" | "asr" => {
             let p = plain(args, &[]);
             let any = |l: &[&str]| p.iter().take(3).any(|x| l.contains(&x.to_ascii_lowercase().as_str()));
-            if dry || matches!(n, "zfs" | "zpool" | "sgdisk" | "wipefs" | "blkdiscard" | "sfdisk") && short(args, 'n') || long(args, "--no-act") {
+            if dry && n != "zpool" && n != "lvremove" || matches!(n, "zfs" | "sgdisk" | "wipefs" | "blkdiscard" | "sfdisk") && short(args, 'n') || long(args, "--no-act") {
                 return None;
             }
             let hit = match n {
@@ -607,7 +642,7 @@ fn one(w: &[String], line: &str) -> Why {
                 "sgdisk" => args.iter().any(|a| matches!(a.as_str(), "-Z" | "-z" | "-o") || a.starts_with("--zap") || a.starts_with("--clear") || a.starts_with("--delete") || a.starts_with("-d")),
                 "sfdisk" => long(args, "--delete") || long(args, "--wipe") || line.contains('|') || line.contains('<'),
                 "parted" => p.iter().any(|x| matches!(*x, "mklabel" | "rm" | "mktable" | "mkpart" | "resizepart" | "move" | "resize")),
-                "cryptsetup" => any(&["erase", "luksformat", "reencrypt", "lukserase", "lukskillslot", "luksremovekey", "luksheaderrestore"]),
+                "cryptsetup" => any(&["erase", "luksformat", "reencrypt", "lukserase", "lukskillslot", "luksremovekey", "luksheaderrestore", "luksaddkey", "lukschangekey"]) || args.iter().any(|a| matches!(a.as_str(), "--dump-master-key" | "--dump-volume-key")),
                 "hdparm" => args.iter().any(|a| a.contains("security-erase") || a.contains("trim-sector")),
                 "nvme" => any(&["format", "sanitize"]),
                 "badblocks" => short(args, 'w'),
@@ -619,7 +654,7 @@ fn one(w: &[String], line: &str) -> Why {
         }
         "chmod" | "chown" | "chgrp" | "setfacl" | "chattr" | "chflags" | "chcon" => {
             let p = plain(args, &["-m", "-M", "-x", "--modify", "--reference"]);
-            let deep = short(args, 'R') || long(args, "--recursive") || args.iter().any(|a| a == "-R");
+            let deep = short(args, 'R') || has(args, "{}") || long(args, "--recursive") || args.iter().any(|a| a == "-R");
             let mode = p.first().copied().unwrap_or("");
             let open = n == "chmod" && (mode.trim_start_matches('0').len() == 3 && mode.ends_with("77") || matches!(mode, "a+rwx" | "a=rwx" | "ugo+rwx" | "+rwx" | "o+w" | "a+w" | "o+rw" | "a+rw" | "777"));
             let shut = n == "chmod" && matches!(mode, "000" | "0" | "0000" | "a-rwx" | "a-r" | "a=" | "ugo-rwx" | "-rwx" | "u-rwx") || n == "chattr" && args.iter().any(|a| a.starts_with('+') && a.contains('i'));
@@ -635,7 +670,13 @@ fn one(w: &[String], line: &str) -> Why {
             if suid || !mine && system && (deep || open || shut) || deep && p.iter().any(|t| *t == "/") {
                 Some(SYSTEM)
             } else {
-                (deep && (open || shut)).then_some("opens a whole folder to everyone, or closes it to you")
+                let keys = open && p.iter().skip(1).any(|f| crate::policy::is_secret_path(f));
+                // `chmod -R 700 ~`, `chown -R x /usr`: every file below gets the same rights
+                let all = deep && p.iter().skip(1).any(|f| matches!(f.trim_end_matches(['/', '*']), "" | "~" | "$HOME" | "/home" | "/Users" | "/usr" | "/var" | "/etc" | "/bin" | "/lib" | "/opt" | "/System" | "/Library" | "/root"));
+                if keys {
+                    return Some("lets everybody on this computer read or change a file with keys");
+                }
+                (deep && (open || shut) || all).then_some("opens a whole folder to everyone, or closes it to you")
             }
         }
         "userdel" | "deluser" | "groupdel" | "delgroup" => Some(SYSTEM),
@@ -690,14 +731,14 @@ fn mutation(t: &str) -> bool {
 /// Publishing a package, or changing one that others already use.
 fn package(n: &str, args: &[String], dry: bool) -> Why {
     let p = plain(args, &["-w", "--workspace", "--filter", "-F", "--prefix", "-C", "--dir", "--cwd", "--registry", "--tag", "--access", "--manifest-path", "-p", "--package", "--index-url", "--repository", "-r"]);
-    let p: Vec<&str> = p.into_iter().skip_while(|x| matches!(*x, "workspace" | "npm")).collect();
+    let p: Vec<&str> = p.into_iter().skip_while(|x| matches!(*x, "workspace" | "npm") || x.starts_with('+')).collect();
     let (a, b) = (p.first().copied().unwrap_or(""), p.get(1).copied().unwrap_or(""));
     if dry {
         return None;
     }
     let hit = match n {
         "npm" | "pnpm" | "yarn" | "bun" => matches!(a, "publish" | "unpublish" | "deprecate") || matches!(a, "owner" | "author") && matches!(b, "add" | "rm") || a == "token" && matches!(b, "create" | "revoke" | "delete") || a == "access" && matches!(b, "set" | "grant" | "public" | "revoke") || a == "dist-tag" && matches!(b, "add" | "rm") || a == "org" && matches!(b, "set" | "rm"),
-        "cargo" => matches!(a, "publish" | "yank") || a == "owner" && args.iter().any(|x| x.starts_with("--add") || x.starts_with("-a") || x.starts_with("--rem") || x.starts_with("-r")),
+        "cargo" => matches!(a, "publish" | "yank") || a == "release" && (short(args, 'x') || args.iter().any(|x| x == "-xv" || x == "--execute")) || a == "owner" && args.iter().any(|x| x.starts_with("--add") || x.starts_with("-a") || x.starts_with("--rem") || x.starts_with("-r")),
         "gem" => matches!(a, "push" | "yank") || a == "owner" && args.iter().any(|x| x.starts_with("-a") || x.starts_with("--add") || x.starts_with("-r") || x.starts_with("--rem")),
         "twine" => a == "upload",
         "setup.py" => p.contains(&"upload"),
@@ -742,7 +783,7 @@ pub fn read(commands: &[Vec<String>], line: &str) -> Why {
     }
     static RAW: OnceLock<Regex> = OnceLock::new();
     // Redis commands can come through a pipe, with quotes in them
-    if commands.iter().any(|c| !c.is_empty() && matches!(name(&c[0]).as_str(), "redis-cli" | "valkey-cli" | "keydb-cli")) && RAW.get_or_init(|| crate::pattern(r"(?i)\bFLUSH(?:ALL|DB)\b|\bSHUTDOWN\b|\bDEBUG\s+SEGFAULT").unwrap()).is_match(&line.replace(['"', '\'', '\\'], "")) {
+    if commands.iter().any(|c| !c.is_empty() && matches!(name(&c[0]).as_str(), "redis-cli" | "valkey-cli" | "keydb-cli")) && RAW.get_or_init(|| crate::pattern(r"(?i)\bFLUSH(?:ALL|DB)\b|\bSHUTDOWN\b|\bDEBUG\s+SEGFAULT").unwrap()).is_match(&line.replace("\\n", " ").replace("\\r", " ").replace(['"', '\'', '\\'], "")) {
         return Some(DATA);
     }
     // the SQL can come from the words, a pipe or a here-document

@@ -93,6 +93,9 @@ struct Reader {
     names: HashMap<String, String>,
     /// files this line downloads
     fetched: Vec<String>,
+    /// something came from the internet under a name that is not known, or was unpacked after it came
+    brought: bool,
+    loaded: bool,
     /// the folder the command runs in, when it is known: files in it are read
     dir: Option<PathBuf>,
     /// where a `cd` in this line went, as it was written: `~/.claude`
@@ -914,6 +917,23 @@ impl Reader {
             let remote = args.iter().filter(|a| a.contains("://") && (name != "curl" || args.iter().any(|o| o == "-O" || o == "--remote-name" || o.starts_with('-') && !o.starts_with("--") && o.contains('O')))).filter_map(|a| a.split(['?', '#']).next().and_then(|u| u.rsplit('/').next())).map(String::from);
             let got: Vec<String> = named.chain(glued).chain(remote).map(|f| f.trim_start_matches("./").to_string()).filter(|f| !f.is_empty()).collect();
             self.fetched.extend(got);
+            self.loaded = true;
+        }
+        // `gh release download`, `apt-get download`, `aria2c`: the name is known only afterwards
+        let word = |w: &str| args.iter().any(|a| a == w);
+        if matches!(name.as_str(), "axel" | "aria2c" | "wget2") || matches!(name.as_str(), "gh" | "glab" | "apt-get" | "apt" | "pip" | "pip3" | "http" | "https" | "xh") && (word("download") || word("--download")) && !word("--print-uris") || name == "rclone" && word("copyurl") || name == "wget" && args.iter().any(|a| matches!(a.as_str(), "-i" | "--input-file" | "-r" | "--recursive" | "--content-disposition") || a.contains(UNKNOWN) || a.contains('$')) {
+            (self.loaded, self.brought) = (true, true);
+        }
+        if self.loaded && (matches!(name.as_str(), "unzip" | "7z" | "7za" | "gunzip" | "unxz" | "bunzip2" | "dpkg-deb" | "dpkg" | "ar" | "cpio" | "bsdtar" | "unrar" | "rpm2cpio") || matches!(name.as_str(), "tar" | "gtar") && args.first().is_some_and(|a| a.contains('x') || a == "-C")) {
+            self.brought = true;
+        }
+        // what then runs is not there yet: it came with this line
+        if self.brought {
+            let new = |a: &str| !a.is_empty() && !a.starts_with('-') && !a.contains(UNKNOWN) && !self.files.contains_key(a.trim_start_matches("./")) && !Path::new(a).exists() && self.dir.as_ref().is_some_and(|d| !d.join(a).exists());
+            let script = args.iter().find(|a| !a.starts_with('-')).is_some_and(|a| new(a));
+            if first.contains('/') && new(first) || (is_shell(&name) || is_language(&name) || matches!(name.as_str(), "source" | ".")) && script && !args.iter().any(|a| a == "-m" || a == "-c" || a == "-e") {
+                self.out.fetched = true;
+            }
         }
         if matches!(name.as_str(), "base64" | "openssl" | "gpg" | "xxd") {
             self.fetched.extend(args.windows(2).filter(|x| matches!(x[0].as_str(), "-o" | "-out" | "--output")).map(|x| x[1].trim_start_matches("./").to_string()));

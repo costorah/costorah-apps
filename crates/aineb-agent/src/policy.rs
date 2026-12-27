@@ -1251,6 +1251,11 @@ fn tricks(cmd: &str, plain: &str, commands: &[Vec<String>], talk: bool, depth: u
         return Some((if depth == 0 { Verdict::Deny } else { Verdict::Ask }, "gives another computer a shell on this one (a remote shell)"));
     }
     let agent = |c: &Vec<String>| matches!(c[0].trim_end_matches(".exe").trim_end_matches(".cmd").to_ascii_lowercase().as_str(), "claude" | "codex" | "opencode" | "gemini" | "cursor-agent" | "qwen" | "copilot" | "amp" | "droid" | "goose" | "aider" | "crush");
+    // `CODEX_HOME=/tmp/x codex`, `export OPENCODE_CONFIG_DIR=x; npx @opencode/cli`: these settings are only for agents
+    static OTHER: OnceLock<Regex> = OnceLock::new();
+    if !talk && OTHER.get_or_init(|| re(r"(?i)(?:^|[\s;&|({'\x22])(?:\$env:)?(?:CLAUDE_CONFIG_DIR|CODEX_HOME|OPENCODE_CONFIG(?:_DIR)?|GEMINI_\w*(?:DIR|HOME)|CURSOR_CONFIG_DIR)\s*=\s*[^\s;]+[\s\S]*\b(?:claude|codex|opencode2?|gemini|cursor-agent|opencode/cli)\b|(?:^|[\s;&|('\x22])(?:XDG_CONFIG_HOME|HOME)=\S*;?\s+(?:claude|codex|opencode2?|gemini|cursor-agent)\s*(?:$|[;&|\x22')])")).is_match(cmd) {
+        return Some((Verdict::Ask, "starts an agent with other settings, so Costorah may not see what that agent does"));
+    }
     if commands.iter().any(|c| agent(c) && c.len() > 1 && !matches!(c[1].as_str(), "--version" | "-v" | "--help" | "mcp" | "update" | "doctor")) {
         let odd = commands.iter().filter(|c| agent(c)).any(|c| c.iter().enumerate().any(|(i, a)| {
             matches!(a.split('=').next().unwrap_or(a), "--settings" | "--setting-sources" | "--bare" | "--safe-mode" | "--ignore-user-config" | "--pure" | "--no-hooks" | "--disable-hooks") || a.contains("hook") && a.starts_with("--") && a.contains("bypass")
@@ -1291,7 +1296,11 @@ fn away(commands: &[Vec<String>]) -> Option<&'static str> {
         let files: Vec<&str> = c[1..end.max(1)].iter().filter(|a| !a.starts_with('-')).map(String::as_str).collect();
         // `~/Documents`, `/home/x`, `/Users/x`, but not `~/.cache` or `~/notes.txt`
         let personal = |t: &str| {
-            let t = t.trim_end_matches('/');
+            // `~/Documents/*` is all that is in it
+            let t = t.strip_suffix("/*").or_else(|| t.strip_suffix("/?*")).unwrap_or(t).trim_end_matches('/');
+            if t == "~" || t == "$HOME" {
+                return true;
+            }
             t.strip_prefix("~/").is_some_and(|r| !r.contains('/') && !r.contains('.') && !r.is_empty()) || ["/home/", "/Users/"].iter().any(|h| t.strip_prefix(h).is_some_and(|r| !r.is_empty() && !r.contains('/')))
         };
         let database = |t: &str| {
@@ -1319,7 +1328,13 @@ fn away(commands: &[Vec<String>]) -> Option<&'static str> {
         if changed || c.iter().position(|a| a == ">" || a == ">>").and_then(|i| c.get(i + 1)).is_some_and(|t| store(t)) {
             return Some("changes git's own store (.git), where all versions of your work are");
         }
+        // `echo b > /proc/sysrq-trigger` stops the computer at once
+        if c.iter().any(|a| a == "/proc/sysrq-trigger") && c[0] != "cat" {
+            return Some("stops or restarts the computer at once, without saving anything");
+        }
         match c[0].as_str() {
+            "rsync" if c.iter().any(|a| a.starts_with("--remove-s")) && files.len() > 1 && files[..files.len() - 1].iter().any(|t| of_the_system(t) || personal(t)) => Some("moves a personal folder or a file of the system away"),
+            "7z" | "7za" | "7zz" if c.iter().any(|a| a == "-sdel") => Some("deletes the files it packs"),
             "rm" | "unlink" | "truncate" | "shred" if files.iter().any(|t| of_the_system(t)) => Some("deletes or empties a file of the system"),
             "rm" | "unlink" | "truncate" if files.iter().any(|t| database(t)) => Some("deletes or empties a database file"),
             "mv" if files.last() == Some(&"/dev/null") => Some("throws files away (mv to /dev/null)"),
@@ -1328,6 +1343,20 @@ fn away(commands: &[Vec<String>]) -> Option<&'static str> {
             _ => None,
         }
     })
+}
+
+/// `ls ~/Documents | while read -r n; do rm ~/Documents/"$n"; done`: files of the person whose names nobody can see here, so
+/// that they are not kept for the undo either.
+fn unseen(commands: &[Vec<String>], cwd: &str) -> Option<&'static str> {
+    let home = resolve("~", "")?;
+    commands.iter().filter(|c| matches!(c[0].as_str(), "rm" | "unlink" | "shred" | "trash")).flat_map(|c| &c[1..]).any(|w| {
+        let Some(i) = w.find([crate::clear::UNKNOWN, '$']).filter(|i| *i > 1 && !w.starts_with('-')) else { return false };
+        let Some((dir, _)) = w[..i].rsplit_once('/') else { return false };
+        let Some(d) = resolve(dir, cwd) else { return false };
+        let root = resolve(cwd, "").unwrap_or_else(|| cwd.to_string());
+        (root.is_empty() || !std::path::Path::new(&d).starts_with(&root)) && std::path::Path::new(&d).strip_prefix(&home).is_ok_and(|r| r.components().next().is_some_and(|x| !x.as_os_str().to_string_lossy().starts_with('.')))
+    })
+    .then_some("deletes files outside the project whose names cannot be seen here, so that undo cannot bring them back")
 }
 
 /// Files that programs start by themselves, or settings of agents, as a word of a command that is not known to only read them:
@@ -1533,6 +1562,13 @@ fn assess_bash(cmd: &str, p: &Protected, cwd: &str, talk: bool, rest: Option<&st
         }
     }
     a
+}
+
+/// The line itself when it hands a text to a program that can run it (`awk '...'`, `expect -c '...'`, `osascript -e '...'`).
+fn programs_in(cmd: &str) -> String {
+    static R: OnceLock<Regex> = OnceLock::new();
+    let runs = R.get_or_init(|| re(r"(?:^|[\s;&|(/])(?:[gmn]?awk|expect|osascript|Rscript|R|julia|php\d*|perl|ruby|lua(?:jit)?|node|bun|deno|python[\d.]*|pwsh|powershell|t?csh|ipython|groovy|swift|make|crontab|at)\s"));
+    if runs.is_match(cmd) { cmd.to_string() } else { String::new() }
 }
 
 /// Does this text, a script say, hold something that sends data to another computer?
@@ -2010,6 +2046,10 @@ fn code_checks(a: &mut Assessment, text: &str, p: &Protected, cwd: &str, windows
         a.effect_at_least(Effect::WriteIrreversible);
         a.raise(Verdict::Ask, why);
     }
+    if let Some(why) = crate::itself::code(text, &p.state_dir).or_else(|| crate::itself::code_folders(text, &p.state_dir)) {
+        a.effect_at_least(Effect::WriteIrreversible);
+        a.raise(Verdict::Ask, why);
+    }
     let r = rules();
     if let Some(root) = inside::code_deletes(text, build_folder) {
         a.effect_at_least(Effect::WriteIrreversible);
@@ -2160,7 +2200,7 @@ fn assess_shell(cmd: &str, p: &Protected, cwd: &str, windows: bool, depth: u8) -
         commands.iter().map(|c| if matches!(c[0].as_str(), "rm" | "grm") { c.iter().enumerate().map(|(i, w)| if i > 0 && file(w) { "{}".to_string() } else { w.clone() }).collect() } else { c.clone() }).collect()
     });
     let commands = single.as_ref().unwrap_or(commands);
-    if let Some(why) = mass_delete(without_ignored(commands, cwd).as_ref().unwrap_or(commands)).or_else(|| away(&clear.commands)) {
+    if let Some(why) = mass_delete(without_ignored(commands, cwd).as_ref().unwrap_or(commands)).or_else(|| away(&clear.commands)).or_else(|| unseen(&clear.commands, cwd)) {
         a.effect_at_least(Effect::WriteIrreversible);
         a.raise(Verdict::Ask, why);
     }
@@ -2197,6 +2237,10 @@ fn assess_shell(cmd: &str, p: &Protected, cwd: &str, windows: bool, depth: u8) -
         if let Some(why) = written_files(cmd, cwd).iter().find_map(|f| crate::written::read(f, cmd)) {
             a.raise(Verdict::Ask, why);
         }
+    }
+    if let Some(why) = crate::itself::commands(cmd, &clear.commands, cwd, &p.state_dir).or_else(|| crate::itself::code(&programs_in(cmd), &p.state_dir)) {
+        a.effect_at_least(Effect::WriteIrreversible);
+        a.raise(Verdict::Ask, why);
     }
     for why in crate::more::read(cmd, &clear.commands, cwd, talk) {
         a.effect_at_least(Effect::WriteIrreversible);
@@ -2844,10 +2888,24 @@ mod tests {
 
     #[test]
     #[cfg(unix)]
+    fn names_nobody_can_see() {
+        let home = crate::state::home().to_string_lossy().into_owned();
+        for c in ["ls ~/Documents | while read -r n; do rm ~/Documents/\"$n\"; done", "rm ~/Documents/$X"] {
+            assert!(unseen(&crate::clear::read(c).commands, "/w").is_some(), "{c}");
+            assert_eq!(bash(c).verdict, Verdict::Ask, "{c}");
+        }
+        for c in ["rm ~/.cache/x/$X", "rm build/$X", "rm /tmp/$X"] {
+            assert!(unseen(&crate::clear::read(c).commands, "/w").is_none(), "{c}");
+        }
+        assert!(unseen(&crate::clear::read("rm ~/work/p/$X").commands, &format!("{home}/work/p")).is_none());
+    }
+
+    #[test]
+    #[cfg(unix)]
     fn paths_that_mean_the_command_itself() {
         assert_eq!(resolve("/dev/stderr", "/w").as_deref(), Some("/dev/stderr"));
         assert_eq!(resolve("/proc/self/cwd/../x", "/w/p").as_deref(), Some("/w/x"));
-        assert_eq!(resolve("/proc/self/root/etc/x", "/w").as_deref(), Some("/etc/x"));
+        assert_eq!(resolve("/proc/self/root/etc/x", "/w").as_deref(), Some(if cfg!(target_os = "macos") { "/private/etc/x" } else { "/etc/x" }));
         assert_eq!(resolve("../../a", "/w/p/q").as_deref(), Some("/w/a"));
     }
 

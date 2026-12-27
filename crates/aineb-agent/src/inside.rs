@@ -305,6 +305,17 @@ pub fn code_commands(text: &str) -> Vec<String> {
         let all = words(&c[2]);
         if c[1].to_ascii_lowercase().starts_with("os.exec") { all.split_once(' ').map(|x| x.1.to_string()).unwrap_or(all) } else { all }
     }));
+    // `new Deno.Command('rm', { args: ['-rf', '/'] })`, and a line of IPython: `!rm -rf $p`
+    static D: OnceLock<(Regex, Regex, Regex)> = OnceLock::new();
+    let (deno, bang, name) = D.get_or_init(|| (re(r#"\bCommand\(\s*["'\x60]([^"'\x60]+)["'\x60]\s*,\s*\{[^}]*\bargs\s*:\s*\[([^\]]*)\]"#), re(r"(?m)^\s*!{1,2}([a-zA-Z/~.][^\n]*)$"), re(r"\$(\w+)|\{(\w+)\}")));
+    out.extend(deno.captures_iter(text).map(|c| format!("{} {}", &c[1], words(&c[2]))));
+    out.extend(bang.captures_iter(text).take(20).map(|c| {
+        name.replace_all(&c[1], |n: &regex::Captures| {
+            let all = values(text, n.get(1).or(n.get(2)).map_or("", |m| m.as_str()));
+            if let [one] = all[..] { one.trim_matches(['"', '\'']).to_string() } else { n[0].to_string() }
+        })
+        .into_owned()
+    }));
     for c in literal_commands(text) {
         if !out.contains(&c) {
             out.push(c);
