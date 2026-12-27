@@ -92,7 +92,7 @@
         <div class="stepcard-head"><span class="badge">2</span><div><h3>Ask the rules</h3><p>Is this action blocked, risky, or fine?</p></div></div>
         <ul class="subs">
           <li><p>Built-in blocks</p><p>Deleting your home folder, formatting a disk, sending a credential file or an API key over the network.</p></li>
-          <li><p>Built-in asks</p><p>Force pushes, <code>git reset --hard</code>, <code>sudo</code>, publishing a package, running a script straight from the internet, payments.</p></li>
+          <li><p>Built-in asks</p><p>Force pushes, <code>git reset --hard</code>, <code>sudo</code>, publishing a package, running a script straight from the internet, sending your documents away, payments.</p></li>
           <li><p>Your own rules</p><p><code>rules.json</code> and the rules you set on the web. Rules from the web can never lift a block or a question.</p></li>
           <li><p>Spending limits</p><p><code>limits.json</code> sets a limit per payment and per day for payment tools. Payments inside a limit go through without a question. Costorah asks when the amount or currency is unclear. Limits set on the web can only make this stricter.</p></li>
         </ul>
@@ -140,6 +140,13 @@
     <div class="card">
       <h3>No internet, or the cloud is down</h3>
       <p class="muted">Every check still runs on the laptop. Approvals fall back to your agent's own prompt.</p>
+    </div>
+  </section>
+
+  <section class="wrap block" id="undo">
+    <div class="card lime">
+      <h2>Files are gone? Undo</h2>
+      <p>Some deletes can't be seen in a command, for example when a test script empties a folder. So Costorah copies your project's files before each command. When files disappear, it tells the agent, asks you before the next command, and <code>aineb-agent undo</code> or the dashboard puts them back. The copies stay on your laptop. Some files are not covered, such as <code>.env</code> and keys; see <a href="/security#known">what it does not catch yet</a>.</p>
     </div>
   </section>
 

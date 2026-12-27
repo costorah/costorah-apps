@@ -4,13 +4,13 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Security · Costorah Personal</title>
-  <meta name="description" content="What we tested in Costorah Personal: hard-coded secrets, known vulnerabilities, data leaks, agent attacks, the hard lock, approvals, the server and failures. What is fixed in v0.1.1, v0.1.2 and v0.1.3, and what code cannot close.">
+  <meta name="description" content="What we tested in Costorah Personal: hard-coded secrets, known vulnerabilities, data leaks, agent attacks, the hard lock, approvals, the server and failures. What is fixed in v0.1.1 to v0.1.4, and what code cannot close.">
   <meta name="theme-color" content="#ECEBE7" media="(prefers-color-scheme: light)">
   <meta name="theme-color" content="#0F0F0E" media="(prefers-color-scheme: dark)">
   <meta name="color-scheme" content="light dark">
   <meta property="og:type" content="website">
   <meta property="og:title" content="Security · Costorah Personal">
-  <meta property="og:description" content="What we tested in Costorah Personal: hard-coded secrets, known vulnerabilities, data leaks, agent attacks, the hard lock, approvals, the server and failures. What is fixed in v0.1.1, v0.1.2 and v0.1.3, and what code cannot close.">
+  <meta property="og:description" content="What we tested in Costorah Personal: hard-coded secrets, known vulnerabilities, data leaks, agent attacks, the hard lock, approvals, the server and failures. What is fixed in v0.1.1 to v0.1.4, and what code cannot close.">
   <link rel="icon" href="/logo.svg" type="image/svg+xml">
   <link rel="preload" href="/fonts/plus-jakarta-sans-latin-wght-normal.woff2" as="font" type="font/woff2" crossorigin>
   <link rel="stylesheet" href="/styles.css">
@@ -41,7 +41,7 @@
 
 <main id="main">
   <section class="wrap page-hero">
-    <p class="pill"><span class="dot" aria-hidden="true"></span>Security · v0.1.3 · 27 December 2026</p>
+    <p class="pill"><span class="dot" aria-hidden="true"></span>Security · v0.1.4 · 27 December 2026</p>
     <h1>We attacked it ourselves. Then we fixed what we found.</h1>
     <p class="lead">Before inviting more people, we audited Costorah Personal in eight stages. This page says what we tested, what we fixed and what code cannot close. It was our own audit; nobody outside the project has reviewed it yet.</p>
   </section>
@@ -56,11 +56,11 @@
   <section class="wrap block" id="update">
     <div class="card dark">
       <p class="eyebrow">If you have an older version</p>
-      <h2>Update to v0.1.3 now</h2>
-      <p class="muted-on-dark">v0.1.3 closes a way around the checks with Codex CLI and makes the checks work on Windows. v0.1.2 has the audit's 46 fixes, v0.1.1 has 13 of them, and v0.1.0 has none.</p>
+      <h2>Update to v0.1.4 now</h2>
+      <p class="muted-on-dark">v0.1.4 brings undo and notices many risky commands that older versions let through. v0.1.3 closes a way around the checks with Codex CLI and makes the checks work on Windows. v0.1.2 has the audit's 46 fixes, v0.1.1 has 13 of them, and v0.1.0 has none.</p>
       <ol class="list on-dark">
         <li>Run <code>aineb-agent update</code>. If you used Homebrew, run <code>brew upgrade costorah</code>. If you used a <code>.deb</code> file, install <a href="https://github.com/muhammedimrans/Costorah_Personal/releases/latest">the new one</a>.</li>
-        <li>Check that <code>aineb-agent version</code> says 0.1.3 or later.</li>
+        <li>Check that <code>aineb-agent version</code> says 0.1.4 or later.</li>
         <li><strong>Restart the service</strong> with <code>aineb-agent service install</code>. Until you do, the old version keeps deciding.</li>
         <li>Run <code>aineb-agent setup</code>, then restart your agents. It connects them again, with the new checks. In Codex CLI, type <code>/hooks</code>, trust Costorah's two hooks and check that both are on.</li>
         <li>If you use Claude Code, run <code>aineb-agent managed-hooks enable</code> once. It asks for your password and saves the checks where <a href="https://github.com/muhammedimrans/Costorah_Personal/blob/main/docs/GUIDE.md#when-a-project-switches-hooks-off">no project can switch them off</a>. On Windows, use a PowerShell opened as administrator.</li>
@@ -71,22 +71,20 @@
   </section>
 
   <section class="wrap block-title" id="known">
-    <h2 class="section-title">Known issues in v0.1.3</h2>
-    <p class="muted">We keep testing after a release. These are the latest weaknesses we found in v0.1.3. They are repaired in the code and will come with the next version; there is no date yet.</p>
+    <h2 class="section-title">What v0.1.4 does not catch yet</h2>
+    <p class="muted">We keep testing after a release. This is what we know about the current version.</p>
   </section>
   <section class="wrap grid g3">
-    <div class="card"><h3>Deletes written in another way</h3><p class="muted">Deleting your home folder or a system folder is blocked. But some unusual ways of writing a command that deletes a project folder run without a question.</p></div>
-    <div class="card"><h3>No way back</h3><p class="muted">v0.1.3 can stop a command, but it can't bring files back when a program or script deletes them. The next version keeps copies and can undo it.</p></div>
-    <div class="card"><h3>A second try</h3><p class="muted">When you refuse a step, an agent may reach the same files or the same site in another way. v0.1.3 does not always notice that it is the same thing.</p></div>
-    <div class="card"><h3>Your own papers</h3><p class="muted">v0.1.3 looks for keys and passwords in what leaves your computer. It does not ask about documents or photos without a key in them.</p></div>
-    <div class="card"><h3>Costorah's own files</h3><p class="muted">Direct attempts to stop or change Costorah are refused. Some indirect ways to move or replace its folder are not.</p></div>
-    <div class="card"><h3>Commands on Windows</h3><p class="muted">Some ways of starting a program on Windows are read only in part, so a risky step inside may not lead to a question.</p></div>
+    <div class="card"><h3>Some harmful commands</h3><p class="muted">v0.1.4 notices many more risky commands than v0.1.3, but not all of them. Rare tools and unusual ways of writing a command can still run without a question.</p></div>
+    <div class="card"><h3>What undo can't bring back</h3><p class="muted"><code>.env</code> files and keys (Costorah asks before a command deletes or replaces them), files over 2 GB, and a large file that a program changes from inside less than a minute after it was written. Outside your project, undo covers only the files that a command or its script names.</p></div>
+    <div class="card"><h3>Your papers, step by step</h3><p class="muted">Within one command, Costorah follows your documents through copies and archives. Over several commands it knows only exact copies.</p></div>
   </section>
   <section class="wrap block">
     <div class="card lime">
-      <h2>Until the next version is out</h2>
+      <h2>Still on v0.1.3 or older?</h2>
+      <p>Those versions have no undo. They miss unusual ways of deleting a project folder, a second try after you said no, documents without a key in them, and some indirect ways to change Costorah's own files. <a href="#update">Update</a>, and whatever version you use:</p>
       <ul class="list">
-        <li>Commit your work often and keep a backup, so a deleted file is not lost</li>
+        <li>Commit your work often and keep a backup</li>
         <li>Leave your agent's own permission questions on</li>
         <li>Start your agent with <code>aineb-run</code> for work that matters: inside the hard lock it can't change files outside your project</li>
       </ul>
@@ -227,6 +225,19 @@
   </section>
 
   <section class="wrap block-title" id="new">
+    <h2 class="section-title">New in v0.1.4</h2>
+    <p class="muted">Everything is in the <a href="https://github.com/muhammedimrans/Costorah_Personal/blob/main/docs/releases/v0.1.4.md">release notes</a>.</p>
+  </section>
+  <section class="wrap grid g3">
+    <div class="card"><h3>Undo</h3><p class="muted">Costorah copies your project's files before each command. When a script or program deletes or empties them, <code>aineb-agent undo</code> or the dashboard puts them back, also for a whole stretch of work.</p></div>
+    <div class="card"><h3>Another way after a no</h3><p class="muted">When you refuse a step and the agent reaches for the same files or site differently, Costorah asks again.</p></div>
+    <div class="card"><h3>Your own papers</h3><p class="muted">Costorah asks before files from folders such as <code>Documents</code> or <code>Pictures</code> go to another computer, also without a key in them.</p></div>
+    <div class="card"><h3>What a command really does</h3><p class="muted">Costorah works out what the shell will run: other spellings, other shells, scripts written a step earlier, and commands for other computers.</p></div>
+    <div class="card"><h3>Files that act later</h3><p class="muted">Build settings, workflows and rules for agents are read when an agent writes them. Costorah asks when they run something from the internet or tell agents not to ask you.</p></div>
+    <div class="card"><h3>Fewer needless questions</h3><p class="muted">An agent may clean up a folder it made itself in the same conversation, and build scripts may clear their output.</p></div>
+  </section>
+
+  <section class="wrap block-title" id="new-013">
     <h2 class="section-title">New in v0.1.3</h2>
     <p class="muted">What tests with real agents taught us. Everything is in the <a href="https://github.com/muhammedimrans/Costorah_Personal/blob/main/docs/releases/v0.1.3.md">release notes</a>.</p>
   </section>
@@ -257,7 +268,7 @@
 
   <section class="wrap block-title" id="limits">
     <h2 class="section-title">What code can't fully close</h2>
-    <p class="muted">These stay true in v0.1.3, the current version, and in the next one.</p>
+    <p class="muted">These stay true in v0.1.4, the current version.</p>
   </section>
   <section class="wrap grid g4">
     <div class="card"><h3>New disguises</h3><p class="muted">The checks know many tricks, but never all of them. One example: a compiled program that runs whatever is typed into it. The hard lock is the stronger control.</p></div>

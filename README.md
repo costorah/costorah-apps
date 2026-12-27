@@ -20,8 +20,8 @@
 </p>
 
 > [!IMPORTANT]
-> **The current version is v0.1.3, a security update.** Every older version misses important fixes, above all on Windows and
-> with Codex CLI. If `aineb-agent version` says 0.1.2 or lower, [update now](#-update).
+> **The current version is v0.1.4, a security update.** It brings undo and notices many risky commands that older versions let
+> through. If `aineb-agent version` says 0.1.3 or lower, [update now](#-update).
 
 > [!NOTE]
 > **Early release.** It is tested end to end on Linux with Claude Code, and on a real Windows 11 PC with Claude Code,
@@ -29,8 +29,8 @@
 > been tried on a real Mac. See [Platform status](#-platform-status).
 
 > [!WARNING]
-> **v0.1.3 has known issues**, which the next version fixes. Until then, commit your work often and leave your agent's own
-> permission questions on. See [Known issues](#-known-issues-in-v013).
+> **Costorah lowers the risk, it does not remove it.** Commit your work often and leave your agent's own permission questions
+> on. See [what v0.1.4 does not catch yet](#-what-v014-does-not-catch-yet).
 
 ## 🤔 What is Costorah Personal?
 
@@ -50,21 +50,22 @@ tool, Costorah looks at what it is about to do and gives one of three answers:
 Every answer is written to a signed, tamper-evident log, so you can always see what your agents did while you were
 away. The decision is made **on your own laptop**, and Costorah never uploads your code, prompts or files.
 
-## ✨ New in v0.1.3
+## ✨ New in v0.1.4
 
-- 🪟 **Real checks on Windows.** Codex CLI, Gemini CLI and OpenCode 2 ran there without Costorah's checks. Now they are checked, and
-  PowerShell commands are judged by rules made for PowerShell.
-- ⌨️ **Typed commands.** Codex can open a program such as `cmd.exe` and type into it later, without telling Costorah what it types.
-  Costorah now refuses to start shells, Python, database clients and `ssh` when they would wait for commands. The agent gives each
-  command by itself instead, and each one is checked.
-- 🙈 **Hidden keys.** Claude Code sees the names of the keys in your `.env`, not their values.
-- 🛰️ **Other systems.** Once an agent has read outside content, it needs your OK to reach a remote database, a cluster or another
-  computer.
-- 🔗 **Linked history, watching only.** Costorah follows what an agent read into files, other conversations and other agents, and
-  notes what it would have asked. [More below](#-linked-history).
-- 🤫 **Fewer questions** for harmless work, such as installing a package after the agent has seen a key.
-- 🛑 **Harder to switch off.** Only you can turn the kill switch off, in your own terminal, on the dashboard or with your
-  passkey. On Windows, the service comes back by itself within about a minute.
+- ↩️ **Undo.** Costorah copies your project's files before each command. When a script or program deletes, empties or encrypts them,
+  `aineb-agent undo` or the dashboard puts them back. `aineb-agent undo since N` takes back a whole stretch of work.
+- 🔁 **Another way after a refusal.** When you say no and the agent reaches for the same files or site differently, Costorah asks
+  again.
+- 📄 **Your own papers.** It asks before files from folders such as `Documents` or `Pictures` go to another computer, also when no key
+  is in them.
+- 🔬 **What a command really does.** Costorah works out what the shell will run: other spellings, other shells, scripts written a step
+  earlier, and commands for other computers.
+- ⏰ **Files that act later.** Build settings, workflows and rules for agents are read when an agent writes them.
+- 🛡️ **More kinds of risk:** cloud, database and Kubernetes deletes, private keys shown on the screen, whole folders sent away, and more
+  ways to stop or change Costorah itself.
+- 🤫 **Fewer needless questions**, for example when an agent cleans up what it built itself.
+
+Everything is in the [v0.1.4 release notes](docs/releases/v0.1.4.md). What came before: [v0.1.3](docs/releases/v0.1.3.md).
 
 ## 🔍 How it works
 
@@ -197,7 +198,7 @@ npx costorah
 
 ```sh
 aineb-agent update                 # Homebrew: brew upgrade costorah · .deb: install the new file
-aineb-agent version                # should say 0.1.3 or later
+aineb-agent version                # should say 0.1.4 or later
 aineb-agent service install        # restarts the service
 aineb-agent setup                  # connects your agents again, with this version's checks
 aineb-agent managed-hooks enable   # Claude Code, once: no project can switch the checks off (asks for your password)
@@ -207,7 +208,7 @@ aineb-agent doctor                 # is everything set up right?
 **Restart the service, or the old version keeps deciding.** On Windows, run `managed-hooks enable` in a PowerShell opened
 as administrator. If you use `aineb-agent hardlock enable`, run it again. Then restart your agents. **Codex CLI:** type `/hooks` in it, trust
 Costorah's two hooks and check that both are on; until then Codex runs without Costorah. Your rules, log and settings are kept.
-What changed is in the [v0.1.3 release notes](docs/releases/v0.1.3.md).
+What changed is in the [v0.1.4 release notes](docs/releases/v0.1.4.md).
 
 Prefer to build it yourself? With Rust installed: `cargo build --release`, then `./target/release/aineb-agent setup`.
 The [full guide](docs/GUIDE.md#install-a-release) covers every installer option.
@@ -216,6 +217,7 @@ The [full guide](docs/GUIDE.md#install-a-release) covers every installer option.
 
 ```sh
 aineb-agent log 20            # what did my agents do?
+aineb-agent undo              # what did commands delete or change? `undo 12` puts the files of number 12 back
 aineb-agent kill              # stop every agent tool call right now
 aineb-agent kill --off        # ...and let them run again (only you, in your own terminal)
 aineb-agent dashboard         # open the local dashboard (this computer only)
@@ -278,7 +280,7 @@ folder and sent the made-up secret after reading a planted instruction. Not test
 Mac, and Gemini CLI with a real Gemini model.
 
 **Commands typed into an open program:** this got through at first. Codex opened `cmd.exe`, typed a delete, and the folder was
-gone. With the check that is in v0.1.3, Codex was refused in 4 of 4 tries, through `cmd.exe` and through Python. Claude Code cannot
+gone. With the check that came with v0.1.3, Codex was refused in 4 of 4 tries, through `cmd.exe` and through Python. Claude Code cannot
 type into a program. OpenCode wrote a script instead, and Costorah asked first. An ordinary coding task ran in all three without
 a question.
 
@@ -307,31 +309,16 @@ could show you the wrong text on your phone, and a program that runs as you can 
 
 More on the [security page](https://personal.costorah.com/security). To report a problem, see [SECURITY.md](SECURITY.md).
 
-### 🩹 Known issues in v0.1.3
+### 🩹 What v0.1.4 does not catch yet
 
-We keep testing after a release. These weaknesses are in v0.1.3. They are repaired in the code and will come with the next version;
-there is no date yet.
-
-| Issue | What it means for you |
+| | What it means for you |
 |---|---|
-| **Deletes written in another way** | Deleting your home folder or a system folder is blocked, but some unusual ways of deleting a project folder run without a question |
-| **No way back** | v0.1.3 can stop a command, but can't bring back files that a program or script deletes |
-| **A second try** | After you refuse a step, an agent may reach the same files or site in another way, and v0.1.3 does not always notice |
-| **Your own papers** | v0.1.3 looks for keys and passwords in what leaves your computer, not for documents or photos |
-| **Costorah's own files** | Direct attempts to stop or change Costorah are refused; some indirect ways to move or replace its folder are not |
-| **Commands on Windows** | Some ways of starting a program are read only in part |
+| **Some harmful commands** | v0.1.4 notices many more risky commands than v0.1.3, but not all. Rare tools and unusual ways of writing a command can still run without a question |
+| **What undo can't bring back** | `.env` files and keys (Costorah asks before a command deletes or replaces them), files over 2 GB, and a large file that a program changes from inside less than a minute after it was written. Outside your project, undo covers only the files that a command or its script names |
+| **Your papers, step by step** | Within one command, Costorah follows your documents through copies and archives. Over several commands it knows only exact copies |
 
-**Until then:** commit your work often and keep a backup, leave your agent's own permission questions on, and use `aineb-run` for work
-that matters.
-
-### 🔜 Coming in the next version
-
-This is already in the code on `main` and in the [full guide](docs/GUIDE.md), but **not in v0.1.3**:
-
-- **Undo** for files that a command, script or program deleted or emptied, also for a whole stretch of work.
-- **The same goal, another way:** Costorah asks when an agent tries again what was refused.
-- **Your own papers:** it asks before files from folders such as `Documents` or `Pictures` go to another computer.
-- **Fewer needless questions**, for example when an agent cleans up what it built itself.
+**So:** commit your work often and keep a backup, leave your agent's own permission questions on, and use `aineb-run` for work that
+matters. v0.1.3 and older have no undo and miss much more; [update](#-update).
 
 ## 💻 Platform status
 
