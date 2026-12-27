@@ -430,7 +430,7 @@
         <div class="card-head"><div><h2>What changed</h2><p class="quiet">Your present version is kept as well, so putting files back can itself be undone</p></div></div>
         <ul class="acts-list rule-list" data-undo></ul>
       </section>
-      <p class="hint">Not copied: files with secrets (such as <code>.env</code>), files over 20 MB, folders that tools make again (such as <code>node_modules</code>), and everything outside the project folder. The copies stay on this computer. The same from the terminal: <code>aineb-agent undo</code>.</p>
+      <p class="hint">Not copied: files with secrets (such as <code>.env</code>), files over 2 GB, folders that tools make again (such as <code>node_modules</code>), and everything outside the project folder. A large file (over 20 MB) that a program changes from inside may have no copy; one that is deleted or replaced has. The copies stay on this computer. The same from the terminal: <code>aineb-agent undo</code>.</p>
     </section>
 
     <!-- ======================================================== this laptop -->
@@ -838,16 +838,18 @@
       var btns = el('div', null, 'btns');
       if (r.undone) btns.appendChild(el('span', 'Files are back', 'chip chip-lime'));
       else {
-        var b = el('button', 'Put back', 'chip'); b.type = 'button';
+        [['Put back', 'Really put back?', false, 'Put the files of this command back'], ['Back to before this', 'Really everything since then?', true, 'Put the project back as it was before this command: this one and all after it. New files stay.']].forEach(function (w) {
+        var b = el('button', w[0], 'chip'); b.type = 'button'; b.title = w[3];
         b.onclick = function () {
-          if (!b.hasAttribute('data-sure')) { b.setAttribute('data-sure', ''); b.textContent = 'Really put back?'; b.className = 'chip chip-orange'; setTimeout(function () { if (b.isConnected) { b.removeAttribute('data-sure'); b.textContent = 'Put back'; b.className = 'chip'; } }, 6000); return; }
+          if (!b.hasAttribute('data-sure')) { b.setAttribute('data-sure', ''); b.textContent = w[1]; b.className = 'chip chip-orange'; setTimeout(function () { if (b.isConnected) { b.removeAttribute('data-sure'); b.textContent = w[0]; b.className = 'chip'; } }, 6000); return; }
           b.disabled = true;
-          api('POST', '/v1/undo', { id: r.id }).then(function (x) {
+          api('POST', '/v1/undo', { id: r.id, since: w[2] }).then(function (x) {
             b.removeAttribute('data-sure');
             toast(x.back.length + ' file(s) are as they were.' + (x.not.length ? ' Not put back: ' + x.not.map(function (f) { return f[0] + ' (' + f[1] + ')'; }).slice(0, 3).join(', ') : ''), x.not.length > 0); refresh();
           }).catch(function (e) { b.removeAttribute('data-sure'); toast(e.message, true); refresh(); });
         };
         btns.appendChild(b);
+        });
       }
       li.appendChild(btns); ul.appendChild(li);
     });

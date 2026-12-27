@@ -73,6 +73,7 @@ fn decode_utf16(b64: &str) -> Option<String> {
 /// more than a build folder? `Some(true)`: the home folder, a drive or a system folder.
 pub fn code_deletes(text: &str, build_dir: impl Fn(&str) -> bool) -> Option<bool> {
     let text = &plain_quotes(text);
+    let text = &whole_folders(text);
     static R: OnceLock<(Regex, Regex, Regex, Regex)> = OnceLock::new();
     let (tree, node, many, root) = R.get_or_init(|| {
         (
@@ -130,6 +131,46 @@ fn plain_quotes(t: &str) -> std::borrow::Cow<'_, str> {
     R.get_or_init(|| re(r"''([^'\n]+)''")).replace_all(t, "'$1'")
 }
 
+/// `for (const f of readdirSync(out)) rmSync(path.join(out, f), ...)` empties `out`: read as if it deleted `out` itself.
+fn whole_folders(text: &str) -> std::borrow::Cow<'_, str> {
+    static R: OnceLock<Regex> = OnceLock::new();
+    let r = R.get_or_init(|| re(r"\bfor\s*\(\s*const\s+([A-Za-z_]\w*)\s+of\s+(?:await\s+)?(?:\w+\.){0,2}readdir(?:Sync)?\(\s*([A-Za-z_]\w*)\s*\)\s*\)|\bfor\s+([A-Za-z_]\w*)\s+in\s+os\.listdir\(\s*([A-Za-z_]\w*)\s*\)\s*:"));
+    let mut t = std::borrow::Cow::Borrowed(text);
+    for c in r.captures_iter(text) {
+        let (Some(item), Some(dir)) = (c.get(1).or(c.get(3)), c.get(2).or(c.get(4))) else { continue };
+        let (item, dir) = (item.as_str(), dir.as_str());
+        // the name means only this, and each delete in the loop is about it
+        let other = Regex::new(&format!(r"\b{item}\s*(?:[-+*/|&?]{{0,3}}=[^=]|:=)|\bas\s+{item}\b|[,(\[]\s*{item}\s*[,)\]]?\s*=[^=>]")).is_ok_and(|r| r.is_match(text));
+        if other || r.captures_iter(text).filter(|c| c.get(1).or(c.get(3)).is_some_and(|m| m.as_str() == item)).count() > 1 {
+            continue;
+        }
+        let Ok(join) = Regex::new(&format!(r"\b(rmSync|rm|shutil\.rmtree)\(\s*(?:os\.)?path\.join\(\s*{dir}\s*,\s*{item}\s*\)")) else { continue };
+        t = join.replace_all(&t, format!("$1({dir}")).into_owned().into();
+    }
+    t
+}
+
+/// A PowerShell script with the folder it lies in instead of `$PSScriptRoot` and its older spelling.
+fn with_own_folder(text: &str, dir: &Path) -> String {
+    let d = dir.to_string_lossy().replace('\\', "/");
+    if d.is_empty() || !d.chars().all(|c| c.is_alphanumeric() || matches!(c, '/' | ':' | '.' | '-' | '_')) {
+        return text.to_string();
+    }
+    static R: OnceLock<Regex> = OnceLock::new();
+    R.get_or_init(|| re(r"(?i)\$PSScriptRoot\b|\$\{PSScriptRoot\}|\(?\bSplit-Path\s+(?:-Parent\s+(?:-Path\s+)?\$(?:MyInvocation\.MyCommand\.(?:Path|Definition)|PSCommandPath)\b|(?:-Path\s+)?\$(?:MyInvocation\.MyCommand\.(?:Path|Definition)|PSCommandPath)\s+-Parent\b)\)?")).replace_all(text, |c: &regex::Captures| {
+        let (open, close) = (c[0].starts_with('('), c[0].ends_with(')'));
+        // inside a text or in front of the rest of a path it stands as it is, elsewhere it is a value
+        let (from, to) = c.get(0).map_or((0, 0), |m| (m.start(), m.end()));
+        let bare = text[..from].rsplit('\n').next().unwrap_or("").matches('"').count() % 2 == 1 || text[to..].starts_with(['/', '\\']);
+        let d = if bare { d.clone() } else { format!("'{d}'") };
+        match (open, close) {
+            (true, false) => format!("({d}"),
+            (false, true) => format!("{d})"),
+            _ => d,
+        }
+    }).into_owned()
+}
+
 /// The path a value in a program stands for, when it is written out: `'out'`, `path.join(__dirname, 'public')`,
 /// `Path(__file__).parent / 'out'`, or a name for one of these.
 fn written_out(text: &str, v: &str, deep: u8) -> Option<String> {
@@ -182,6 +223,7 @@ fn written_out(text: &str, v: &str, deep: u8) -> Option<String> {
 /// could have put something of the person under such a name before.
 pub fn folders_deleted(text: &str) -> Option<Vec<String>> {
     let text = &without_remarks(&plain_quotes(text));
+    let text = &whole_folders(text);
     static R: OnceLock<[Regex; 4]> = OnceLock::new();
     let [tree, node, single, moves] = R.get_or_init(|| {
         [
@@ -465,7 +507,9 @@ fn read(path: &Path, kind: Option<Kind>) -> Option<Script> {
         let first = text.lines().next().filter(|l| l.starts_with("#!"))?;
         Some(if ["python", "node", "ruby", "perl", "php", "deno", "bun"].iter().any(|i| first.contains(i)) { Kind::Code } else { Kind::Unix })
     })?;
-    Some(Script { name, kind, text: without_comments(kind, &text), dir: path.parent().map(Path::to_path_buf).unwrap_or_default() })
+    let dir = path.parent().map(Path::to_path_buf).unwrap_or_default();
+    let text = if kind == Kind::Windows { with_own_folder(&without_comments(kind, &text), &dir) } else { without_comments(kind, &text) };
+    Some(Script { name, kind, text, dir })
 }
 
 /// The script files this command runs, with what is in them, and the commands behind `npm run x`.
@@ -543,6 +587,26 @@ pub fn scripts(cmd: &str, cwd: &str) -> Vec<Script> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_script_knows_its_own_folder() {
+        let f = |t: &str| with_own_folder(t, Path::new("/w/p"));
+        assert_eq!(f("$o = Join-Path $PSScriptRoot 'out'"), "$o = Join-Path '/w/p' 'out'");
+        assert_eq!(f("$r = Split-Path -Parent $MyInvocation.MyCommand.Path\nrm \"$PSScriptRoot/a\" $PSScriptRoot/b"), "$r = '/w/p'\nrm \"/w/p/a\" /w/p/b");
+        assert_eq!(f("(Split-Path -Parent $PSCommandPath)"), "'/w/p'");
+        assert_eq!(with_own_folder("$PSScriptRoot", Path::new("/w/a b")), "$PSScriptRoot");
+    }
+
+    #[test]
+    fn a_loop_that_empties_a_folder_deletes_it() {
+        let t = "const out = path.join(__dirname, 'gen');\nfor (const name of fs.readdirSync(out)) {\n fs.rmSync(path.join(out, name), { recursive: true, force: true });\n}";
+        assert_eq!(folders_deleted(t).map(|l| l.join(" ")).as_deref(), Some("gen"));
+        assert_eq!(code_deletes(t, |d| d == "gen"), None);
+        assert!(code_deletes(t, |_| false).is_some());
+        for (a, b) in [("(const name", "(let name"), (" fs.rmSync", " name = '../src'; fs.rmSync"), (" fs.rmSync", " const q = (name = '../src') => 1; fs.rmSync"), ("path.join(out, name)", "path.join('src', name)"), ("readdirSync(out)", "readdirSync('src')")] {
+            assert!(folders_deleted(&t.replace(a, b)).is_none_or(|l| l != ["gen"]), "{b}");
+        }
+    }
 
     #[test]
     fn remarks_and_patterns() {

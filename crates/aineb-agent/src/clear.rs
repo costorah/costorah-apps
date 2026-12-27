@@ -310,10 +310,8 @@ impl Reader {
             if !full.contains("/.") && !full.starts_with('.') {
                 continue;
             }
-            if let (true, Some((d, p))) = (full.contains(['*', '?', '[']), full.rsplit_once('/')) {
-                let place = d.strip_prefix('~').map(|x| crate::state::home().join(x.trim_start_matches('/'))).unwrap_or_else(|| self.dir.clone().unwrap_or_default().join(d));
-                let Ok(rx) = crate::pattern(&format!("^{}$", regex::escape(p).replace(r"\*", ".*").replace(r"\?", ".").replace(r"\[", "[").replace(r"\]", "]"))) else { continue };
-                found.extend(std::fs::read_dir(place).into_iter().flatten().flatten().take(2000).map(|e| e.file_name().to_string_lossy().into_owned()).filter(|n| rx.is_match(n)).take(30).map(|n| format!("{d}/{n}")));
+            if full.contains(['*', '?', '[']) {
+                found.extend(self.spelled(&full));
             } else if full != *t || name == "git" {
                 found.push(full);
             }
@@ -409,8 +407,43 @@ impl Reader {
         let Some(dir) = &self.dir else { return vec![] };
         let new = |f: &str| std::fs::metadata(dir.join(f)).and_then(|m| m.modified()).is_ok_and(|m| m.elapsed().map_or(true, |e| e.as_secs() < 86_400));
         let mut names: Vec<String> = r.captures_iter(t).take(60).filter_map(|c| c.get(1).or(c.get(2))).map(|m| m.as_str().trim_start_matches("./").to_string()).collect();
+        // `from settings import cleanup` is the file settings/cleanup.py
+        static F: std::sync::OnceLock<regex::Regex> = std::sync::OnceLock::new();
+        static O: std::sync::OnceLock<regex::Regex> = std::sync::OnceLock::new();
+        let from = F.get_or_init(|| crate::pattern(r"(?m)(?:^|;)\s*(?:from\s+\.?([A-Za-z_][\w.]*)\s+import\s+\(?\s*([A-Za-z_]\w*)|import\s+([A-Za-z_]\w*(?:\.\w+)+))").unwrap());
+        for c in from.captures_iter(t).take(40) {
+            let m = c.get(1).or(c.get(3)).map_or("", |m| m.as_str()).replace('.', "/");
+            names.extend(c.get(2).map(|n| format!("{m}/{}", n.as_str())));
+            names.push(m);
+        }
         names.dedup();
-        names.iter().flat_map(|n| [n.clone(), format!("{n}.py"), format!("{n}/__init__.py"), format!("{n}.js"), format!("{n}.mjs"), format!("{n}.cjs"), format!("{n}/index.js")]).filter(|f| f.contains('.') && new(f)).take(6).filter_map(|f| self.file(&f)).collect()
+        // `exec(open('clean.py').read())`, `runpy.run_path('x.py')`, `dofile('x.lua')`: run here and now, however old
+        let runs = O.get_or_init(|| crate::pattern(r#"\b(?:open|run_path|dofile|loadfile|load|execfile|require_relative|include|require|read_text|Path|readFileSync)\s*\(?\s*(?:\\?['"])\s*([\w./-]+\.(?:py|js|cjs|mjs|rb|pl|lua|php|jl|R))\b"#).unwrap());
+        let now: Vec<String> = if t.contains("exec") || t.contains("eval") || t.contains("run_path") || t.contains("dofile") || t.contains("load") || t.contains("include") || t.contains("require") { runs.captures_iter(t).take(8).filter_map(|c| self.file(&c[1])).collect() } else { vec![] };
+        now.into_iter().chain(names.iter().flat_map(|n| [n.clone(), format!("{n}.py"), format!("{n}/__init__.py"), format!("{n}.js"), format!("{n}.mjs"), format!("{n}.cjs"), format!("{n}/index.js")]).filter(|f| f.contains('.') && new(f)).take(6).filter_map(|f| self.file(&f))).collect()
+    }
+
+    /// `~/.clau?e/settings.json`: which files that is, with a pattern in any part of the path.
+    fn spelled(&self, path: &str) -> Vec<String> {
+        let (start, rest) = match path.strip_prefix("~/") {
+            Some(r) => ("~".to_string(), r),
+            None => (if path.starts_with('/') { "" } else { "." }.to_string(), path.trim_start_matches('/')),
+        };
+        let real = |p: &str| match p.strip_prefix('~') {
+            Some(r) => crate::state::home().join(r.trim_start_matches('/')),
+            None if p.is_empty() => PathBuf::from("/"),
+            None => self.dir.clone().unwrap_or_default().join(p),
+        };
+        let mut at = vec![start];
+        for part in rest.split('/').filter(|p| !p.is_empty() && *p != ".") {
+            if !part.contains(['*', '?', '[']) {
+                at.iter_mut().for_each(|a| *a = format!("{a}/{part}"));
+                continue;
+            }
+            let Ok(rx) = crate::pattern(&format!("^{}$", regex::escape(part).replace(r"\*", ".*").replace(r"\?", ".").replace(r"\[", "[").replace(r"\]", "]").replace("[!", "[^"))) else { return vec![] };
+            at = at.iter().take(20).flat_map(|a| std::fs::read_dir(real(a)).into_iter().flatten().flatten().take(2000).map(|e| e.file_name().to_string_lossy().into_owned()).filter(|n| rx.is_match(n) && (part.starts_with('.') || !n.starts_with('.'))).take(30).map(|n| format!("{a}/{n}")).collect::<Vec<_>>()).collect();
+        }
+        at.into_iter().take(40).map(|p| p.strip_prefix("./").map(String::from).unwrap_or(p)).collect()
     }
 
     /// Remember a value. One that doubles itself (`a=$a$a`, again and again) stops being known.
@@ -848,6 +881,12 @@ impl Reader {
         }
         let printed = self.program(&words, stdin, depth);
         if let Some(f) = to {
+            // `> .gi?/hooks/pre-commit`: bash writes to the file that fits
+            if f.contains(['*', '?', '[']) && (f.contains("/.") || f.starts_with('.')) {
+                for f in self.spelled(f) {
+                    self.out.commands.insert(0, vec![":".into(), ">".into(), f]);
+                }
+            }
             if let Some(at) = self.at.clone().filter(|a| a.contains("/.") && !f.starts_with(['/', '~'])) {
                 self.out.commands.insert(0, vec![":".into(), ">".into(), format!("{}/{}", at.trim_end_matches('/'), f.trim_start_matches("./"))]);
             }

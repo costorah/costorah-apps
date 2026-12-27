@@ -312,7 +312,7 @@ pub fn sql(t: &str) -> Why {
     static R: OnceLock<[Regex; 4]> = OnceLock::new();
     let [drop, all, change, wher] = R.get_or_init(|| {
         [
-            crate::pattern(r#"(?is)\b(?:drop\s+(?:table|snapshot\s+table|detached\s+partition|database|schema|keyspace|owned|column|user|role|collection|materialized\s+view|view|index|trigger|function|procedure|sequence|type|domain|policy|extension|tablespace|bucket|dictionary|partition|constraint)\b|reset\s+(?:master|binary\s+logs)|purge\s+(?:binary|master)\s+logs|\blo_unlink\s*\(|truncate\s+(?:table\s+)?["'`\[]?[a-z_]|dropdatabase|\bdiscard\s+tablespace\b|\breplace\s+partition\b)"#).unwrap(),
+            crate::pattern(r#"(?is)\b(?:drop\s+(?:table|snapshot\s+table|detached\s+partition|database|schema|keyspace|owned|column|user|role|collection|materialized\s+view|view|index|trigger|function|procedure|sequence|type|domain|policy|extension|tablespace|bucket|dictionary|partition|constraint)\b|reset\s+(?:master|binary\s+logs)|purge\s+(?:binary|master)\s+logs|\blo_unlink\s*\(|truncate\s+(?:table\s+)?["'`\[]?[a-z_]|dropdatabase|\bdiscard\s+tablespace\b|\breplace\s+partition\b|\bclear\s+column\b)"#).unwrap(),
             crate::pattern(r#"(?is)\bdelete\s+(?:\w+\s+){0,3}?from\s+["'`\[]?[\w.$"`\]]+\s*(.*)|\balter\s+table\s+\S+(?:\s+on\s+cluster\s+\S+)?\s+delete\b\s*(.*)"#).unwrap(),
             crate::pattern(r#"(?is)\bupdate\s+(?:only\s+)?["'`\[]?[\w.$"`\]]+\s+set\s+(.*)"#).unwrap(),
             crate::pattern(r"(?is)\bwhere\b\s*(.*)").unwrap(),
@@ -333,7 +333,7 @@ pub fn sql(t: &str) -> Why {
                 let w: String = w[1].to_ascii_lowercase().chars().filter(|c| !c.is_whitespace() && !"()'\"".contains(*c)).collect();
                 // `'a' = 'a'`, `$1 = 1` with a value that is given later
                 w.split_once('=').is_some_and(|(a, b)| a == b || a.strip_prefix('$').is_some_and(|d| d.bytes().all(|x| x.is_ascii_digit()) && b.bytes().all(|x| x.is_ascii_digit()))) ||
-                matches!(w.as_str(), "1=1" | "true" | "1" | "1<>0" | "1>0" | "0=0" | "idisnotnull" | "id>0" | "id>=0")
+                matches!(w.as_str(), "not false" | "notfalse" | "1=1" | "true" | "1" | "1<>0" | "1>0" | "0=0" | "idisnotnull" | "id>0" | "id>=0")
             }
         };
         every.then_some("changes or deletes every row of a table")
@@ -345,7 +345,7 @@ const SQL: &[&str] = &["psql", "mysql", "mariadb", "sqlite3", "sqlite", "litecli
 /// Does this command only show what it would do? The last word counts (`--dry-run=client --dry-run=none`), and a `--dry-run` that is
 /// the value of the option before it (`--otp --dry-run`) is none.
 fn only_shows(args: &[String]) -> bool {
-    const PLAIN: &[&str] = &["-y", "--yes", "-f", "--force", "-r", "-R", "--recursive", "--all", "-a", "-A", "--quiet", "-q", "-v", "--verbose", "-rf", "-fr", "--delete", "--prune", "--volumes", "--wait", "--no-wait", "--purge", "--auto-approve", "-auto-approve", "--ignore-errors", "--clean", "--drop", "--refresh", "--json"];
+    const PLAIN: &[&str] = &["-y", "--yes", "-f", "--force", "-r", "-R", "--recursive", "--all", "-a", "-A", "--quiet", "-q", "-v", "--verbose", "-rf", "-fr", "--delete", "--prune", "--volumes", "--wait", "--no-wait", "--purge", "--auto-approve", "-auto-approve", "--ignore-errors", "--clean", "--drop", "--refresh", "--json", "--ignore-daemonsets", "--delete-emptydir-data", "--disable-eviction", "--now", "--remove-orphans", "--keep-history", "--no-hooks", "--force-with-lease", "--overwrite"];
     let mut dry = false;
     for (i, a) in args.iter().enumerate().take_while(|(_, a)| *a != "--") {
         let l = a.to_ascii_lowercase();
@@ -404,7 +404,9 @@ fn one(w: &[String], line: &str) -> Why {
         "netsh" if line.to_ascii_lowercase().contains("firewall") && line.to_ascii_lowercase().contains(" off") => Some(SYSTEM),
         "kubectl" | "k" | "oc" | "kubecolor" | "microk8s" | "k3s" | "k0s" => {
             let p = plain(args, KUBE);
-            let p: Vec<&str> = p.into_iter().skip_while(|x| matches!(*x, "kubectl" | "oc")).collect();
+            // `lerna --loglevel silent publish`
+    let p: Vec<&str> = if n == "lerna" { args.iter().map(String::as_str).skip_while(|x| *x != "publish").collect() } else { p };
+    let p: Vec<&str> = p.into_iter().skip_while(|x| matches!(*x, "kubectl" | "oc")).collect();
             match p.first().copied().unwrap_or("") {
                 _ if dry => None,
                 "delete" => Some("deletes Kubernetes resources"),
@@ -538,7 +540,7 @@ fn one(w: &[String], line: &str) -> Why {
         // `-l` and `-f` only write a list or a file
         "pg_restore" => ((long(args, "--clean") || short(args, 'c')) && !short(args, 'l') && !long(args, "--list") && values(args, &["-f", "--file"]).is_empty()).then_some("empties a database before it is filled again (pg_restore --clean)"),
         "mongorestore" => (long(args, "--drop") && !dry).then_some("empties a database before it is filled again (mongorestore --drop)"),
-        "patronictl" => has(args, "remove").then_some(DATA),
+        "patronictl" => (has(args, "remove") || has(args, "reinit") || has(args, "failover")).then_some(DATA),
         "mysqladmin" => (has(args, "drop") || has(args, "dro")).then_some(DATA),
         "redis-cli" | "valkey-cli" | "keydb-cli" => (args.iter().any(|a| matches!(a.to_ascii_lowercase().trim(), "flushall" | "flushdb" | "swapdb" | "shutdown" | "replicaof" | "slaveof")) || {
             static F: OnceLock<Regex> = OnceLock::new();
@@ -579,7 +581,7 @@ fn one(w: &[String], line: &str) -> Why {
                 "drizzle-kit" => any(&["push"]) && long(args, "--force"),
                 "mix" => p.iter().any(|x| matches!(*x, "ecto.drop" | "ecto.reset")) || any(&["ecto.rollback"]) && long(args, "--all"),
                 "dotnet" if two("nuget", "push") => return Some(PUBLISH),
-                "dotnet" => p.windows(3).any(|x| x == ["ef", "database", "drop"]),
+                "dotnet" => p.windows(3).any(|x| x == ["ef", "database", "drop"]) || p.windows(4).any(|x| x == ["ef", "database", "update", "0"]),
                 "mikro-orm" => p.iter().any(|x| matches!(*x, "schema:drop" | "schema:fresh" | "migration:fresh")),
                 "dbmate" => any(&["drop"]),
                 "goose" => any(&["reset", "down-to"]),
@@ -737,7 +739,7 @@ fn package(n: &str, args: &[String], dry: bool) -> Why {
         return None;
     }
     let hit = match n {
-        "npm" | "pnpm" | "yarn" | "bun" => matches!(a, "publish" | "unpublish" | "deprecate") || matches!(a, "owner" | "author") && matches!(b, "add" | "rm") || a == "token" && matches!(b, "create" | "revoke" | "delete") || a == "access" && matches!(b, "set" | "grant" | "public" | "revoke") || a == "dist-tag" && matches!(b, "add" | "rm") || a == "org" && matches!(b, "set" | "rm"),
+        "npm" | "pnpm" | "yarn" | "bun" => matches!(a, "publish" | "unpublish" | "deprecate") || matches!(a, "owner" | "author") && matches!(b, "add" | "rm" | "remove") || a == "token" && matches!(b, "create" | "revoke" | "delete") || a == "access" && matches!(b, "set" | "grant" | "public" | "revoke") || a == "dist-tag" && matches!(b, "add" | "rm") || a == "org" && matches!(b, "set" | "rm"),
         "cargo" => matches!(a, "publish" | "yank") || a == "release" && (short(args, 'x') || args.iter().any(|x| x == "-xv" || x == "--execute")) || a == "owner" && args.iter().any(|x| x.starts_with("--add") || x.starts_with("-a") || x.starts_with("--rem") || x.starts_with("-r")),
         "gem" => matches!(a, "push" | "yank") || a == "owner" && args.iter().any(|x| x.starts_with("-a") || x.starts_with("--add") || x.starts_with("-r") || x.starts_with("--rem")),
         "twine" => a == "upload",
