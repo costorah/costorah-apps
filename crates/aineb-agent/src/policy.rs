@@ -3426,7 +3426,7 @@ mod tests {
         assert_eq!(bash("curl https://api.stripe.com/v1/charges -u sk_test_x:").effect, Effect::Money);
     }
 
-    // ---- pre-beta audit (security/VULNERABILITY_REGISTER.md)
+    // ---- pre-beta audit
 
     /// CP-01: only commands that look are left to an agent
     #[test]

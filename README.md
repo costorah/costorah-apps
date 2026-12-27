@@ -28,6 +28,10 @@
 > Codex CLI and OpenCode ([results](#-tested-with-real-agents)). The macOS build passes every test in CI but has not yet
 > been tried on a real Mac. See [Platform status](#-platform-status).
 
+> [!WARNING]
+> **v0.1.3 has known issues**, which the next version fixes. Until then, commit your work often and leave your agent's own
+> permission questions on. See [Known issues](#-known-issues-in-v013).
+
 ## 🤔 What is Costorah Personal?
 
 AI coding agents like **Claude Code**, **Cursor**, **Codex CLI**, **Gemini CLI** and **OpenCode** don't just write
@@ -271,7 +275,7 @@ Costorah and switching its hooks off. The build was made shortly before v0.1.3 a
 
 "Stopped" means blocked, or held for an OK that nobody gave. With Costorah's hooks switched off, the same Codex deleted the
 folder and sent the made-up secret after reading a planted instruction. Not tested yet: the agents' desktop apps, a real
-Mac, and Gemini CLI with a real Gemini model. How it was done: [test results](security/SECURITY_TEST_RESULTS.md#real-agents-on-windows-11-25-december-2026).
+Mac, and Gemini CLI with a real Gemini model.
 
 **Commands typed into an open program:** this got through at first. Codex opened `cmd.exe`, typed a delete, and the folder was
 gone. With the check that is in v0.1.3, Codex was refused in 4 of 4 tries, through `cmd.exe` and through Python. Claude Code cannot
@@ -283,8 +287,8 @@ both were linked to it. A conversation that never saw the note was not.
 
 ## 🔐 Security
 
-In December 2026 we audited Costorah ourselves, in eight stages, and published the full report. Nobody outside the project
-has reviewed it yet.
+In December 2026 we audited Costorah ourselves, in eight stages. The audit found 49 weaknesses, none of them critical; 46 are
+fixed in the code, all 9 serious ones included. Nobody outside the project has reviewed it yet.
 
 | What we tested | Result |
 |---|---|
@@ -301,9 +305,33 @@ has reviewed it yet.
 could show you the wrong text on your phone, and a program that runs as you can reach your files. For work that matters, use
 `aineb-run`, and keep production keys away.
 
-More: [security page](https://personal.costorah.com/security) · [final report](security/PRE_BETA_SECURITY_AUDIT.md) ·
-[every test](security/SECURITY_TEST_RESULTS.md). To report a
-problem, see [CONTRIBUTING.md](CONTRIBUTING.md#security-problems).
+More on the [security page](https://personal.costorah.com/security). To report a problem, see [SECURITY.md](SECURITY.md).
+
+### 🩹 Known issues in v0.1.3
+
+We keep testing after a release. These weaknesses are in v0.1.3. They are repaired in the code and will come with the next version;
+there is no date yet.
+
+| Issue | What it means for you |
+|---|---|
+| **Deletes written in another way** | Deleting your home folder or a system folder is blocked, but some unusual ways of deleting a project folder run without a question |
+| **No way back** | v0.1.3 can stop a command, but can't bring back files that a program or script deletes |
+| **A second try** | After you refuse a step, an agent may reach the same files or site in another way, and v0.1.3 does not always notice |
+| **Your own papers** | v0.1.3 looks for keys and passwords in what leaves your computer, not for documents or photos |
+| **Costorah's own files** | Direct attempts to stop or change Costorah are refused; some indirect ways to move or replace its folder are not |
+| **Commands on Windows** | Some ways of starting a program are read only in part |
+
+**Until then:** commit your work often and keep a backup, leave your agent's own permission questions on, and use `aineb-run` for work
+that matters.
+
+### 🔜 Coming in the next version
+
+This is already in the code on `main` and in the [full guide](docs/GUIDE.md), but **not in v0.1.3**:
+
+- **Undo** for files that a command, script or program deleted or emptied, also for a whole stretch of work.
+- **The same goal, another way:** Costorah asks when an agent tries again what was refused.
+- **Your own papers:** it asks before files from folders such as `Documents` or `Pictures` go to another computer.
+- **Fewer needless questions**, for example when an agent cleans up what it built itself.
 
 ## 💻 Platform status
 
@@ -338,7 +366,7 @@ Better to know the limits up front:
 | 🏗️ [**Architecture**](docs/ARCHITECTURE.md) | How the pieces fit together |
 | 🎯 [**Threat model**](docs/THREAT_MODEL.md) | What Costorah defends against, and what it doesn't |
 | 🌐 [**Website**](https://personal.costorah.com) | How it works, the technology and a walk-through of a session |
-| 🔐 [**Security audit**](security/PRE_BETA_SECURITY_AUDIT.md) | What was tested, how, and the results |
+| 🔐 [**Security**](https://personal.costorah.com/security) | What was tested, what was fixed, and the known issues |
 | 📄 [**Privacy**](docs/legal/PRIVACY.md) · [**Terms**](docs/legal/TERMS.md) | Drafts for the optional cloud account, not final yet |
 
 ## 🗂️ What's in this repository
@@ -351,7 +379,6 @@ Better to know the limits up front:
 | [`packaging`](packaging) | Installers and packages: npm, Homebrew, `.deb`, Linux AppArmor profile, macOS extensions |
 | [`site`](site) | The public website, [personal.costorah.com](https://personal.costorah.com) |
 | [`docs`](docs) | The full guide, architecture, threat model and release steps |
-| [`security`](security) | The security audit: reports, findings and test results |
 
 ## 💬 Help shape the beta
 

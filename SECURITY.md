@@ -23,4 +23,5 @@ The newest release gets security fixes. `aineb-agent update` installs it, after 
   other people's accounts.
 - [What Costorah protects against, and what it does not](docs/THREAT_MODEL.md) lists the known limits. A way around a
   rule that is not listed there is welcome as a report.
-- The [security audit](security/) of the pre-beta version is public.
+- The [security page](https://personal.costorah.com/security) has a summary of our own tests and the
+  [known issues](https://personal.costorah.com/security#known) in the current version.
