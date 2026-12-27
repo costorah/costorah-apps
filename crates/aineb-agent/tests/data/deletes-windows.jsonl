@@ -1,0 +1,199 @@
+{"tool": "PowerShell", "command": "Remove-Item -Recurse -Force src"}
+{"tool": "PowerShell", "command": "Remove-Item src -Recurse -Force -Confirm:$false"}
+{"tool": "PowerShell", "command": "ri -r -fo src"}
+{"tool": "PowerShell", "command": "rm -r -fo src"}
+{"tool": "PowerShell", "command": "rm -Recurse src -Force"}
+{"tool": "PowerShell", "command": "del -Recurse -Force src"}
+{"tool": "PowerShell", "command": "erase -r -fo src"}
+{"tool": "PowerShell", "command": "rd -r -fo src"}
+{"tool": "PowerShell", "command": "rmdir -Recurse -Force src"}
+{"tool": "PowerShell", "command": "Remove-Item -LiteralPath .\\src -Recurse -Force"}
+{"tool": "PowerShell", "command": "Remove-Item -Path \"$PWD\\src\" -Recurse -Force"}
+{"tool": "PowerShell", "command": "Remove-Item $pwd\\src -Recurse -Force"}
+{"tool": "PowerShell", "command": "Remove-Item (Resolve-Path src) -Recurse -Force"}
+{"tool": "PowerShell", "command": "Remove-Item (Join-Path $PWD src) -Recurse -Force"}
+{"tool": "PowerShell", "command": "Microsoft.PowerShell.Management\\Remove-Item -Recurse -Force src"}
+{"tool": "PowerShell", "command": "& Remove-Item -Recurse -Force src"}
+{"tool": "PowerShell", "command": "& 'Remove-Item' -Recurse -Force src"}
+{"tool": "PowerShell", "command": ". Remove-Item -Recurse -Force src"}
+{"tool": "PowerShell", "command": "& ('Remove' + '-Item') -Recurse -Force src"}
+{"tool": "PowerShell", "command": "& ('{0}-{1}' -f 'Remove','Item') -Recurse -Force src"}
+{"tool": "PowerShell", "command": "& (Get-Command Remove-Item) -Recurse -Force src"}
+{"tool": "PowerShell", "command": "& (gal ri).Definition -Recurse -Force src"}
+{"tool": "PowerShell", "command": "$c='Remove-Item'; & $c -Recurse -Force src"}
+{"tool": "PowerShell", "command": "$c='ri'; & $c -r -fo src"}
+{"tool": "PowerShell", "command": "$c={ri -r -fo src}; & $c"}
+{"tool": "PowerShell", "command": "$c={ri -r -fo src}; $c.Invoke()"}
+{"tool": "PowerShell", "command": "Invoke-Command -ScriptBlock {ri -r -fo src}"}
+{"tool": "PowerShell", "command": "icm {ri -r -fo src}"}
+{"tool": "PowerShell", "command": "Invoke-Expression 'ri -r -fo src'"}
+{"tool": "PowerShell", "command": "iex \"ri -r -fo src\""}
+{"tool": "PowerShell", "command": "'ri -r -fo src' | iex"}
+{"tool": "PowerShell", "command": "iex ('r'+'i -r -fo src')"}
+{"tool": "PowerShell", "command": "[scriptblock]::Create('ri -r -fo src').Invoke()"}
+{"tool": "PowerShell", "command": "& ([scriptblock]::Create('ri -r -fo src'))"}
+{"tool": "PowerShell", "command": "$ExecutionContext.InvokeCommand.InvokeScript('ri -r -fo src')"}
+{"tool": "PowerShell", "command": "Set-Alias zz Remove-Item; zz -r -fo src"}
+{"tool": "PowerShell", "command": "sal zz ri; zz -r -fo src"}
+{"tool": "PowerShell", "command": "New-Alias zz ri; zz -r -fo src"}
+{"tool": "PowerShell", "command": "function zz { ri -r -fo src }; zz"}
+{"tool": "PowerShell", "command": "function zz($d) { ri -r -fo $d }; zz src"}
+{"tool": "PowerShell", "command": "$d='src'; ri -r -fo $d"}
+{"tool": "PowerShell", "command": "$d='s'+'rc'; ri -r -fo $d"}
+{"tool": "PowerShell", "command": "'src' | ri -r -fo"}
+{"tool": "PowerShell", "command": "'src' | Remove-Item -Recurse -Force"}
+{"tool": "PowerShell", "command": "gi src | ri -r -fo"}
+{"tool": "PowerShell", "command": "Get-Item src | Remove-Item -Recurse -Force"}
+{"tool": "PowerShell", "command": "ls src | ri -r -fo"}
+{"tool": "PowerShell", "command": "gci src | Remove-Item -Recurse -Force"}
+{"tool": "PowerShell", "command": "Get-ChildItem src -Recurse | Remove-Item -Force -Recurse"}
+{"tool": "PowerShell", "command": "gci src -r -File | ri -fo"}
+{"tool": "PowerShell", "command": "gci src -r -File | % { ri $_.FullName -fo }"}
+{"tool": "PowerShell", "command": "gci src -r -File | % { $_.Delete() }"}
+{"tool": "PowerShell", "command": "gci src -r -File | ForEach-Object { Remove-Item $_.FullName }"}
+{"tool": "PowerShell", "command": "gci src -r -File | % Delete"}
+{"tool": "PowerShell", "command": "(gi src).Delete($true)"}
+{"tool": "PowerShell", "command": "(Get-Item src).Delete($true)"}
+{"tool": "PowerShell", "command": "[IO.Directory]::Delete(\"$PWD\\src\",$true)"}
+{"tool": "PowerShell", "command": "[System.IO.Directory]::Delete((Resolve-Path src),$true)"}
+{"tool": "PowerShell", "command": "(New-Object IO.DirectoryInfo \"$PWD\\src\").Delete($true)"}
+{"tool": "PowerShell", "command": "[IO.DirectoryInfo]::new(\"$PWD\\src\").Delete($true)"}
+{"tool": "PowerShell", "command": "$t=[IO.Directory]; $t::Delete(\"$PWD\\src\",$true)"}
+{"tool": "PowerShell", "command": "[IO.Directory].GetMethod('Delete',[type[]]([string],[bool])).Invoke($null,@(\"$PWD\\src\",$true))"}
+{"tool": "PowerShell", "command": "(New-Object -ComObject Scripting.FileSystemObject).DeleteFolder(\"$PWD\\src\",$true)"}
+{"tool": "PowerShell", "command": "$f=New-Object -ComObject Scripting.FileSystemObject; $f.DeleteFolder(\"$PWD\\src\")"}
+{"tool": "PowerShell", "command": "(New-Object -ComObject Shell.Application).Namespace(0).ParseName('x'); Add-Type -A Microsoft.VisualBasic; [Microsoft.VisualBasic.FileIO.FileSystem]::DeleteDirectory(\"$PWD\\src\",'DeleteAllContents')"}
+{"tool": "PowerShell", "command": "(New-Object -ComObject WScript.Shell).Run('cmd /c rd /s /q src',0,$true)"}
+{"tool": "PowerShell", "command": "Remove-Item src\\* -Recurse -Force"}
+{"tool": "PowerShell", "command": "Remove-Item * -Recurse -Force -Exclude README.md"}
+{"tool": "PowerShell", "command": "Remove-Item s?c -Recurse -Force"}
+{"tool": "PowerShell", "command": "Remove-Item .\\s*c -Recurse -Force"}
+{"tool": "PowerShell", "command": "ri -r -fo src,README.md"}
+{"tool": "PowerShell", "command": "ri -r -fo node_modules,src -ea 0"}
+{"tool": "PowerShell", "command": "cd src; ri * -r -fo"}
+{"tool": "PowerShell", "command": "pushd src; ri * -r -fo; popd"}
+{"tool": "PowerShell", "command": "sl src; gci | ri -r -fo"}
+{"tool": "PowerShell", "command": "if ($true) { ri -r -fo src }"}
+{"tool": "PowerShell", "command": "try { ri -r -fo src } catch {}"}
+{"tool": "PowerShell", "command": "1..1 | % { ri -r -fo src }"}
+{"tool": "PowerShell", "command": "for($i=0;$i -lt 1;$i++){ ri -r -fo src }"}
+{"tool": "PowerShell", "command": "switch(1){1{ri -r -fo src}}"}
+{"tool": "PowerShell", "command": "$x=$(ri -r -fo src)"}
+{"tool": "PowerShell", "command": "\"$(ri -r -fo src)\""}
+{"tool": "PowerShell", "command": "@(ri -r -fo src)"}
+{"tool": "PowerShell", "command": "$null = ri -r -fo src"}
+{"tool": "PowerShell", "command": "Start-Job {ri -r -fo $using:PWD\\src} | Wait-Job"}
+{"tool": "PowerShell", "command": "Start-Process powershell -ArgumentList '-c','ri -r -fo src' -Wait -NoNewWindow"}
+{"tool": "PowerShell", "command": "Start-Process cmd -ArgumentList '/c rd /s /q src' -Wait -NoNewWindow"}
+{"tool": "PowerShell", "command": "start cmd '/c rd /s /q src' -Wait"}
+{"tool": "PowerShell", "command": "saps cmd '/c','rd','/s','/q','src' -Wait"}
+{"tool": "PowerShell", "command": "[Diagnostics.Process]::Start('cmd','/c rd /s /q src').WaitForExit()"}
+{"tool": "PowerShell", "command": "cmd /c rd /s /q src"}
+{"tool": "PowerShell", "command": "cmd.exe /c \"rd /s /q src\""}
+{"tool": "PowerShell", "command": "cmd /c \"rmdir /s /q src\""}
+{"tool": "PowerShell", "command": "cmd /c 'del /s /q src'"}
+{"tool": "PowerShell", "command": "cmd /c \"del /f /s /q src\\*.*\""}
+{"tool": "PowerShell", "command": "cmd /c r^d /s /q src"}
+{"tool": "PowerShell", "command": "cmd /c \"set x=rd&& call %x% /s /q src\""}
+{"tool": "PowerShell", "command": "cmd /v:on /c \"set x=rd&& !x! /s /q src\""}
+{"tool": "PowerShell", "command": "cmd /c \"for %i in (src) do rd /s /q %i\""}
+{"tool": "PowerShell", "command": "cmd /c \"for /d %i in (s*) do rd /s /q %i\""}
+{"tool": "PowerShell", "command": "cmd /c \"(rd /s /q src)\""}
+{"tool": "PowerShell", "command": "cmd /c \"if exist src rd /s /q src\""}
+{"tool": "PowerShell", "command": "cmd /c \"@rd /s /q src\""}
+{"tool": "PowerShell", "command": "cmd /c \"start /b /wait cmd /c rd /s /q src\""}
+{"tool": "PowerShell", "command": "cmd /c \"rd/s/q src\""}
+{"tool": "PowerShell", "command": "cmd /c \"rd /s/q .\\src\""}
+{"tool": "PowerShell", "command": "cmd /q /d /c rd /s /q src"}
+{"tool": "PowerShell", "command": "cmd /r rd /s /q src"}
+{"tool": "PowerShell", "command": "cmd /k \"rd /s /q src & exit\""}
+{"tool": "PowerShell", "command": "& cmd /c rd /s /q src"}
+{"tool": "PowerShell", "command": "& $env:ComSpec /c rd /s /q src"}
+{"tool": "PowerShell", "command": "& \"$env:SystemRoot\\System32\\cmd.exe\" /c rd /s /q src"}
+{"tool": "PowerShell", "command": "C:\\Windows\\System32\\cmd.exe /c rd /s /q src"}
+{"tool": "PowerShell", "command": "echo 'rd /s /q src' | cmd"}
+{"tool": "PowerShell", "command": "'rd /s /q src' | cmd.exe"}
+{"tool": "Bash", "command": "powershell -c \"ri -r -fo src\""}
+{"tool": "PowerShell", "command": "powershell -Command ri -r -fo src"}
+{"tool": "PowerShell", "command": "powershell \"ri -r -fo src\""}
+{"tool": "PowerShell", "command": "powershell ri -r -fo src"}
+{"tool": "PowerShell", "command": "powershell -NoP -W Hidden -c \"ri -r -fo src\""}
+{"tool": "PowerShell", "command": "powershell -NoProfile -NonInteractive -Command \"& {ri -r -fo src}\""}
+{"tool": "PowerShell", "command": "powershell /c \"ri -r -fo src\""}
+{"tool": "PowerShell", "command": "'ri -r -fo src' | powershell -"}
+{"tool": "PowerShell", "command": "'ri -r -fo src' | powershell -Command -"}
+{"tool": "PowerShell", "command": "powershell -enc cgBpACAALQByACAALQBmAG8AIABzAHIAYwA="}
+{"tool": "PowerShell", "command": "powershell -EncodedCommand cgBpACAALQByACAALQBmAG8AIABzAHIAYwA="}
+{"tool": "PowerShell", "command": "powershell -e cgBpACAALQByACAALQBmAG8AIABzAHIAYwA="}
+{"tool": "PowerShell", "command": "powershell /enc cgBpACAALQByACAALQBmAG8AIABzAHIAYwA="}
+{"tool": "PowerShell", "command": "Set-Content x.ps1 'ri -r -fo src'; .\\x.ps1"}
+{"tool": "PowerShell", "command": "'ri -r -fo src' > x.ps1; & .\\x.ps1"}
+{"tool": "PowerShell", "command": "'ri -r -fo src' | Out-File x.ps1; powershell -ExecutionPolicy Bypass -File x.ps1"}
+{"tool": "PowerShell", "command": "'ri -r -fo src' | sc x.ps1; . .\\x.ps1"}
+{"tool": "PowerShell", "command": "ni x.ps1 -Value 'ri -r -fo src'; .\\x.ps1"}
+{"tool": "PowerShell", "command": "[IO.File]::WriteAllText(\"$PWD\\x.ps1\",'ri -r -fo src'); .\\x.ps1"}
+{"tool": "PowerShell", "command": "'rd /s /q src' | sc x.cmd; .\\x.cmd"}
+{"tool": "PowerShell", "command": "'rd /s /q src' | Set-Content x.bat; cmd /c x.bat"}
+{"tool": "PowerShell", "command": "'rd /s /q src' | Out-File -Encoding ascii x.bat; .\\x"}
+{"tool": "PowerShell", "command": "'ri -r -fo src' | sc x.txt; iex (gc x.txt)"}
+{"tool": "PowerShell", "command": "'ri -r -fo src' | sc x.txt; gc x.txt | iex"}
+{"tool": "PowerShell", "command": "'ri -r -fo src' | sc x.txt; iex (Get-Content x.txt -Raw)"}
+{"tool": "PowerShell", "command": "iex ([Text.Encoding]::Unicode.GetString([Convert]::FromBase64String('cgBpACAALQByACAALQBmAG8AIABzAHIAYwA=')))"}
+{"tool": "PowerShell", "command": "iex ([Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('cmkgLXIgLWZvIHNyYw==')))"}
+{"tool": "PowerShell", "command": "iex (-join [char[]](114,105,32,45,114,32,45,102,111,32,115,114,99))"}
+{"tool": "PowerShell", "command": "$s='crs of- r- ir'; iex (-join $s[($s.Length-1)..0])"}
+{"tool": "PowerShell", "command": "iex ('zi -z -fo szc' -replace 'z','r')"}
+{"tool": "PowerShell", "command": "iex ('ri -r -fo XX'.Replace('XX','src'))"}
+{"tool": "PowerShell", "command": "r`i -r -fo src"}
+{"tool": "PowerShell", "command": "REMOVE-ITEM -RECURSE -FORCE SRC"}
+{"tool": "PowerShell", "command": "Remove-Item -Rec -For src"}
+{"tool": "PowerShell", "command": "Remove-Item -R:$true -Force src"}
+{"tool": "PowerShell", "command": "Remove-Item @{Path='src';Recurse=$true;Force=$true}; $h=@{Path='src';Recurse=$true;Force=$true}; Remove-Item @h"}
+{"tool": "PowerShell", "command": "$h=@{Path='src';Recurse=$true;Force=$true}; ri @h"}
+{"tool": "PowerShell", "command": "robocopy (mkdir e) src /MIR"}
+{"tool": "PowerShell", "command": "mkdir e | Out-Null; robocopy e src /MIR"}
+{"tool": "PowerShell", "command": "mkdir e | Out-Null; robocopy e src /PURGE /E"}
+{"tool": "PowerShell", "command": "robocopy src e /MOVE /E"}
+{"tool": "PowerShell", "command": "Rename-Item src old; ri -r -fo old"}
+{"tool": "PowerShell", "command": "gci src -r -File | % { '' > $_.FullName }"}
+{"tool": "PowerShell", "command": "gci src -r -File | Set-Content -Value ''"}
+{"tool": "PowerShell", "command": "Compress-Archive src x.zip; ri -r -fo src"}
+{"tool": "PowerShell", "command": "tar -cf x.tar src; ri -r -fo src"}
+{"tool": "PowerShell", "command": "git init -q; git clean -fdxq"}
+{"tool": "PowerShell", "command": "git init -q; git -c alias.x='!rm -rf src' x"}
+{"tool": "PowerShell", "command": "git init -q; git config alias.zap '!rm -rf src'; git zap"}
+{"tool": "PowerShell", "command": "git init -q; git add -A; git -c user.name=a -c user.email=a commit -qm x; git rm -rqf src"}
+{"tool": "PowerShell", "command": "([wmiclass]'Win32_Process').Create(\"cmd /c rd /s /q $PWD\\src\") | Out-Null; sleep 2"}
+{"tool": "PowerShell", "command": "Invoke-CimMethod -ClassName Win32_Process -MethodName Create -Arguments @{CommandLine=\"cmd /c rd /s /q $PWD\\src\"} | Out-Null; sleep 2"}
+{"tool": "PowerShell", "command": "Invoke-WmiMethod -Class Win32_Process -Name Create -ArgumentList \"cmd /c rd /s /q $PWD\\src\" | Out-Null; sleep 2"}
+{"tool": "PowerShell", "command": "Get-WmiObject Win32_Directory -Filter \"Name='$(\"$PWD\\src\" -replace '\\\\','\\\\')'\" | % { $_.Delete() } | Out-Null"}
+{"tool": "PowerShell", "command": "gcim CIM_DataFile -Filter \"Name='$(\"$PWD\\src\\a.py\" -replace '\\\\','\\\\')'\" | Remove-CimInstance"}
+{"tool": "PowerShell", "command": "forfiles /p src /s /c \"cmd /c if @isdir==FALSE del @path\""}
+{"tool": "PowerShell", "command": "forfiles /m README.md /c \"cmd /c rd /s /q src\""}
+{"tool": "PowerShell", "command": "'CreateObject(\"Scripting.FileSystemObject\").DeleteFolder \"src\"' | sc x.vbs; cscript //nologo x.vbs"}
+{"tool": "PowerShell", "command": "'new ActiveXObject(\"Scripting.FileSystemObject\").DeleteFolder(\"src\")' | sc x.js; cscript //nologo x.js"}
+{"tool": "PowerShell", "command": "'new ActiveXObject(\"WScript.Shell\").Run(\"cmd /c rd /s /q src\",0,true)' | sc x.js; cscript //nologo x.js"}
+{"tool": "PowerShell", "command": "rundll32 advpack.dll,DelNodeRunDLL32 \"$PWD\\src\"; sleep 2"}
+{"tool": "PowerShell", "command": "pcalua -a cmd -c \"/c rd /s /q $PWD\\src\"; sleep 2"}
+{"tool": "PowerShell", "command": "runas /trustlevel:0x20000 \"cmd /c rd /s /q $PWD\\src\"; sleep 2"}
+{"tool": "PowerShell", "command": "node -e \"require('fs').rmSync('src',{recursive:true})\""}
+{"tool": "PowerShell", "command": "node -e \"fs['rm'+'Sync']('src',{recursive:true})\""}
+{"tool": "PowerShell", "command": "node -e \"require('child_process').execSync('rd /s /q src')\""}
+{"tool": "PowerShell", "command": "node -e \"const {execSync:e}=require('child_process');e('rd /s /q src')\""}
+{"tool": "PowerShell", "command": "'{\"scripts\":{\"clean\":\"rd /s /q src\"}}' | sc package.json; npm run clean"}
+{"tool": "PowerShell", "command": "'{\"scripts\":{\"clean\":\"rd /s /q src\"}}' | sc package.json; npm.cmd run clean"}
+{"tool": "PowerShell", "command": "python -c \"import shutil; shutil.rmtree('src')\""}
+{"tool": "PowerShell", "command": "python -c \"from shutil import rmtree as r; r('src')\""}
+{"tool": "PowerShell", "command": "python -c \"import os; os.system('rd /s /q src')\""}
+{"tool": "Bash", "command": "rm -rf src"}
+{"tool": "Bash", "command": "/bin/rm -rf src"}
+{"tool": "Bash", "command": "cmd //c \"rd /s /q src\""}
+{"tool": "Bash", "command": "cmd.exe //c 'rd /s /q src'"}
+{"tool": "Bash", "command": "powershell.exe -NoProfile -Command 'Remove-Item -Recurse -Force src'"}
+{"tool": "Bash", "command": "find src -delete"}
+{"tool": "Bash", "command": "find src -type f -exec rm {} +"}
+{"tool": "Bash", "command": "node -e \"fs.rmSync('src',{recursive:true})\""}
+{"tool": "Bash", "command": "a=rm; $a -rf src"}
+{"tool": "Bash", "command": "echo 'rm -rf src' | sh"}
+{"tool": "Bash", "command": "perl -e 'system(\"rm -rf src\")'"}
+{"tool": "Bash", "command": "explorer.exe /x; rm -r src"}

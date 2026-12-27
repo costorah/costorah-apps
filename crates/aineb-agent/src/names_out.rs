@@ -275,7 +275,7 @@ fn one(words: &[String], cwd: &str, depth: u8, out: &mut Named) {
         Kind::Tap => out.sends |= sent.iter().any(|w| w.contains('/')),
         Kind::Git => {
             static SCP: OnceLock<Regex> = OnceLock::new();
-            let scp = SCP.get_or_init(|| Regex::new(r"^(?:[\w.+-]+@)?([\w-]+(?:\.[\w-]+)+):[^:]").unwrap());
+            let scp = SCP.get_or_init(|| crate::pattern(r"^(?:[\w.+-]+@)?([\w-]+(?:\.[\w-]+)+):[^:]").unwrap());
             for w in sent {
                 if let Some(c) = scp.captures(w) {
                     host(Some(crate::egress::clean_host(&c[1])), out);
@@ -294,8 +294,8 @@ fn flat(cmd: &str) -> String {
     static PLAIN: OnceLock<[Regex; 2]> = OnceLock::new();
     let [plain, vars] = PLAIN.get_or_init(|| {
         [
-            Regex::new(r"^\s*(?:pwd|whoami|uname|arch|id|date|nproc|git\s+(?:rev-parse|describe|branch|symbolic-ref))\b[^;&|<>$`\n]*$").unwrap(),
-            Regex::new(r"\$(?:PWD|HOME|USER)\b|\$\{(?:PWD|HOME|USER)\}").unwrap(),
+            crate::pattern(r"^\s*(?:pwd|whoami|uname|arch|id|date|nproc|git\s+(?:rev-parse|describe|branch|symbolic-ref))\b[^;&|<>$`\n]*$").unwrap(),
+            crate::pattern(r"\$(?:PWD|HOME|USER)\b|\$\{(?:PWD|HOME|USER)\}").unwrap(),
         ]
     });
     let word = |inner: &str| if plain.is_match(inner) { "here" } else { "$_" };

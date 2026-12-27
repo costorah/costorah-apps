@@ -1,9 +1,15 @@
 //! aineb-agent: Costorah personal edition, the local service plus its command line.
 
+mod again;
 mod agents;
 mod apparmor;
 mod auditstore;
 mod canaries;
+mod clear;
+mod clear_win;
+mod code_reach;
+mod copies;
+mod tools;
 mod cloud;
 mod doctor;
 mod egress;
@@ -15,6 +21,7 @@ mod history;
 mod hook;
 mod inside;
 mod install;
+mod itself;
 mod judge;
 mod keystore;
 #[cfg(feature = "macos-extensions")]
@@ -23,7 +30,13 @@ mod managed;
 mod mcpproxy;
 mod mxcbox;
 mod keys;
+mod more;
+mod named;
 mod names_out;
+mod origins;
+mod papers;
+mod pinned;
+mod planted;
 mod policy;
 mod rules;
 mod seatbelt;
@@ -37,11 +50,60 @@ mod unrecorded;
 mod update;
 #[cfg(windows)]
 mod winsec;
+mod written;
 
 use serde_json::Value;
 use std::net::TcpListener;
 use std::sync::Arc;
 use std::time::Duration;
+
+/// A compiled pattern that needs little memory. There are hundreds of them, and `\\w` alone is a table of all alphabets:
+/// here every letter outside ASCII counts as part of a word, without the table.
+pub fn pattern(s: &str) -> Result<regex::Regex, regex::Error> {
+    regex::RegexBuilder::new(&small(s)).dfa_size_limit(256 * 1024).build()
+}
+
+fn small(s: &str) -> String {
+    const WORD: &str = r"0-9A-Za-z_\x{80}-\x{10FFFF}";
+    let mut out = String::with_capacity(s.len() * 2);
+    let mut class = 0;
+    let mut c = s.chars().peekable();
+    while let Some(x) = c.next() {
+        match x {
+            '\\' => match (c.next(), class > 0) {
+                (Some('w'), true) => out.push_str(WORD),
+                (Some('w'), false) => out.push_str(&format!("[{WORD}]")),
+                (Some('W'), false) => out.push_str(&format!("[^{WORD}]")),
+                (Some('d'), true) => out.push_str("0-9"),
+                (Some('d'), false) => out.push_str("[0-9]"),
+                (Some('b'), false) if c.peek() != Some(&'{') => out.push_str(r"(?-u:\b)"),
+                (Some(y), _) => {
+                    out.push('\\');
+                    out.push(y);
+                }
+                (None, _) => out.push('\\'),
+            },
+            '[' => {
+                class += 1;
+                out.push(x);
+                // `[]a]`, `[^]a]`: the first bracket is a letter
+                if c.peek() == Some(&'^') {
+                    out.push(c.next().unwrap());
+                }
+                if class == 1 && c.peek() == Some(&']') {
+                    out.push_str("\\]");
+                    c.next();
+                }
+            }
+            ']' => {
+                class = (class - 1).max(0);
+                out.push(x);
+            }
+            _ => out.push(x),
+        }
+    }
+    out
+}
 
 const USAGE: &str = "aineb-agent: Costorah personal edition (local AI agent guard)
 
@@ -90,7 +152,8 @@ USAGE:
                   [--pass-env NAME]... [--no-network] -- CMD...
                                           hard lock (Linux, macOS): run an agent in a box (network only through
                                           Costorah's allowed hosts, agent settings read-only, secrets hidden); also
-                                          installed as `aineb-run`. --allow-write: macOS, another writable folder.
+                                          installed as `aineb-run`. --allow-write: another writable folder (on Linux
+                                          only shell start-up files and program folders are closed).
                                           --show: a credential file or folder the command may read (~/.npmrc);
                                           --pass-env: an environment variable to hand on (most are not)
   aineb-agent run --check                 can this computer run the hard lock?
@@ -107,6 +170,8 @@ USAGE:
   aineb-agent update [--check]            install the newest signed release (or only say whether there is one)
   aineb-agent version                     this version
   aineb-agent doctor                      check the install and say how to fix what is wrong
+  aineb-agent undo [--all]                what commands deleted or changed in your projects in the last week
+  aineb-agent undo N                      put those files back as they were before the command (an undo can be undone)
   aineb-agent stats [DAYS]                how often Costorah asked or blocked (default: last 7 days)
   aineb-agent false-alarm [last|N]        mark a question as not needed (N from `aineb-agent log`); kept locally
   aineb-agent report [DAYS]               a summary for beta feedback (counts only); printed, never sent
@@ -754,6 +819,34 @@ fn main() {
             let detail = lines.iter().find(|l| l.seq == f.seq).map(|l| l.detail.as_str()).unwrap_or("");
             if let Some(r) = stats::suggested_rule(detail) {
                 println!("To stop being asked about it, add this rule to {} (or use \"Always allow\" on the dashboard):\n  {r}", dir.join("rules.json").display());
+            }
+        }
+        ["undo"] | ["undo", "--all"] => {
+            let v = call("GET", "/v1/undo", b"").unwrap_or_else(|e| die(&e));
+            if v["on"] == false {
+                println!("Undo is off (undo_mb is 0 in config.json).");
+                return;
+            }
+            let all: Vec<_> = v["records"].as_array().cloned().unwrap_or_default();
+            // what an agent edits with its own file tools is ordinary work: shown with --all
+            let list: Vec<_> = all.iter().filter(|r| a.len() > 1 || r["lost_count"].as_u64() > Some(0) || !["Edit ", "Write ", "MultiEdit "].iter().any(|t| r["call"].as_str().unwrap_or("").starts_with(t))).collect();
+            if list.is_empty() {
+                println!("Nothing to undo: no command deleted or changed files in your projects this week.");
+                return;
+            }
+            for r in list.iter().take(25) {
+                let some: Vec<&str> = ["lost", "changed"].iter().flat_map(|k| r[k].as_array().into_iter().flatten()).filter_map(|x| x.as_str()).take(3).collect();
+                println!("{:>5}  {}  {} deleted, {} changed in {}{}\n       {}: {}\n       {}", r["id"], when(r["ts"].as_u64().unwrap_or(0)), r["lost_count"], r["changed_count"], r["root"].as_str().unwrap_or(""), if r["undone"] == true { "  (undone)" } else { "" }, r["agent"].as_str().filter(|a| !a.is_empty()).unwrap_or("unknown"), r["call"].as_str().unwrap_or(""), some.join(", "));
+            }
+            println!("\nPut the files of one back: aineb-agent undo N");
+        }
+        ["undo", n] => {
+            let id: u64 = n.parse().unwrap_or_else(|_| die("give the number from `aineb-agent undo`"));
+            person_at_terminal(&format!("undo {id}")).unwrap_or_else(|e| die(&e));
+            let v = call("POST", "/v1/undo", serde_json::json!({ "id": id }).to_string().as_bytes()).unwrap_or_else(|e| die(&e));
+            println!("{} file(s) are as they were.", v["back"].as_array().map(Vec::len).unwrap_or(0));
+            for x in v["not"].as_array().into_iter().flatten() {
+                println!("  not {}: {}", x[0].as_str().unwrap_or(""), x[1].as_str().unwrap_or(""));
             }
         }
         ["history"] | ["history", "list"] => {

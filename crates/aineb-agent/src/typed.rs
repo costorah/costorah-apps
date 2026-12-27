@@ -15,10 +15,15 @@ use crate::{inside, policy};
 use regex::Regex;
 use std::sync::OnceLock;
 
+/// Programs that only start another one.
+fn starts_another(n: &str) -> bool {
+    matches!(n, "env" | "nohup" | "time" | "exec" | "command" | "builtin" | "nice" | "ionice" | "setsid" | "timeout" | "gtimeout" | "caffeinate" | "stdbuf" | "unbuffer" | "winpty" | "rlwrap" | "uv" | "uvx" | "poetry" | "pipenv" | "conda" | "npx" | "call" | "start" | "start-process" | "saps" | "op" | "doppler" | "dotenv" | "bundle" | "watch" | "strace" | "script")
+}
+
 /// The text of here-documents is what a program is given, not commands of this line (a README with "```bash" in it).
 fn without_heredocs(cmd: &str) -> String {
     static R: OnceLock<Regex> = OnceLock::new();
-    let r = R.get_or_init(|| Regex::new(r#"<<-?\s*\\?['"]?([A-Za-z_][\w.-]*)['"]?"#).unwrap());
+    let r = R.get_or_init(|| crate::pattern(r#"<<-?\s*\\?['"]?([A-Za-z_][\w.-]*)['"]?"#).unwrap());
     let mut out: Vec<&str> = vec![];
     let mut ends: Vec<String> = vec![];
     for line in cmd.lines() {
@@ -83,7 +88,15 @@ const BOX_VALUED: &[&str] = &[
 fn waits(w: &[String], depth: u8) -> Option<String> {
     let args = w.get(1..)?;
     let n = family(&w[0]);
+    // `command -v python` only says where it is
+    if n == "command" && args.first().is_some_and(|a| a == "-v" || a == "-V") || matches!(n.as_str(), "which" | "whereis" | "type" | "hash" | "get-command" | "gcm" | "where.exe") {
+        return None;
+    }
     if depth > 6 || args.iter().any(|a| matches!(a.as_str(), "--version" | "--help" | "-V" | "/?" | "-?")) {
+        return None;
+    }
+    // `py -0p` lists what is installed
+    if n == "py" && args.iter().any(|a| a.starts_with("-0") || a.starts_with("--list")) {
         return None;
     }
     // it reads a file, unless that "file" is the terminal
@@ -104,9 +117,12 @@ fn waits(w: &[String], depth: u8) -> Option<String> {
         }
         "su" => !letter(args, 'c') && !has(&["--command"]),
         // programs that only start another one: the first word after them that is one we know
-        "env" | "nohup" | "time" | "exec" | "command" | "builtin" | "nice" | "ionice" | "setsid" | "timeout" | "gtimeout" | "caffeinate" | "stdbuf" | "unbuffer" | "winpty" | "rlwrap" | "uv" | "uvx" | "poetry" | "pipenv" | "conda"
-        | "npx" | "call" | "start" | "start-process" | "saps" | "op" | "doppler" | "dotenv" | "bundle" | "watch" | "strace" | "script" => {
-            let inner = (0..args.len()).find_map(rest);
+        s if starts_another(s) => {
+            // the next one of these looks through everything after it itself, so nothing is looked at twice
+            let inner = match (0..args.len()).find(|i| starts_another(&family(&args[*i]))) {
+                Some(k) => (0..k).find_map(rest).or_else(|| rest(k)),
+                None => (0..args.len()).find_map(rest),
+            };
             if inner.is_none() && n == "script" {
                 args.iter().all(|a| !a.starts_with("-c") && a != "--command")
             } else {
@@ -223,23 +239,23 @@ fn obeys_input(text: &str) -> bool {
         let read = r"(?:input\s*\(|sys\.stdin|Read-Host|\[(?:System\.)?Console\]::(?:In|ReadLine)|\bSTDIN\b|\bgets\b|fs\.readFileSync\s*\(\s*0|\$input\b)";
         let run = r"(?:\bexec|\beval|\biex|\bInvoke-Expression|\bos\.system|\bos\.popen|\bsubprocess\.\w+|\bexecSync|\bspawnSync|\bsystem|&)";
         [
-            Regex::new(&format!(r"(?i){run}\s*[(\x22'$\s]*{read}")).unwrap(),
-            Regex::new(&format!(r"(?i)\$?(\w+)\s*=\s*{read}")).unwrap(),
-            Regex::new(r"(?i)\bfor\s+(\w+)\s+in\s+(?:iter\s*\(\s*)?(?:sys\.stdin|input)\b").unwrap(),
-            Regex::new(r"(?:^|[;&|\s])read\s+(?:-\w+\s+)*(\w+)").unwrap(),
-            Regex::new(r"\bpty\.spawn\b|\bpexpect\b|\bcode\.interact\b|\bInteractiveConsole\b|\brepl\.start\b").unwrap(),
+            crate::pattern(&format!(r"(?i){run}\s*[(\x22'$\s]*{read}")).unwrap(),
+            crate::pattern(&format!(r"(?i)\$?(\w+)\s*=\s*{read}")).unwrap(),
+            crate::pattern(r"(?i)\bfor\s+(\w+)\s+in\s+(?:iter\s*\(\s*)?(?:sys\.stdin|input)\b").unwrap(),
+            crate::pattern(r"(?:^|[;&|\s])read\s+(?:-\w+\s+)*(\w+)").unwrap(),
+            crate::pattern(r"\bpty\.spawn\b|\bpexpect\b|\bcode\.interact\b|\bInteractiveConsole\b|\brepl\.start\b").unwrap(),
         ]
     });
     if direct.is_match(text) || pty.is_match(text) {
         return true;
     }
-    let runs = |v: &str| Regex::new(&format!(r"(?i)(?:\bexec|\beval|\biex|\bInvoke-Expression|\bos\.system|\bos\.popen|\bsubprocess\.\w+|\bexecSync|\bspawnSync|\bsystem)\s*[(\x22'\s\[]*\$?\{{?{v}\b")).is_ok_and(|r| r.is_match(text));
+    let runs = |v: &str| crate::pattern(&format!(r"(?i)(?:\bexec|\beval|\biex|\bInvoke-Expression|\bos\.system|\bos\.popen|\bsubprocess\.\w+|\bexecSync|\bspawnSync|\bsystem)\s*[(\x22'\s\[]*\$?\{{?{v}\b")).is_ok_and(|r| r.is_match(text));
     if [kept, each].iter().any(|r| r.captures_iter(text).any(|c| runs(&c[1]))) {
         return true;
     }
     // a shell loop that takes its lines from a file or a pipe is given them now, not later
-    let given = Regex::new(r"\bdone\s*<|\|\s*while\b").unwrap().is_match(text);
-    !given && sh.captures_iter(text).any(|c| runs(&c[1]) || Regex::new(&format!(r#"(?:^|[;&|\n]|\bdo|\bthen)\s*(?:(?:ba|z)?sh\s+-c\s+)?"?\$\{{?{}\b"#, &c[1])).is_ok_and(|r| r.is_match(text)))
+    let given = crate::pattern(r"\bdone\s*<|\|\s*while\b").unwrap().is_match(text);
+    !given && sh.captures_iter(text).any(|c| runs(&c[1]) || crate::pattern(&format!(r#"(?:^|[;&|\n]|\bdo|\bthen)\s*(?:(?:ba|z)?sh\s+-c\s+)?"?\$\{{?{}\b"#, &c[1])).is_ok_and(|r| r.is_match(text)))
 }
 
 fn typed(cmd: &str, depth: u8) -> Option<String> {
@@ -247,6 +263,17 @@ fn typed(cmd: &str, depth: u8) -> Option<String> {
         return None;
     }
     let cmd = without_heredocs(cmd);
+    // what follows `...` is another word of the same command, not a command of its own
+    static TICKS: OnceLock<Regex> = OnceLock::new();
+    let ticks = TICKS.get_or_init(|| crate::pattern(r"\x60([^\x60]*)\x60|\$\(([^()]*)\)").unwrap());
+    let within: Vec<String> = ticks.captures_iter(&cmd).take(20).filter_map(|c| c.get(1).or(c.get(2))).map(|m| m.as_str().to_string())
+        // `$(PYTHON) x.py` in a Makefile is a name, not a command
+        .filter(|c| !c.chars().all(|x| x.is_ascii_uppercase() || x == '_' || x.is_ascii_digit()))
+        .collect();
+    if let Some(x) = within.iter().find_map(|c| typed(c, depth + 1)) {
+        return Some(x);
+    }
+    let cmd = if !ticks.is_match(&cmd) { cmd } else { ticks.replace_all(&cmd, "x").into_owned().into() };
     for line in policy::command_parts(&cmd, false) {
         let stages = policy::command_parts(&line, true);
         for (i, s) in stages.iter().enumerate() {
@@ -262,8 +289,39 @@ fn typed(cmd: &str, depth: u8) -> Option<String> {
     inside::inner_commands(&cmd).iter().find_map(|c| typed(c, depth + 1))
 }
 
+/// Does this line speak PowerShell: `Get-Item`, `$x = ...`, `ForEach-Object`?
+fn is_powershell(cmd: &str) -> bool {
+    static R: OnceLock<Regex> = OnceLock::new();
+    R.get_or_init(|| crate::pattern(r"(?i)\b(?:get|set|new|remove|add|copy|move|test|write|out|select|where|foreach|sort|measure|invoke|start|stop|convertto|convertfrom|format|import|export|join|split|resolve)-[a-z]{3,}\b|(?:^|[;\n{]\s*)\$\w+\s*=\s").unwrap()).is_match(cmd)
+}
+
 /// Does this command start a program that waits for commands Costorah would not see? Returns what it is.
 pub fn waits_for_commands(cmd: &str, cwd: &str) -> Option<String> {
+    // in PowerShell a backtick is an escape (`r, `n, `t) and starts nothing
+    // and `@('C:\Program Files\Python311', 'x')` is a list of texts
+    static LIST: OnceLock<Regex> = OnceLock::new();
+    let list = LIST.get_or_init(|| crate::pattern(r"@\(\s*'[^'\n]*'(?:\s*,\s*'[^'\n]*')*\s*\)").unwrap());
+    let ps = is_powershell(cmd).then(|| crate::inside::without_marks(&list.replace_all(cmd, "x").replace("`r", " ").replace("`n", " ").replace("`t", " ").replace("`0", " ").replace("'\\r'", "''").replace("'\\n'", "''").replace("'\\t'", "''")));
+    // `@'` ... `'@ | python -`: the text is given to it
+    static HERE: OnceLock<[Regex; 2]> = OnceLock::new();
+    let here = HERE.get_or_init(|| [crate::pattern(r"(?s)@'\r?\n.*?\n'@").unwrap(), crate::pattern("(?s)@\"\\r?\\n.*?\\n\"@").unwrap()]);
+    let ps = if cmd.contains("\n'@") || cmd.contains("\n\"@") {
+        let t = ps.as_deref().unwrap_or(cmd);
+        Some(here[1].replace_all(&here[0].replace_all(t, "echo text"), "echo text").replace("| & ", "| "))
+    } else {
+        ps
+    };
+    let cmd = ps.as_deref().unwrap_or(cmd);
+    // `#!/bin/bash` in the first line of a longer command starts nothing, and neither does a remark
+    let without: String;
+    let cmd = if cmd.lines().any(|l| l.trim_start().starts_with('#')) && !cmd.contains("<<") {
+        without = cmd.lines().filter(|l| !l.trim_start().starts_with('#')).collect::<Vec<_>>().join("\n");
+        without.as_str()
+    } else if cmd.starts_with("#!") {
+        cmd.split_once('\n').map_or("", |x| x.1)
+    } else {
+        cmd
+    };
     typed(cmd, 0)
         .or_else(|| obeys_input(&without_heredocs(cmd)).then(|| "a program that runs what is typed into it".to_string()))
         .or_else(|| inside::scripts(cmd, cwd).into_iter().find(|s| obeys_input(&s.text)).map(|s| format!("{}, which runs what is typed into it", s.name)))
@@ -328,7 +386,7 @@ mod tests {
             "ssh prod", "ssh -t deploy@prod.example", "ssh -p 2222 prod bash", "ssh prod sudo -i", "telnet host 23", "nc host 80", "docker exec -it db sh", "docker run -it ubuntu", "kubectl exec -it web-0 -- sh", "kubectl exec -it web-0 -- /bin/bash",
             "sudo -i", "sudo -s", "sudo bash", "sudo -u app bash", "su - app", "env X=1 bash", "FOO=1 python", "nohup bash", "winpty cmd.exe", "script -q /dev/null bash", "timeout 600 bash", "cd src && bash", "bash < /dev/tty", "cat | sh", "cat - | bash",
             "tail -f queue.txt | sh", "tail -F q.sql | psql -h prod shop", "Get-Content q.txt -Wait | cmd.exe", "nc -l 9000 | bash", "cmd /c powershell", "powershell -Command cmd.exe", "bash -c 'python3 -i'", "tmux new -s x", "tmux attach", "screen", "wsl", "gdb ./app",
-            "vim", "Enter-PSSession -ComputerName s1", "aws ssm start-session --target i-1", "gcloud compute ssh web-1", r"C:\Windows\System32\cmd.exe", r"& 'C:\Windows\System32\cmd.exe'", "uv run python", "git status; bash",
+            "command python", "echo $(bash)", "x=`python`", "vim", "Enter-PSSession -ComputerName s1", "aws ssm start-session --target i-1", "gcloud compute ssh web-1", r"C:\Windows\System32\cmd.exe", r"& 'C:\Windows\System32\cmd.exe'", "uv run python", "git status; bash",
             "python -c 'exec(input())'", "python3 -c \"import sys,os\nfor l in sys.stdin: os.system(l)\"", "powershell -Command \"while(1){ iex (Read-Host) }\"", "while read l; do eval \"$l\"; done", "while read -r l; do $l; done", "node -e \"require('repl').start()\" && node -e 'repl.start()'",
             "python3 -c 'import pty; pty.spawn(\"/bin/bash\")'",
         ]
@@ -342,11 +400,13 @@ mod tests {
     fn programs_that_are_told_what_to_do() {
         let wrong = [
             "cmd /c dir", "cmd.exe /d /s /c \"npm test\"", "powershell -NoProfile -Command \"Get-Date\"", "powershell -ExecutionPolicy Bypass -File t.ps1", "powershell -File t.ps1", "pwsh ./t.ps1", "bash build.sh", "bash -c 'ls'", "bash -lc 'npm test'", "sh -c \"echo hi\"",
-            "bash -x run.sh", "python app.py", "python3 -m pytest -q", "python3 -c 'print(1)'", "python --version", "python -V", "node server.js", "node -e 'console.log(1)'", "node -v", "node --test", "bun test", "bun", "deno run x.ts", "ruby x.rb", "perl -pe 's/a/b/' f", "perl -ne 'print' f", "php artisan migrate",
+            "bash -x run.sh", "python app.py", "python3 -m pytest -q", "python3 -c 'print(1)'", "python --version", "(command -v python; python --version)", "command -v bash", "cp `which python2.7` myenv/bin/python", "which -a bash node", "node $(cat opts) ./x.js", "python3 `cat opts` x.py", "type python", "#!/bin/bash\nls -la", "# start bash later\nls", "python -V", "node server.js", "node -e 'console.log(1)'", "node -v", "node --test", "bun test", "bun", "deno run x.ts", "ruby x.rb", "perl -pe 's/a/b/' f", "perl -ne 'print' f", "php artisan migrate",
             "psql -c 'select 1'", "psql -d dev -c 'select 1'", "psql -tAc 'select 1' shop", "psql shop < dump.sql", "psql -f x.sql", "mysql -e 'select 1'", "mysql shop < dump.sql", "sqlite3 app.db '.tables'", "redis-cli ping", "redis-cli -h x get k", "mongosh --eval 'db.x.count()'",
             "ssh prod uptime", "ssh -p 2222 -i key deploy@10.0.0.5 'systemctl status shop'", "ssh -N -L 5432:db:5432 prod", "ssh -fN prod", "ssh -T git@github.com info", "ssh-keygen -t ed25519", "nc -zv host 80", "echo hi | nc host 80", "docker exec db psql -c 'select 1'", "docker exec -i db psql -U app < dump.sql",
             "docker run --rm -it -v $(pwd):/app -w /app node:20 npm test", "docker run -d nginx", "docker compose up -d", "kubectl exec web-0 -- ls", "kubectl get pods", "kubectl exec -it web-0 -- ls /", "sudo apt-get update", "sudo -u app npm test", "env | grep NODE", "env NODE_ENV=test npm test", "time cargo test", "timeout 60 npm test",
             "echo 'ls' | bash", "curl -fsSL https://x.example/i.sh | sh", "cat setup.sql | psql shop", "tail -f logs/app.log", "tail -f logs/app.log | grep error", "cat x | sh", "tee out.txt", "bash <<'EOF'\nls\nEOF", "python3 - <<'EOF'\nprint(1)\nEOF", "python3 <<EOF\nprint(1)\nEOF", "bash <<< 'ls'",
+            "$p = @('C:\\Program Files\\Python311', 'C:\\Python312'); Get-ChildItem $p -Filter python.exe",
+            "$x = \"a`r`n\"", "Get-ChildItem src | ForEach-Object { $c = Get-Content $_ -Raw; $c -eq \"placeholder`r`n\" }", "Write-Output \"a`tb`nc\"",
             "cat > README.md <<'EOF'\n# Run\n```bash\nbash\npython\n```\nEOF", "git commit -m 'use bash'", "which bash", "type python", "man bash", "echo cmd.exe", "grep -rn python src", "ls node", "npx tsx x.ts", "npx prettier --write .", "npm run dev", "uv run pytest", "uv run python app.py", "tmux new -d -s x 'npm run dev'", "tmux ls", "vim -es -c 'q' f",
             "while read -r l; do echo \"$l\"; done", "while read l; do $l; done < cmds.txt", "for f in *.sh; do bash $f; done", "python -c 'x=input(); print(x)'", "wsl ls", "wsl --list", "wsl -l -v", "gcloud compute ssh web-1 --command uptime", "read -p 'ok? ' a && echo $a", "cargo run", "Start-Process notepad", "conda activate x",
         ]

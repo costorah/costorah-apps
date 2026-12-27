@@ -255,6 +255,9 @@ impl Store {
             Some(l) => (lines.len(), record_hash(&l.record().ok_or("audit.jsonl: bad last record")?)),
             None => (0, [0u8; 32]),
         };
+        // the whole log was in memory for the check
+        drop(lines);
+        crate::state::give_back_memory();
         let log = Log::resume(sk, mac_key, len, last);
         let since = head.map(|h| h.since).unwrap_or(len as u64 + 1);
         let s = Store { path, cp_path, persisted: len, last_cp: len, since };

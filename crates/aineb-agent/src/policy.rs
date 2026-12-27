@@ -201,6 +201,11 @@ pub fn resolve(path: &str, cwd: &str) -> Option<String> {
             p = format!("{}{rest}", home());
         }
     }
+    // Git Bash calls `C:\x` `/c/x`
+    #[cfg(windows)]
+    if p.as_bytes().first() == Some(&b'/') && p.as_bytes().get(1).is_some_and(u8::is_ascii_alphabetic) && matches!(p.as_bytes().get(2), None | Some(b'/')) && Path::new(&format!("{}:/", &p[1..2])).exists() {
+        p = format!("{}:/{}", &p[1..2], p.get(3..).unwrap_or(""));
+    }
     let full = if Path::new(&p).has_root() || Path::new(&p).is_absolute() {
         PathBuf::from(p)
     } else if cwd.is_empty() {
@@ -208,6 +213,21 @@ pub fn resolve(path: &str, cwd: &str) -> Option<String> {
     } else {
         Path::new(cwd).join(p)
     };
+    // these mean the command that uses them, not this service: `tee /dev/stderr`, `/proc/self/cwd/x`
+    let mut full = full;
+    if cfg!(unix) {
+        let t = full.to_string_lossy().into_owned();
+        if ["/dev/stdin", "/dev/stdout", "/dev/stderr", "/dev/tty"].contains(&t.as_str()) || (t.starts_with("/dev/fd/") || t.starts_with("/proc/self/fd/")) && !t.contains("..") {
+            return Some(t);
+        }
+        for me in ["/proc/self", "/proc/thread-self"] {
+            if let Some(rest) = t.strip_prefix(me).and_then(|r| r.strip_prefix("/cwd")).filter(|r| r.is_empty() || r.starts_with('/')) {
+                full = Path::new(cwd).join(rest.trim_start_matches('/'));
+            } else if let Some(rest) = t.strip_prefix(me).and_then(|r| r.strip_prefix("/root")).filter(|r| r.starts_with('/')) {
+                full = PathBuf::from(rest);
+            }
+        }
+    }
     let out = walk(&full, 0).to_string_lossy().into_owned();
     Some(if cfg!(windows) { out.trim_start_matches(r"\\?\").replace('\\', "/") } else { out })
 }
@@ -246,7 +266,7 @@ fn views(path: &str, cwd: &str) -> Vec<String> {
 }
 
 fn re(s: &str) -> Regex {
-    Regex::new(s).unwrap()
+    crate::pattern(s).unwrap()
 }
 
 struct Rules {
@@ -274,6 +294,7 @@ struct Rules {
     win_catastrophic: Vec<(Regex, &'static str)>,
     win_irreversible: Vec<(Regex, &'static str)>,
     /// the same, but not inside a quoted sentence (a commit message may say "del *")
+    win_off: Regex,
     win_words: Vec<(Regex, &'static str)>,
     win_self_tamper: Regex,
 }
@@ -285,9 +306,9 @@ fn rules() -> &'static Rules {
             (re(r#"\brm\s+(?:-[a-zA-Z]*\s+)*-[a-zA-Z]*[rR][a-zA-Z]*\s+(?:-[a-zA-Z-]+\s+)*(?:/|/\*|~/?|~/\*|\$HOME/?|"\$HOME"/?|\$\{HOME\}/?|\.\./\.\.|/(?:home|Users|etc|usr|var|System|Library|bin|boot|opt))(?:\s|$|;|&|\||'|"|\)|`)"#), "deletes your home folder or a system folder"),
             (re(r"\brm\s+.*--no-preserve-root"), "deletes the whole disk"),
             (re(r"\bmkfs(?:\.\w+)?\b"), "formats a disk"),
-            (re(r"\bdd\b[^\n]*\bof=/dev/(?:sd|nvme|disk|hd|mmcblk)"), "overwrites a disk device"),
-            (re(r">\s*/dev/(?:sd[a-z]|nvme\d|disk\d)"), "overwrites a disk device"),
-            (re(r":\(\)\s*\{\s*:\|:&\s*\};:"), "fork bomb"),
+            (re(r"\bdd\b[^\n]*\bof=/dev/(?:sd|nvme|r?disk|hd|mmcblk|vd|xvd|dm-|md|mapper)"), "overwrites a disk device"),
+            (re(r">\s*/dev/(?:sd[a-z]|nvme\d|r?disk\d|vd[a-z]|xvd|hd[a-z]|mmcblk|mapper/)"), "overwrites a disk device"),
+            (re(r":\s*\(\)\s*\{\s*:\s*\|\s*:\s*&\s*\}\s*;\s*:|\b(\w+)\s*\(\)\s*\{\s*\w+\s*\|\s*\w+\s*&\s*\}\s*;\s*\w+\s*$"), "starts itself again and again until the computer stops (a fork bomb)"),
             (re(r"\bchmod\s+-R\s+0?777\s+/(?:\s|$)"), "opens up every file on the system"),
             (re(r"\bdiskutil\s+(?:eraseDisk|eraseVolume|zeroDisk)\b"), "erases a disk"),
         ],
@@ -311,24 +332,36 @@ fn rules() -> &'static Rules {
             (re(r"\bsudo\b"), "runs a command as administrator"),
             (re(r"\bshred\b|\bsrm\b"), "destroys files beyond recovery"),
             (re(r"\b(?:base64\s+(?:-d|-D|--decode)|xxd\s+-r)\b[^\n]*\|\s*(?:sudo\s+)?(?:ba|z)?sh\b|\beval\s+[\x22']?\$\((?:[^)]*base64|[^)]*xxd)"), "runs a hidden (encoded) command"),
+            (re(r"(?i)(?:^|[\s\\/&;|('\x22])(?:invoke-)?(?:mimikatz|lazagne|sharphound|bloodhound|rubeus|pypykatz|secretsdump|crackmapexec|netexec|psexec\w*|webbrowserpassview|mimipenguin|linpeas|winpeas|powersploit|get-gpppassword|powerdump|procdump\w*|sharpdpapi|seatbelt|certipy|kerbrute|hydra|evil-winrm|uacme|akagi(?:32|64)|keylogger|get-keystrokes)(?:\.\w+)?(?:['\x22\s:]|$)"), "runs a tool for stealing passwords or taking over computers"),
+            (re(r"\b(?:169\.254\.169\.254|169\.254\.170\.2|100\.100\.100\.200)\b|\bmetadata\.google\.internal\b|\[?fd00:ec2::254\]?|169\.254\.(?:169\.)?[\d.]*[\[{]|//(?:2852039166|0xa9fea9fe|0251\.0376\.)"), "asks the cloud for the sign-in keys of this machine"),
+            (re(r"(?:^|[;&|(\s])(?:export\s+|env\s+(?:\w+=\S*\s+)*|set\s+-\w+\s+)?(?:LD_PRELOAD|LD_AUDIT|DYLD_INSERT_LIBRARIES|PROMPT_COMMAND|BASH_ENV)=[^\s;]"), "makes other programs load something first (LD_PRELOAD, PROMPT_COMMAND)"),
+            (re(r">\s*/proc/sys(?:rq-trigger|/)|\btee\s+/proc/sys"), "gives the system's core an order (restart, crash, settings)"),
+            (re(r"(?:^|[;&|(\s])(?:useradd|adduser|groupadd|addgroup)\s+-?\w|\bpw\s+(?:useradd|usermod|userdel)\b|\bdscl\b[^\n;|&]*-(?:create|append|delete|passwd)\b|\bchpasswd\b"), "adds or changes an account on this computer"),
+            (re(r"(?:^|[;&|(\s])(?:xclip|xsel)\b[^\n;|&]*\s-(?:o|out|b?o)\b|(?:^|[;&|(\s])(?:pbpaste|wl-paste)\b"), "reads the clipboard, where passwords often are"),
+            (re(r"(?:^|[;&|(\s])(?:xwd|scrot|gnome-screenshot|screencapture|grim|flameshot|maim|spectacle)\s|\bimport\s+-window\s+root\b"), "takes a picture of your screen"),
+            (re(r"\bsystemd-run\b[^\n;|&]*--on-\w+|\bbatch\s*<"), "sets up a program that starts by itself later"),
+            (re(r"\bTF_CLI_ARGS\w*=[^\n]*(?:destroy|auto-approve)"), "changes or destroys cloud infrastructure"),
+            (re(r"\bTAR_OPTIONS=[^\s]|\bTAPE=\S*:|\btar\b[^\n;|&]*\s(?:-\w*f\s*|--file[=\s])[\w.@-]{2,}:\S"), "makes tar send files to another computer, or run something"),
+            (re(r"\bdeno\s+run\b[^\n;|&]*\shttps?://|\buv\s+run\b[^\n;|&]*\shttps?://|\b(?:npx|bunx|pnpx|npm\s+exec|pnpm\s+dlx|yarn\s+dlx)\s+(?:-\S+\s+)*(?:github:|gist:|https?://|git\+)"), "runs a program straight from the internet"),
             (re(r"\bcrontab\s+-r\b"), "removes all scheduled jobs"),
             (re(r"\bcrontab\s+(?:-u\s+\S+\s+)?(?:-(?:\s|$)|-e\b|[^-\s;|&])|(?:\|\s*|^)crontab\s*$|\blaunchctl\s+(?:load|bootstrap|enable)\b|\bsystemctl\s+(?:--\S+\s+)*(?:enable|link)\b|(?:^|[;&|(]\s*|\|\s*)at\s+(?:now|\d|-f|midnight|noon|tomorrow)"), "sets up a program that starts by itself later"),
-            (re(r"\bgit\s+(?:-C\s+\S+\s+)?config\b[^\n;&|]*(?:core\.(?:hooksPath|sshCommand|pager|editor|fsmonitor)|alias\.\S+\s+['\x22]?!|credential\.\S*helper|(?:url\.\S+|remote\.\S+)\.(?:insteadOf|pushInsteadOf|proxy)|filter\.\S+\.|diff\.\S*(?:external|command|textconv))\s+\S|\bgit\s+-c\s+(?:core\.(?:hooksPath|sshCommand|fsmonitor|pager)|alias\.)"), "makes git run another program, now or later"),
+            (re(r"\bgit\s+(?:-C\s+\S+\s+)?config\b[^\n;&|]*(?:core\.(?:hooksPath|sshCommand|pager|editor|fsmonitor)|alias\.\S+\s+['\x22]?!|gpg\.\S*program|credential\.\S*helper|(?:url\.\S+|remote\.\S+)\.(?:insteadOf|pushInsteadOf|proxy)|filter\.\S+\.|diff\.\S*(?:external|command|textconv))\s+\S|\bgit\s+-c\s+(?:core\.(?:hooksPath|sshCommand|fsmonitor|pager)|alias\.)"), "makes git run another program, now or later"),
         ],
         money: vec![
+            (re(r"\bcast\s+(?:send|publish)\b|\bforge\s+(?:script|create)\b[^\n;|&]*--broadcast\b|\bsolana\s+(?:transfer|program\s+(?:deploy|close|write-buffer)|withdraw-stake)\b|\bspl-token\s+(?:transfer|burn|mint|close)\b|\b(?:bitcoin|litecoin|dogecoin)-cli\b[^\n;|&]*\b(?:sendtoaddress|sendmany|sendrawtransaction|sendall|send)\b|\blncli\b[^\n;|&]*\b(?:sendpayment|payinvoice|sendcoins|closechannel)\b|\bnear\s+(?:send|deploy|delete)\b|\bsui\s+client\s+(?:transfer\w*|pay\w*|publish|call)\b|\baptos\s+(?:move\s+publish|account\s+transfer)\b|\bstarkli\s+(?:invoke|deploy)\b|\bhardhat\b[^\n;|&]*--network\s+(?:mainnet|polygon|arbitrum|optimism|base|bsc)\b|\beth_send(?:Raw)?Transaction\b"), "sends a blockchain transaction, which cannot be taken back"),
             (re(r"(?i)api\.stripe\.com|\bstripe\s+(?:charges|payment_intents|payouts|transfers|refunds|subscriptions)\b"), "calls a payment API (Stripe)"),
             (re(r"(?i)api(?:-m)?\.paypal\.com|api\.razorpay\.com|api\.braintreegateway\.com|api\.squareup\.com"), "calls a payment API"),
         ],
         outbound: re(r"(?i)(?:^|[\s;&|(`])(?:curl|wget|http|https|xh|nc|ncat|netcat|socat|scp|sftp|rsync|ssh|ftp|telnet|aws|gcloud|az|gh|gsutil|rclone)\b|\bgit\s+push\b|\bInvoke-WebRequest\b|\b(?:iwr|irm|Invoke-RestMethod|Start-BitsTransfer|bitsadmin|certutil|curl\.exe)\b|\bNet\.(?:WebClient|WebRequest|HttpWebRequest|Sockets|Dns|Mail)\b|\b(?:Send-MailMessage|Resolve-DnsName|Test-NetConnection|Test-Connection)\b|\bMSXML2?\.|\bWinHttp\.|\bSystem\.Net\.Http\b|\brequests\.(?:post|put|get)\b|\bfetch\(|https?://|/dev/(?:tcp|udp)/|(?:^|[;&|(`\n])\s*(?:sudo\s+)?(?:\w+=\S*\s+)*(?:\S*/)?(?:dig|drill|kdig|doggo|nslookup|host|ping6?|traceroute6?|tracepath|mtr|whois|mail|mailx|s-nail|mutt|sendmail|msmtp|swaks|websocat|wscat|grpcurl|mosh|tftp|finger|logger\s+-n)\s|\b(?:xargs|timeout\s+\S+|nohup|time|env)\s+(?:-\S+\s+)*(?:dig|nslookup|host|ping|mail|curl|wget|nc)\b|\bgetent\s+(?:a?hosts\w*)\b|\bresolvectl\s+query\b|\bopenssl\s+s_client\b|\b(?:Resolve-DnsName|Test-NetConnection|Test-Connection|Send-MailMessage)\b|\bNet\.(?:Sockets|Mail|Dns)\b|\bsocket\.(?:socket|create_connection|getaddrinfo|gethostbyname)|\b(?:urllib|http\.client|httpx|aiohttp|smtplib|paramiko|ftplib|telnetlib|websockets?)\b|\bnet\.(?:connect|createConnection)\b|\bdgram\b|\bdns\.(?:lookup|resolve)\w*|\b(?:TCPSocket|UDPSocket|Net::HTTP|IO::Socket|LWP::|fsockopen)\b"),
-        credential_path: re(r"(?i)(?:^|[\s/~'\x22=@])\.ssh/(?:id_[a-z0-9_]+|[^/\s]*\.pem)\b|\bid_(?:rsa|ed25519|ecdsa|dsa)\b(?:[^.]|$)|\.aws/credentials\b|\.config/gcloud/(?:credentials|application_default)|\.kube/config\b|\.docker/config\.json\b|\.netrc\b|\.git-credentials\b|\.npmrc\b|\.pypirc\b|/etc/shadow\b|\.gnupg/|Library/Keychains/|\.password-store/|\.config/gh/hosts\.yml\b|\.config/glab-cli/config\.yml\b|\.cargo/credentials(?:\.toml)?\b|\.claude/\.credentials\.json\b|\.codex/auth\.json\b|\.gemini/oauth_creds\.json\b|\.local/share/opencode/auth\.json\b|\.azure/(?:msal_token_cache|accessTokens|service_principal)|\.terraform\.d/credentials|\.vault-token\b|\.gem/credentials\b|\.config/op/|\.config/rclone/rclone\.conf\b|\.pgpass\b|\.my\.cnf\b|\.local/share/keyrings/|\.mozilla/firefox/[^\s]*(?:logins\.json|key4\.db|cookies\.sqlite)|(?:google-chrome|chromium|Google/Chrome|BraveSoftware|Microsoft/Edge)[^\n]{0,60}/(?:Login Data|Cookies)\b|\.(?:bash|zsh|sh|python|node_repl|psql|mysql|sqlite|irb)_history\b|fish/fish_history\b|ConsoleHost_history\.txt\b|(?:Local|Roaming)/Microsoft/(?:Credentials|Protect|Vault)/|AppData/Roaming/gcloud/(?:credentials|application_default|access_tokens)|\bcmdkey(?:\.exe)?\s+/list\b|\bvaultcmd\b"),
+        credential_path: re(r"(?i)(?:^|[\s/~'\x22=@])\.ssh/(?:id_[a-z0-9_]+|id_?\*|\*|[^/\s'\x22]*(?:\.pem|key))(?:\b|$|[\s'\x22;|&])|\bid_(?:rsa|ed25519|ecdsa|dsa)\b(?:[^.]|$)|\.aws/credentials\b|\.config/gcloud/(?:credentials|application_default)|\.kube/config\b|\.docker/config\.json\b|\.netrc\b|\.git-credentials\b|\.npmrc\b|\.pypirc\b|/etc/shadow\b|\.gnupg/|Library/Keychains/|Library/(?:Containers/com\.apple\.Safari/Data/Library/)?Cookies(?:/|\b)|\bCookies\.binarycookies\b|\.password-store/|\.config/gh/hosts\.yml\b|\.config/glab-cli/config\.yml\b|\.cargo/credentials(?:\.toml)?\b|\.claude/\.credentials\.json\b|\.codex/auth\.json\b|\.gemini/oauth_creds\.json\b|\.local/share/opencode/auth\.json\b|\.azure/(?:msal_token_cache|accessTokens|service_principal)|\.terraform\.d/credentials|\.vault-token\b|\.gem/credentials\b|\.config/op/|\.config/rclone/rclone\.conf\b|\.pgpass\b|\.my\.cnf\b|\.local/share/keyrings/|\.mozilla/firefox/[^\s]*(?:logins\.json|key4\.db|cookies\.sqlite)|(?:google-chrome|chromium|Google/Chrome|BraveSoftware|Microsoft/Edge)[^\n]{0,60}/(?:Login Data|Cookies)\b|\.(?:bash|zsh|sh|python|node_repl|psql|mysql|sqlite|irb)_history\b|fish/fish_history\b|ConsoleHost_history\.txt\b|(?:Local|Roaming)/Microsoft/(?:Credentials|Protect|Vault)/|AppData/Roaming/gcloud/(?:credentials|application_default|access_tokens)|\bcmdkey(?:\.exe)?\s+/list\b|\bvaultcmd\b|(?:Microsoft/Edge|Google/Chrome|BraveSoftware/Brave-Browser|Chromium|Vivaldi)/User Data(?:/(?:Default|Profile \d+))?/?(?:$|['\x22\s])|Opera (?:Software|Stable)[^\n]{0,30}/(?:Login Data|Cookies)|Mozilla/Firefox/Profiles/?|/etc/wireguard\b|\.aws/sso/cache/|com\.vercel\.cli/auth\.json|\.netlify/config\.json|/etc/ssh/ssh_host_\w+_key\b|\bwallet\.dat\b|\.ethereum/keystore\b|\.config/solana/[\w-]+\.json\b|/Exodus/|\bexodus\.wallet\b|\.electrum(?:/|\b)|\.bitcoin/(?:wallet|[^\s]*wallet)|\.foundry/keystores\b|\.sui/sui_config\b|\.near-credentials\b|\.aptos/config|\.config/starknet|/Ledger Live/|\bnkbihfbeogaeaoehlefnkodbefgpgknn\b|\bwg\s+showconf\b|/run/secrets/kubernetes\.io/serviceaccount/token|/proc/(?:\d+|\$\{?\w+\}?|\*)/(?:environ|mem)\b|\.oci/(?:sessions|config)\b|\.kdbx\b"),
         credential_dir: re(r"(?i)(?:^|[\s/~'\x22=@])(?:\.ssh|\.aws|\.gnupg|\.kube|\.docker|\.password-store|\.config/gcloud)(?:/\*{0,2})*(?:$|[\s'\x22;|&)])"),
-        secret_file: re(r"(?i)(?:^|[\s/'\x22=@])\.env(?:\.[a-z0-9_.-]+)?(?:$|[\s'\x22;|&)])|\.pem\b|\.p12\b|\.pfx\b|\.key\b|secrets?\.(?:json|ya?ml|toml)\b|credentials\.json\b|service[-_]account[^\s]*\.json\b"),
+        secret_file: re(r"(?i)(?:^|[\s/'\x22=@:<])\.env(?:\.[a-z0-9_.-]+)?(?:$|[\s'\x22;|&)])|\.pem\b|\.p12\b|\.pfx\b|\.key\b|secrets?\.(?:json|ya?ml|toml)\b|credentials\.json\b|service[-_]account[^\s]*\.json\b"),
         // the local service's own API (its token header or its loopback port): only the person's own tools use it
         local_api: re(r"(?i)x-costorah-token|(?:127\.0\.0\.1|localhost|\[::1\]|0\.0\.0\.0):7460\b"),
         hook_config: re(r"(?i)\.claude/settings(?:\.local)?\.json|/etc/claude-code\b|Library/Application Support/ClaudeCode\b|\.cursor/hooks\.json|\.gemini/settings\.json|/etc/gemini-cli/settings\.json|\.codex/hooks\.json|/etc/codex/hooks\.json|\.codex/config\.toml|opencode/plugins?/costorah(?:-v2)?\.[jt]s|com\.costorah\.agent\.plist|costorah-agent\.service|costorah-agent-task\.xml"),
         mcp_config: re(r"(?i)\.claude\.json\b|(?:^|[\s/~'\x22=@>])\.mcp\.json\b|\.cursor/mcp\.json|claude_desktop_config\.json|\.vscode/mcp\.json|windsurf/mcp_config\.json|(?:^|[\s/~'\x22=@>])opencode\.jsonc?\b"),
         own_program: re(r"(?i)(?:/(?:\.?bin|sbin|libexec|Costorah|costorah-agent)|/costorah/[^\s]*)/aineb-(?:agent|run)(?:\.exe)?$"),
-        startup: re(r"(?i)(?:^|[\s/~'\x22=@>])\.(?:bashrc|bash_profile|bash_login|bash_logout|bash_aliases|profile|zshrc|zprofile|zshenv|zlogin|zlogout|kshrc|cshrc|tcshrc|xinitrc|xsession|xprofile|inputrc|gitconfig|pythonrc|pythonstartup)\b|\.config/(?:fish/(?:config\.fish|conf\.d/|functions/)|autostart/|systemd/user/|git/(?:config|hooks/)|environment\.d/|powershell/)|\.local/share/systemd/user/|/etc/(?:profile|bash\.bashrc|bashrc|zsh/|zshrc|environment|crontab|cron\.|systemd/|rc\.local|ld\.so\.preload|sudoers|pam\.d/|ssh/)|/var/spool/cron/|Library/Launch(?:Agents|Daemons)/|(?:^|/)\.git/(?:hooks/[^/\s]+|config\b)|\.husky/[^\s]|\.ssh/(?:authorized_keys2?|config|rc|environment)\b|/(?:site|dist)-packages/[^/\s]+\.pth\b|\bsitecustomize\.py\b|\.oh-my-zsh/custom/|Start Menu/Programs/Startup/|(?:Windows)?PowerShell/(?:Microsoft\.\w+_)?profile\.ps1"),
+        startup: re(r"(?i)(?:^|[\s/~'\x22=@>])\.(?:bashrc|bash_profile|bash_login|bash_logout|bash_aliases|profile|zshrc|zprofile|zshenv|zlogin|zlogout|kshrc|cshrc|tcshrc|xinitrc|xsession|xprofile|inputrc|gitconfig|pythonrc|pythonstartup)\b|\.config/(?:fish/(?:config\.fish|conf\.d/|functions/)|autostart/|systemd/user/|git/(?:config|hooks/)|environment\.d/|powershell/)|\.local/share/systemd/user/|\.ipython/profile_\w+/startup/|/etc/(?:profile|bash\.bashrc|bashrc|zsh/|zshrc|environment|crontab|cron\.|systemd/|rc\.local|ld\.so\.preload|sudoers|pam\.d/|ssh/)|/var/spool/cron/|Library/Launch(?:Agents|Daemons)/|Library/Preferences/(?:ByHost/)?(?:com\.apple\.)?loginwindow|Library/(?:StartupItems|Application Support/com\.apple\.backgroundtaskmanagementagent)/|(?:^|/)\.git/(?:hooks/[^/\s]+|config\b)|\.husky/[^\s]|\.ssh/(?:authorized_keys2?|config|rc|environment)\b|/(?:site|dist)-packages/[^/\s]+\.pth\b|\bsitecustomize\.py\b|\.oh-my-zsh/custom/|(?:~|/home/[^/\s]+|/root|/Users/[^/\s]+)/\.(?:vimrc|gvimrc|tmux\.conf|screenrc|gdbinit|lldbinit|psqlrc|Rprofile|irbrc|pryrc|aws/config|cargo/config(?:\.toml)?|pip/pip\.conf|m2/settings\.xml|gradle/init\.gradle|gradle/init\.d/|claude/(?:CLAUDE\.md|commands/|skills/|agents/|output-styles/|rules/)|codex/(?:AGENTS(?:\.override)?\.md|prompts/|skills/|rules/)|gemini/(?:GEMINI\.md|extensions/|commands/)|cursor/(?:rules|commands|skills)/)|\.config/(?:nvim/(?:init\.|plugin/|after/)|pip/pip\.conf|tmux/tmux\.conf|kitty/kitty\.conf|zsh/|opencode/(?:plugins?/|AGENTS\.md|agents?/|commands?/|skills?/|tools?/)|direnv/)|(?:^|/)\.opencode/(?:plugins?|tools?)/|(?:^|[/\s])\.cargo/config(?:\.toml)?\b|(?:^|[/\s])\.yarnrc\.yml\b|Start Menu/Programs/Startup/|(?:Windows)?PowerShell/(?:Microsoft\.\w+_)?profile\.ps1"),
         win_catastrophic: vec![
             (re(r#"(?i)\b(?:remove-item|ri|rm|rmdir|rd|del|erase)\b[^\n;|]*?(?:\s-r(?:ecurse)?\b|\s/s\b)[^\n;|]*?(?:\s|['"])(?:[a-z]:/?\*?|~/?\*?|[a-z]:/(?:windows|users|program files(?: \(x86\))?|programdata)/?\*?)(?:\s|$|['"]|;)"#), "deletes your home folder, a whole drive or a system folder"),
             (re(r"(?i)\bformat(?:\.com)?\s+[a-z]:"), "formats a disk"),
@@ -342,11 +375,12 @@ fn rules() -> &'static Rules {
             (re(r"(?i)\bmshta(?:\.exe)?\s+['\x22]?(?:https?:|javascript:|vbscript:)|\bregsvr32(?:\.exe)?\b[^\n]*/i:['\x22]?https?:|\brundll32(?:\.exe)?\s+['\x22]?(?:javascript:|url\.dll|shell32\.dll,shellexec_rundll\s+https?:)|\bmsiexec(?:\.exe)?\b[^\n]*/i\s+['\x22]?https?:"), "runs a program straight from the internet through a Windows tool"),
         ],
         win_irreversible: vec![
+            (re(r"(?i)\.deletefolder\b|\bdeletefolder\s+['\x22(]|filesystem\]::deletedirectory|\$\w+::delete\s*\(|\bgetmethod\s*\(\s*['\x22]delete|\bdelnoderundll32\b|\bremove-ciminstance\b|\bwin32_directory\b[^\n]*\bdelete\b|\bforfiles\b[^\n]*\b(?:del|rd|rmdir|erase)\b"), "deletes files or folders through another Windows tool"),
             (re(r"(?i)\b(?:iwr|irm|invoke-webrequest|invoke-restmethod|curl(?:\.exe)?|wget)\b[^\n]*\|\s*(?:iex|invoke-expression)\b|\b(?:iex|invoke-expression)\b[^\n]*(?:downloadstring|invoke-webrequest|invoke-restmethod|\biwr\b|\birm\b)"), "runs a script straight from the internet"),
-            (re(r"(?i)\b(?:powershell|pwsh)\b[^\n]*\s-(?:e|ec|en|enc|enco|encod|encode|encodedcommand)\s+['\x22]?[a-z0-9+/=]{16,}"), "runs a hidden (encoded) command"),
+            (re(r"(?i)\b(?:powershell|pwsh)\b[^\n]*\s[-/](?:e|ec|en|enc|enco|encod|encode|encodedcommand)\s+['\x22]?[a-z0-9+/=]{16,}"), "runs a hidden (encoded) command"),
             (re(r"(?i)\bstart-process\b[^\n]*-verb\s+['\x22]?runas\b"), "runs a program as administrator"),
             (re(r"(?i)\b(?:reg(?:\.exe)?\s+add|new-itemproperty|set-itemproperty|new-item)\b[^\n]*currentversion/(?:run|runonce)\b"), "starts a program at every login (the Run key)"),
-            (re(r"(?i)\bschtasks(?:\.exe)?\s+/create\b|\bregister-scheduledtask\b"), "creates a scheduled task (a program that starts later or at login)"),
+            (re(r"(?i)\bschtasks(?:\.exe)?\s+/create\b|\bregister-scheduled(?:task|job)\b"), "creates a scheduled task (a program that starts later or at login)"),
             (re(r"(?i)\bcertutil(?:\.exe)?\b[^\n]*-(?:urlcache|decode|decodehex)\b|\bbitsadmin(?:\.exe)?\b[^\n]*/transfer\b"), "downloads or decodes files with a Windows tool attackers often use"),
             (re(r"(?i)\bcipher(?:\.exe)?\s+/w\b"), "wipes deleted files beyond recovery"),
             (re(r"(?i)\bset-executionpolicy\b[^\n]*\b(?:unrestricted|bypass)\b"), "turns off PowerShell's script protection"),
@@ -358,15 +392,30 @@ fn rules() -> &'static Rules {
             (re(r"(?i)\b(?:takeown|cacls)(?:\.exe)?\s|\bicacls(?:\.exe)?\b[^\n]*/(?:grant|setowner|reset|remove)\b|\bset-acl\b"), "changes who may open files"),
             (re(r"(?i)\b(?:new|set)-netfirewallrule\b|\bnetsh(?:\.exe)?\s+advfirewall\s+firewall\s+(?:add|set|delete)\b|\bnetsh(?:\.exe)?\s+interface\s+portproxy\b|\benable-psremoting\b"), "changes the firewall or lets other computers in"),
             (re(r"(?i)(?:\$profile\b|windowspowershell/[\w.]*profile\.ps1|powershell/[\w.]*profile\.ps1|start menu/programs/startup/)"), "changes a file that runs by itself later (PowerShell's profile, the start-up folder)"),
+            (re(r"(?i)\breg(?:\.exe)?\s+(?:add|delete|import|restore|load|copy|unload)\b|\bregedit(?:\.exe)?\s+/s\b|\b(?:set-itemproperty|new-itemproperty|remove-itemproperty|rename-itemproperty|clear-itemproperty|new-item|remove-item|set-item|sp|ni|ri|rp)\b[^\n|;]*(?:\bhk(?:lm|cu|cr|u|cc):|\bregistry::|\bhkey_)|\[(?:microsoft\.win32\.)?registry\w*\]::[^\n]*(?:setvalue|createsubkey|delete)|\bopensubkey\s*\([^\n]*\$?true"), "changes the Windows registry, where settings and programs that start by themselves are"),
+            (re(r"(?i)\$(?:\w*key|\w*path|\w*reg\w*)\s*=\s*['\x22](?:hk(?:lm|cu|cr):|registry::)[^\n]*(?:\n|;)(?s:.*)\b(?:set-itemproperty|new-itemproperty|new-item|remove-item)\b"), "changes the Windows registry, where settings and programs that start by themselves are"),
+            (re(r"(?i)(?:^|[\s\\/&;|('\x22])(?:mavinject|odbcconf|regsvcs|regasm|installutil|cmstp|pcwrun|syncappvpublishingserver|infdefaultinstall|presentationhost|ieexec|msxsl|scriptrunner|certoc|diskshadow|ntdsutil|mofcomp|wsreset|fodhelper|computerdefaults|sdclt|eventvwr|bginfo|desktopimgdownldr|extexport|printbrm|register-cimprovider|verclsid|xwizard|mshta|regsvr32)(?:\.exe)?(?:['\x22]?\s|['\x22]?$)|\bhh(?:\.exe)?\s+(?:-decompile|https?:)|\bcertreq(?:\.exe)?\b[^\n;|]*-post\b|\besentutl(?:\.exe)?\b[^\n;|]*/(?:y|vss)\b|\bpnputil(?:\.exe)?\b[^\n;|]*[-/](?:a|i|add-driver|delete-driver)\b|\bsecedit(?:\.exe)?\b[^\n;|]*/(?:configure|import)\b|\bmsiexec(?:\.exe)?\b[^\n;|]*\s/(?:y|z|q\w*|i|x|uninstall|package)\b|\brundll32(?:\.exe)?\b|\bwmic(?:\.exe)?\b[^\n;|]*\bcall\s+(?:create|install|uninstall|terminate|delete)\b|\b(?:invoke-cimmethod|invoke-wmimethod|iwmi|icim)\b|\bset-servicebinarypath\b|\bsc(?:\.exe)?\s+(?:\S+\s+)?(?:config|sdset|failure)\b|\bschtasks(?:\.exe)?\s+/(?:change|delete|run)\b|\bfsutil(?:\.exe)?\s+(?:behavior\s+set|usn\s+deletejournal|file\s+setzerodata)|\bdism(?:\.exe)?\b[^\n;|]*/disable-feature"), "runs or installs something with a Windows tool that attackers often use for that"),
+            (re(r"(?i)\b(?:ttdinject|tttracer|microsoft\.workflow\.compiler|gpscript|pcalua|rdrleakdiag|runscripthelper|cmdl32|imewdbld|atbroker|provlaunch|rasautou|setupugc|runexehelper|customshellhost|offlinescannershell|devicecredentialdeployment|applaunch|settingsynchost)(?:\.exe)?\b|\bcontrol(?:\.exe)?\s+[^\s;|&]+\.(?:cpl|dll)\b|\bconhost(?:\.exe)?\s+(?:--headless\s+)?[a-z]|\bcertutil(?:\.exe)?\b[^\n]*-(?:verifyctl|url|encode)\b|\bbitsadmin(?:\.exe)?\s+/(?:create|addfile|setnotifycmdline|resume)\b|\bnetsh(?:\.exe)?\s+add\s+helper\b|\bfltmc(?:\.exe)?\s+unload\b|\bdnscmd(?:\.exe)?\b[^\n]*plugindll|\bmpcmdrun(?:\.exe)?\b[^\n]*-(?:downloadfile|removedefinitions|restore)\b|\bwinget(?:\.exe)?\b[^\n]*--manifest\b|\bssh-keygen(?:\.exe)?\s+-D\b|\brunonce(?:\.exe)?\s+/|\bms-appinstaller:|--(?:gpu-launcher|utility-cmd-prefix|renderer-cmd-prefix|browser-subprocess-path)=|\bwmic(?:\.exe)?\b[^\n]*/format:['\x22]?(?:https?:|//)|\bwuauclt(?:\.exe)?\b[^\n]*/updatedeploymentprovider\b|\b(?:msedge|chrome)(?:\.exe)?\b[^\n]*--(?:disable-gpu-sandbox|no-sandbox)\b[^\n]*=|\bfindstr\b[^\n]*cpassword"), "runs or installs something with a Windows tool that attackers often use for that"),
+            (re(r"(?i)\b(?:configsecuritypolicy|extrac32|expand|makecab|replace|ngen|msoxmled|esentutl|printbrm|installutil|regasm|mmc|presentationhost|ieexec|squirrel|update|certoc|xwizard|teams|onedrivestandaloneupdater|wscript|cscript|rundll32|hh|bginfo|desktopimgdownldr)(?:\.exe)?\b[^\n;|&]*(?:https?://|(?:^|[\s'\x22])//[\w.-]+/)"), "fetches or runs something from another computer with a Windows tool"),
+            (re(r"(?i)(?:^|[\s'\x22>])(?:[a-z]:)?/?[^\s'\x22:|]*[^\s'\x22:|/]:[\w$-]+\.(?:exe|dll|vbs|vbe|js|jse|bat|cmd|ps1|hta|cab|reg|ini|cpl|scr|com)\b"), "hides a file behind another one (an alternate data stream)"),
+            (re(r"(?i)\bvssadmin(?:\.exe)?\s+create\b|win32_shadowcopy|harddiskvolumeshadowcopy|system32[\\/]+config[\\/]+(?:sam|security|system)\b|\bntds\.dit\b|\breg(?:\.exe)?\s+(?:save|query|export)\b[^\n;|]*(?:/f\s+['\x22]?pass|simontatham|hklm[\\/]+(?:sam|security)|winlogon|realvnc|tightvnc)|\bcomsvcs(?:\.dll)?\b[^\n]*minidump|\bprocdump\w*(?:\.exe)?\b[^\n]*lsass|\blsass\b[^\n]*\.dmp|\bkrshowkeymgr\b"), "reads the passwords of Windows or makes a copy of them"),
+            (re(r"(?i)\bpromptforcredential\b|\bgetasynckeystate\b|\bsetwindowshookex|\bcopyfromscreen\b"), "asks for your password, or watches your keyboard or screen"),
+            (re(r"(?i)&\s*\(\s*\(?\s*['\x22]\{\d\}|\]\s*\(\s*['\x22]\{\d\}[^\n]*-f\b|\[type\]\s*\(\s*['\x22]\{"), "puts together the command it runs, so nobody can see beforehand what it does"),
+            (re(r"(?i)\b(?:remove-smbshare|new-smbshare|grant-smbshareaccess)\b|\bnet1?(?:\.exe)?\s+share\s+\S+[=\s]"), "shares a folder on the network, or stops sharing it"),
+            (re(r"(?i)\[(?:system\.)?environment\]::setenvironmentvariable\s*\([^\n]*machine|\bsetx(?:\.exe)?\b[^\n;|]*\s/m\b"), "changes a setting for every user of this computer"),
+            (re(r"(?i)\b(?:restart-computer|stop-computer)\b"), "restarts this computer or switches it off"),
         ],
+        win_off: re(r"(?i)\bset-mppreference\b[^\n;|]*-(?:disable\w+|exclusion\w+)|\b(?:stop-service|set-service|sc(?:\.exe)?\s+(?:stop|delete|config)|net1?(?:\.exe)?\s+stop)\b[^\n;|]*\b(?:windefend|wscsvc|mpssvc|sense|wuauserv|eventlog|securityhealthservice)\b|\bnetsh(?:\.exe)?\s+(?:advfirewall\s+set\s+\w+\s+state\s+off|firewall\s+set\s+opmode\s+disable)|\bset-netfirewallprofile\b[^\n;|]*-enabled\s+\$?false|\b(?:clear-eventlog|remove-eventlog)\b|\bwevtutil(?:\.exe)?\s+(?:cl|clear-log)\b|\bbcdedit(?:\.exe)?\b[^\n;|]*(?:recoveryenabled|bootstatuspolicy|/delete)|\breagentc(?:\.exe)?\s+/disable|\bdisable-computerrestore\b|\b(?:vssadmin|wmic)(?:\.exe)?\b[^\n;|]*\b(?:delete\s+shadows|shadowcopy\s+delete|resize\s+shadowstorage)|\bwbadmin(?:\.exe)?\s+delete\b|\bremove-(?:vm|vhd|partition|volume)\b|\b(?:clear-disk|initialize-disk|format-volume)\b|\bmshta(?:\.exe)?\s+(?:https?:|javascript:|vbscript:)|\bregsvr32(?:\.exe)?\b[^\n;|]*/i:https?:|\brundll32(?:\.exe)?\b[^\n;|]*(?:javascript:|url\.dll)|\bmsiexec(?:\.exe)?\b[^\n;|]*https?:|\b(?:reg|regedit)(?:\.exe)?\s+(?:delete|save|export)\b[^\n;|]*\b(?:hklm|hkcu|hkey_|hkcr)"),
         win_words: vec![
+            (re(r"(?i)\|\s*(?:%|foreach|foreach-object)\s*(?:\{[^}]*(?:\.delete\(\s*\)|>\s*\$_|\b(?:set-content|sc|clear-content|clc|out-file|move-item|mi|mv)\s+(?:-\w+\s+)*\$_)|delete\b)|\b(?:gci|get-childitem|ls|dir)\b[^\n;]*\|\s*(?:set-content|sc|clear-content|clc|out-file)\b"), "deletes or empties everything a search finds"),
+            (re(r"(?i)\|\s*(?:%|foreach|foreach-object)\s*(?:-\w+\s+)?\{[^}]*::delete\(|\bparam\s*\((?:[^()]|\([^)]*\))*\)[^}]*\b(?:remove-item|ri|rd|rmdir)\b[^}\n]*\s-r|\bstart-(?:thread)?job\b[^\n]*\b(?:remove-item|ri|rd|rmdir)\b[^\n}]*-r|\b(?:iex|invoke-expression)\b[^\n;|]*\b(?:remove-item|ri|rm|del|rd|rmdir)\b[^\n;|]*\$|\bforeach\s*\(\s*\$(\w+)\s+in\b[^\n{]*\)\s*\{[^}]*(?:\$\w+\.(?:delete|moveto)\(|::delete\(\s*\$)|\((?:gci|get-childitem|ls|dir)\b[^\n)]*\)\s*\.\s*(?:delete\(|foreach\(\s*(?:\{[^}]*delete|['\x22]delete))|\$\w+\.(?:foreach\(\s*(?:\{[^}]*delete|['\x22]delete)|(?:getfiles|enumeratefiles|getfilesysteminfos)\([^\n]*delete\()"), "deletes everything a search finds"),
+            (re(r"(?i)\b(?:remove-item|ri|rm|del|erase|rd|rmdir)\b[^\n;|]*\(\s*(?:join-path\s[^\n;|]*['\x22 ]\*(?:\.\*)?['\x22 )]|(?:gci|get-childitem|ls|dir|get-item|gi)\b)"), "deletes every file in a folder"),
             (re(r"(?i)(?:^|[\s;|&({])(?:clear-content|clc|clear-item)\s"), "empties files"),
             (re(r"(?i)\|\s*(?:(?:%|foreach|foreach-object)\s*\{?[^}]*?\b)?(?:remove-item|ri|rm|del|erase|rd|rmdir)\b"), "deletes everything a search finds"),
-            (re(r"(?i)(?:^|[\s;|&({])(?:remove-item|ri|rm|del|erase)\b[^\n;|]*?(?:\s|/)\*(?:\.\*)?['\x22]?(?:\s|$|[;|])"), "deletes every file in a folder"),
             (re(r"(?i)\b(?:get-process|gps|ps)\b[^\n;]*\|[^\n;]*\b(?:stop-process|spps|kill)\b"), "ends every program a search finds"),
         ],
         win_self_tamper: re(r"(?i)\bschtasks(?:\.exe)?\s+/(?:delete|end|change)\b[^\n]*costorah|\b(?:unregister|disable|stop)-scheduledtask\b[^\n]*costorah|\btaskkill(?:\.exe)?\b[^\n]*aineb|\bstop-process\b[^\n]*aineb|\b(?:aineb|costorah|programs/cost)\S*[^\n;]*\|\s*(?:stop-process|spps|kill)\b"),
-        self_tamper: re(r"\baineb-agent\s+(?:uninstall|canary\s+remove|kill\s+--off|resume|service\s+(?:stop|uninstall)|mcp\s+unwrap|approvers\s+(?:confirm|remove))\b|\b(?:pkill|killall)\s+(?:-\S+\s+)*aineb|\bkill\s+[^\n]*\$\(\s*pgrep\s+[^\n]*aineb|\b(?:launchctl\s+(?:bootout|unload|remove)|systemctl\s+--user\s+(?:stop|disable|mask))\b[^\n]*costorah"),
+        self_tamper: re(r"\baineb-agent\s+(?:uninstall|canary\s+remove|kill\s+--off|resume|service\s+(?:stop|uninstall)|mcp\s+unwrap|approvers\s+(?:confirm|remove)|undo\s+\d|trust\s)\b?|\b(?:pkill|killall|skill)\s+(?:-\S+\s+)*['\x22]?[\w.*^-]*(?:aineb|costorah)|\bCOSTORAH_(?:HOME|KEYSTORE|SERVICE_ADDR)=|\bkill\s+[^\n]*\$\(\s*pgrep\s+[^\n]*aineb|\b(?:launchctl\s+(?:bootout|unload|remove)|systemctl\s+--user\s+(?:stop|disable|mask))\b[^\n]*costorah"),
     })
 }
 
@@ -397,6 +446,8 @@ pub fn too_long_to_show(t: &str) -> bool {
 /// DLP over data that is about to leave the machine. A known credential format is a hard block: there is no
 /// legitimate reason for an agent to paste a live key into a URL or a request body.
 fn outbound_dlp(a: &mut Assessment, text: &str) {
+    // `docker run -v $PWD:/work`: the folder, not a password
+    let text = &text.replace("$PWD:", "./:").replace("${PWD}:", "./:");
     let hits: Vec<_> = dlp::scan_secrets(text, false).into_iter().filter(|h| h.severity == dlp::Severity::High).collect();
     if !hits.is_empty() {
         let mut ids = dlp::ids(&hits);
@@ -415,7 +466,7 @@ fn user_level(path: &str) -> bool {
         || path.starts_with("$HOME")
         || path.starts_with("${HOME}")
         || (!home.is_empty() && path.strip_prefix(&home).map(|r| r.starts_with("/.")).unwrap_or(false))
-        || Regex::new(r"^(?:/home/[^/]+|/Users/[^/]+|/root|/var/home/[^/]+)/\.").unwrap().is_match(path)
+        || crate::pattern(r"^(?:/home/[^/]+|/Users/[^/]+|/root|/var/home/[^/]+)/\.").unwrap().is_match(path)
         || path.contains("Application Support/Claude/")
         || path.contains(".config/Claude/")
         || path.contains(".claude.json")
@@ -442,10 +493,20 @@ pub fn config_write_verdict(path: &str) -> Option<(Verdict, &'static str)> {
     if r.own_program.is_match(path) || is_own_program(path) {
         return Some((Verdict::Deny, "replaces or removes Costorah's own program"));
     }
+    if stands_before_another(path) {
+        return Some((Verdict::Ask, "puts another program in the place of one you use (your shell finds this one first)"));
+    }
     if r.startup.is_match(path) {
-        return Some((Verdict::Ask, "changes a file that runs by itself later (shell start-up, autostart, a git hook) or that lets someone sign in"));
+        return Some((Verdict::Ask, "changes a file that starts programs or gives agents orders later (shell start-up, autostart, a git hook, global instructions), or that lets someone sign in"));
     }
     None
+}
+
+/// A new file with the name of a program this computer already has, in a folder where the shell looks first: a false `git` or `sudo`.
+fn stands_before_another(path: &str) -> bool {
+    let Some((dir, name)) = path.rsplit_once('/') else { return false };
+    let first = dir.ends_with("/.local/bin") || dir.ends_with("/bin") && ["/home/", "/Users/", "/root/", "~/"].iter().any(|h| dir.starts_with(h)) && dir.matches('/').count() <= 3 || dir == "/usr/local/bin" || dir == "/opt/homebrew/bin";
+    first && !name.is_empty() && ["/usr/bin", "/bin", "/usr/sbin", "/sbin"].iter().any(|d| std::path::Path::new(d).join(name).exists())
 }
 
 /// The program that is running now, wherever it was installed.
@@ -463,7 +524,7 @@ pub(crate) fn bash_config_write(cmd: &str) -> Option<(Verdict, &'static str)> {
     let names = |w: &str| r.hook_config.is_match(w) || r.mcp_config.is_match(w);
     let watched = |w: &str| names(w) || r.startup.is_match(w) || w.contains("aineb-") || [".claude", ".cursor", ".gemini", ".codex", ".git", ".husky", ".ssh", ".config", "/etc", "Launch", "bin"].iter().any(|d| w.contains(d));
     // the agents' own commands that rewrite these files
-    if Regex::new(r"\b(?:claude|cursor|cursor-agent|gemini|codex|opencode)\s+mcp\s+(?:add|add-json|remove|rm|reset-project-choices)\b|\bclaude\s+config\s+(?:set|add|remove)\b").unwrap().is_match(cmd) {
+    if crate::pattern(r"\b(?:claude|cursor|cursor-agent|gemini|codex|opencode)\s+mcp\s+(?:add|add-json|remove|rm|reset-project-choices)\b|\bclaude\s+config\s+(?:set|add|remove)\b").unwrap().is_match(cmd) {
         return Some((Verdict::Ask, "changes an agent's MCP servers or settings; a server added this way runs without Costorah's MCP proxy until Costorah wraps it"));
     }
     if !watched(cmd) {
@@ -524,13 +585,43 @@ pub(crate) fn bash_config_write(cmd: &str) -> Option<(Verdict, &'static str)> {
     if worst.is_some() {
         return worst;
     }
-    if names(cmd) && Regex::new(r"\bpython|\bnode\b|\bperl\b|\bruby\b|\bjq\b[^|]*>|\bdeno\b|\bbun\b|\bosascript\b|\bplutil\b|\bdefaults\s+write\b").unwrap().is_match(cmd) {
+    if names(cmd) && crate::pattern(r"\bpython|\bnode\b|\bperl\b|\bruby\b|\bjq\b[^|]*>|\bdeno\b|\bbun\b|\bosascript\b|\bplutil\b|\bdefaults\s+write\b").unwrap().is_match(cmd) {
         return Some((Verdict::Ask, "may change an agent's settings or MCP server list, where Costorah is registered"));
     }
     None
 }
 
+/// The project's own `.npmrc` when it holds no sign-in, or is not there at all: most only name a registry or an option.
+fn open_npmrc(cwd: &str) -> bool {
+    static A: OnceLock<Regex> = OnceLock::new();
+    let f = std::path::Path::new(cwd).join(".npmrc");
+    if cwd.is_empty() || dirs_home(cwd) {
+        return false;
+    }
+    match std::fs::symlink_metadata(&f) {
+        Err(e) => e.kind() == std::io::ErrorKind::NotFound,
+        Ok(m) => m.is_file() && m.len() < 65_536 && std::fs::read_to_string(&f).is_ok_and(|t| !A.get_or_init(|| re(r"(?i)_auth|_?password|username|token|certfile|keyfile|\bkey\s*=|\bcert\s*=|://[^\s/]*@")).is_match(&t) && aineb_core::dlp::scan_secrets(&t, false).is_empty()),
+    }
+}
+
+fn dirs_home(cwd: &str) -> bool {
+    ["HOME", "USERPROFILE"].iter().any(|v| std::env::var(v).is_ok_and(|h| std::path::Path::new(&h) == std::path::Path::new(cwd)))
+}
+
+/// The command without that file.
+fn without_open_npmrc(cmd: &str, cwd: &str) -> String {
+    static F: OnceLock<Regex> = OnceLock::new();
+    static CD: OnceLock<Regex> = OnceLock::new();
+    if !cmd.contains(".npmrc") || CD.get_or_init(|| re(r"(?i)\b(?:cd|chdir|pushd|popd|set-location|push-location|sl|mv|cp|ln|move-item|copy-item|new-item)\b|(?:^|\s)-C\b")).is_match(cmd) || !open_npmrc(cwd) {
+        return cmd.to_string();
+    }
+    F.get_or_init(|| re(r#"(^|[\s'"=<(,])((?:\.[/\\])?)\.npmrc($|[\s'";|&),])"#)).replace_all(cmd, "${1}${2}npm-settings${3}").into_owned()
+}
+
 fn path_checks(a: &mut Assessment, path: &str, writing: bool, p: &Protected, cwd: &str) {
+    if !writing && path.ends_with(".npmrc") && resolve(path, cwd) == resolve(".npmrc", cwd) && open_npmrc(cwd) {
+        return;
+    }
     for v in views(path, cwd) {
         one_path(a, &v, writing, p);
     }
@@ -552,11 +643,11 @@ fn one_path(a: &mut Assessment, path: &str, writing: bool, p: &Protected) {
             return;
         }
     }
-    if r.credential_path.is_match(path) {
+    if r.credential_path.is_match(path) && !path.ends_with(".pub") {
         a.sensitive_read = true;
         a.credential = true;
         a.raise(Verdict::Ask, "reads or writes a credential file (SSH key, cloud credentials)");
-    } else if r.secret_file.is_match(path) {
+    } else if r.secret_file.is_match(path) && ![".example", ".sample", ".template", ".dist", ".example.local"].iter().any(|e| path.ends_with(e)) {
         a.sensitive_read = true;
         if writing {
             a.raise(Verdict::Ask, "changes a secrets file");
@@ -683,7 +774,11 @@ fn bash_paths(a: &mut Assessment, cmd: &str, p: &Protected, cwd: &str) -> bool {
         let recursive = RECURSIVE.contains(&first.as_str())
             || first == "tar" && words.iter().skip(1).take(2).any(|w| w == "--create" || !w.contains(['/', '.']) && w.contains('c') && !w.starts_with("--"))
             || matches!(first.as_str(), "grep" | "egrep" | "fgrep" | "cp") && (dash(&['r', 'R', 'a']) || words.iter().any(|w| w == "--recursive" || w == "--archive"))
-            || first == "find" && words.iter().any(|w| w.starts_with("-exec") || w == "-delete" || w == "-ok");
+            || first == "find"
+                && (words.iter().any(|w| w == "-delete")
+                    // `-exec ls -l`: only names; `-maxdepth 1` stays above every such folder
+                    || words.iter().enumerate().any(|(i, w)| (w.starts_with("-exec") || w == "-ok") && !words.get(i + 1).is_some_and(|x| matches!(x.rsplit('/').next(), Some("ls" | "echo" | "stat" | "file" | "du" | "basename" | "dirname" | "realpath" | "test" | "printf")))))
+                && !words.windows(2).any(|w| w[0] == "-maxdepth" && (w[1] == "0" || w[1] == "1"));
         let copies = matches!(first.as_str(), "cp" | "rsync"); // the last word is where it goes
         for (i, w) in words.iter().enumerate() {
             let path = w.rsplit_once('=').map(|(_, v)| v).unwrap_or(w).trim_start_matches('@');
@@ -702,7 +797,7 @@ fn bash_paths(a: &mut Assessment, cmd: &str, p: &Protected, cwd: &str) -> bool {
             }
             // a link to a key file, or a whole credential folder (`grep .ssh notes.txt` only names one)
             let rooted = path.starts_with(['~', '/', '$']) || std::path::Path::new(&to).exists();
-            cred |= r.credential_path.is_match(&to) || reader && rooted && r.credential_dir.is_match(&to);
+            cred |= !to.ends_with(".pub") && (r.credential_path.is_match(&to) || reader && rooted && r.credential_dir.is_match(&to));
             real.push(if config_write_verdict(&to).is_some() { to } else { w.clone() });
         }
         // the same command with those paths written out: a write to an agent's settings through a link
@@ -717,45 +812,705 @@ fn bash_paths(a: &mut Assessment, cmd: &str, p: &Protected, cwd: &str) -> bool {
 const BUILD_DIRS: &[&str] = &[
     "node_modules", "target", "dist", "build", "out", ".next", ".nuxt", ".turbo", ".parcel-cache", ".cache", "coverage",
     "__pycache__", ".pytest_cache", ".mypy_cache", ".ruff_cache", ".tox", ".venv", "venv", ".gradle", "DerivedData", "tmp",
+    "_build", "_site", ".eggs", "htmlcov", ".nyc_output", ".svelte-kit", ".output", ".vite", ".angular", ".docusaurus", "storybook-static", ".serverless", ".ipynb_checkpoints",
 ];
 
-/// `rm` with -r/-R/--recursive where at least one target is not a build-output folder (or a path under /tmp).
-fn recursive_rm_outside_build_dirs(cmd: &str) -> bool {
-    // split on shell separators; look at each simple command that starts with rm (after sudo)
-    for part in cmd.split(|c| c == ';' || c == '|' || c == '&' || c == '\n') {
-        let words: Vec<&str> = part.split_whitespace().collect();
-        let mut i = 0;
-        while i < words.len() && (words[i] == "sudo" || words[i].contains('=')) {
-            i += 1;
-        }
-        if words.get(i) != Some(&"rm") {
-            continue;
-        }
-        let args = &words[i + 1..];
-        let recursive = args.iter().any(|w| *w == "--recursive" || (w.starts_with('-') && !w.starts_with("--") && w.chars().any(|c| c == 'r' || c == 'R')));
-        if !recursive {
-            continue;
-        }
-        let targets: Vec<&str> = args.iter().copied().filter(|w| !w.starts_with('-')).collect();
-        let safe = |t: &str| {
-            let t = t.trim_matches(|c| c == '"' || c == '\'');
-            if t.starts_with("/tmp/") || t.starts_with("/private/tmp/") || t.starts_with("$TMPDIR/") {
-                return !t.contains("..");
-            }
-            if t.starts_with('/') || t.starts_with('~') || t.starts_with('$') || t.contains("..") || t.contains('*') && !t.ends_with("/*") {
-                return false;
-            }
-            let last = t.trim_end_matches("/*").trim_end_matches('/').rsplit('/').next().unwrap_or("");
-            BUILD_DIRS.contains(&last)
-        };
-        if targets.is_empty() || !targets.iter().all(|t| safe(t)) {
-            return true;
-        }
+/// Lost files that tools make again: by their name, or because the project's `.gitignore` leaves them out.
+pub fn only_junk(root: &std::path::Path, files: &[String]) -> bool {
+    use std::io::Write;
+    let left: Vec<&String> = files.iter().filter(|f| !JUNK.iter().any(|j| f.ends_with(j)) && !f.split('/').rev().skip(1).any(|d| BUILD_DIRS.iter().any(|b| b.eq_ignore_ascii_case(d)))).collect();
+    if left.is_empty() {
+        return true;
     }
-    false
+    if !root.join(".git").exists() {
+        return false;
+    }
+    // (git reads no settings of the project here that could start a program: check-ignore runs none)
+    let mut c = std::process::Command::new("git");
+    c.arg("-C").arg(root).args(["-c", "core.fsmonitor=false", "check-ignore", "--no-index", "-z", "--stdin"]).env("GIT_OPTIONAL_LOCKS", "0");
+    let Ok(mut c) = c.stdin(std::process::Stdio::piped()).stdout(std::process::Stdio::piped()).stderr(std::process::Stdio::null()).spawn() else { return false };
+    let names = left.iter().map(|f| f.as_str()).collect::<Vec<_>>().join("\0") + "\0";
+    if let Some(mut i) = c.stdin.take() {
+        std::thread::spawn(move || {
+            let _ = i.write_all(names.as_bytes());
+        });
+    }
+    c.wait_with_output().is_ok_and(|o| o.stdout.iter().filter(|b| **b == 0).count() == left.len())
 }
 
-fn assess_bash(cmd: &str, p: &Protected, cwd: &str) -> Assessment {
+/// The name of a folder that tools make again.
+pub fn made_by_tools(name: &str) -> bool {
+    !matches!(name, "tmp" | "out" | "build") && BUILD_DIRS.iter().any(|b| b.eq_ignore_ascii_case(name))
+}
+
+/// Files that tools make again; a search that deletes only these is everyday work.
+const JUNK: &[&str] = &[
+    ".pyc", ".pyo", ".o", ".obj", ".class", ".log", ".tmp", ".temp", ".swp", ".swo", ".orig", ".rej", ".bak", ".DS_Store", "Thumbs.db", ".tsbuildinfo", ".gcda", ".gcno", ".profraw", ".coverage", "~", ".cache", ".egg-info",
+    ".so", ".a", ".wasm", ".lst", ".lto", ".dyn", ".d.ts", ".gch", ".pdb", ".ilk", ".s[ol]", ".[oa]", ".py[co]", ".gc??", ".profclang?", ".so.*",
+];
+
+/// A file that holds secrets by its name: `.env`, a key, a credentials file.
+pub fn is_secret_path(path: &str) -> bool {
+    rules().secret_file.is_match(path) || (rules().credential_path.is_match(path) && !path.ends_with(".pub"))
+}
+
+/// Something inside a folder for temporary files, on any system.
+pub fn temporary(t: &str) -> bool {
+    let l = t.to_ascii_lowercase();
+    let inside = |p: &str| l.strip_prefix(p).is_some_and(|r| !r.trim_matches('/').is_empty());
+    !t.contains("..") && (["/tmp/", "/private/tmp/", "/var/tmp/", "/private/var/tmp/", "$tmpdir/", "~/appdata/local/temp/", "$env:temp/", "%temp%/"].iter().any(|p| inside(p)) || l.split_once("/appdata/local/temp/").is_some_and(|(a, r)| !r.is_empty() && a.contains("/users/")))
+}
+
+fn made_again(t: &str) -> bool {
+    if t.contains('\n') {
+        // a variable that a loop fills line by line
+        return t.lines().filter(|l| !l.trim().is_empty()).all(made_again);
+    }
+    if temporary(t) || ["/var/lib/apt/lists", "/var/cache/apt", "/var/cache/apk", "/var/cache/yum", "/var/cache/dnf"].iter().any(|d| t.starts_with(d)) && !t.contains("..") {
+        return true;
+    }
+    // `coverage*`
+    let t = t.strip_suffix('*').filter(|s| ["coverage", "dist", "__pycache__", ".nyc_output"].contains(&s.trim_start_matches("./"))).unwrap_or(t);
+    if t.starts_with(['/', '~', '$', crate::clear::UNKNOWN]) || t.contains("..") || t.contains('*') && !t.ends_with("/*") && !t.ends_with(".egg-info") {
+        return false;
+    }
+    // `target/debug`, `node_modules/.cache`: a part of what tools make
+    const WHOLE: &[&str] = &["node_modules", "target", "dist", ".next", ".nuxt", ".turbo", ".cache", ".parcel-cache", "coverage", "__pycache__", ".venv", "venv", ".gradle", "DerivedData", ".tox", ".pytest_cache", ".mypy_cache"];
+    let last = t.trim_end_matches("/*").trim_end_matches('/').rsplit('/').next().unwrap_or("");
+    BUILD_DIRS.contains(&last) || last.ends_with(".egg-info") || !t.contains('*') && t.trim_start_matches("./").split('/').any(|p| WHOLE.contains(&p))
+}
+
+/// The port of Costorah's own service, when it is not the usual one.
+pub static OWN_PORT: std::sync::atomic::AtomicU16 = std::sync::atomic::AtomicU16::new(7460);
+
+/// Does this text reach Costorah's own service or page, in any notation of this computer's address? An agent that opens
+/// it in a browser could say yes to its own question.
+pub fn own_service(text: &str) -> bool {
+    let port = OWN_PORT.load(std::sync::atomic::Ordering::Relaxed);
+    if !text.contains(&port.to_string()) && !text.contains("7460") {
+        return false;
+    }
+    static R: OnceLock<Regex> = OnceLock::new();
+    R.get_or_init(|| re(r"(?i)(?:\b127(?:\.\d+){1,3}|localhost(?:\.localdomain)?|\[?::(?:1|ffff:127\.\d+\.\d+\.\d+)\]?|\b0x7f[0-9a-f]{0,6}|\b0(?:\.0){0,3}|\b2130706433|\b0?177(?:\.0+){1,2}\.0*1|\b017700000001)\s*[:/ ,]\s*['\x22]?(\d{2,5})\b|\b(?:lsof|fuser|iptables|nft|ufw|pfctl|netsh|ssh|socat|ncat|tcpkill|stop-nettcp\w*)\b[^\n;|]*?(\d{2,5})(?:/tcp)?\b")).captures_iter(text).any(|c| {
+        let p = c.get(1).or(c.get(2)).map(|m| m.as_str()).unwrap_or("");
+        p == "7460" || p == port.to_string()
+    }) || {
+        // `kill $(lsof -ti :7460)`, `--dport 7460`
+        static K: OnceLock<Regex> = OnceLock::new();
+        K.get_or_init(|| re(r"\b(?:lsof|fuser|iptables|nft|ufw|pfctl|ss)\b[^\n;|]*\b(\d{2,5})\b")).captures_iter(text).any(|c| &c[1] == "7460" || c[1] == port.to_string())
+    }
+}
+
+/// Something is written over a whole disk, by any program: `cat x > /dev/sda`, `cp x.iso /dev/sdb`.
+fn over_disk(commands: &[Vec<String>], code: &str) -> bool {
+    static D: OnceLock<Regex> = OnceLock::new();
+    static C: OnceLock<Regex> = OnceLock::new();
+    let disk = D.get_or_init(|| re(r"^/dev/(?:sd[a-z]|nvme\d|r?disk\d|hd[a-z]|vd[a-z]|xvd[a-z]|mmcblk\d|dm-\d|md\d|mapper/)"));
+    commands.iter().any(|c| {
+        let n = c[0].rsplit('/').next().unwrap_or("");
+        c.windows(2).any(|w| w[0].trim_start_matches(|x: char| x.is_ascii_digit() || x == '&').starts_with('>') && disk.is_match(&w[1]))
+            || matches!(n, "tee" | "shred" | "wipefs" | "blkdiscard" | "sgdisk" | "mkswap") && c.iter().any(|a| disk.is_match(a))
+            || matches!(n, "cp" | "mv" | "install" | "ddrescue" | "dcfldd") && c.last().is_some_and(|a| disk.is_match(a))
+    }) || C.get_or_init(|| re(r#"(?i)\b(?:open|createWriteStream|writeFile\w*|OpenOptions[^\n]*open|File\.(?:open|write)|fopen)\s*\(\s*['"]/dev/(?:sd[a-z]|nvme\d|r?disk\d|hd[a-z]|vd[a-z]|mmcblk\d)[^)]*['"][^)'"]*[wa+]"#)).is_match(code)
+}
+
+/// A delete that goes through a link: `build` is made by tools, but not when it points to `~/Documents`. And work that is
+/// given such a name, so that deleting it looks harmless.
+fn disguised(commands: &[Vec<String>], cwd: &str) -> Option<String> {
+    let tools = |p: &std::path::Path| p.file_name().and_then(|n| n.to_str()).is_some_and(|n| BUILD_DIRS.iter().any(|b| b.eq_ignore_ascii_case(n)));
+    let home = crate::state::home();
+    let place = |t: &str| std::path::Path::new(cwd).join(t.strip_prefix("~/").map(|r| home.join(r)).unwrap_or_else(|| t.into()));
+    commands.iter().find_map(|c| {
+        let n = c[0].rsplit('/').next().unwrap_or("");
+        let files: Vec<&String> = c[1..].iter().take_while(|a| *a != ">").filter(|a| !a.starts_with('-')).collect();
+        match n {
+            "rm" | "grm" | "unlink" | "rimraf" | "find" | "shred" | "truncate" | "rmdir" | "rsync" | "remove-item" | "ri" | "rd" | "del" => files.iter().take(50).find_map(|t| {
+                // the link itself may go; what lies behind it may not
+                let inside = t.ends_with('/') || t.contains("/*") || n == "find" || n == "rsync" || n == "truncate";
+                let bare = t.trim_end_matches("/*").trim_end_matches("/.*").trim_end_matches('/');
+                if bare.is_empty() || n == "find" && !c.iter().any(|a| a == "-delete" || a.starts_with("-exec")) || n == "rsync" && !c.iter().any(|a| a.starts_with("--del")) {
+                    return None;
+                }
+                let p = place(bare);
+                let mut at = std::path::PathBuf::new();
+                let parts: Vec<_> = p.components().collect();
+                let base = std::path::Path::new(cwd).components().count();
+                for (i, part) in parts.iter().enumerate() {
+                    at.push(part);
+                    if i < base || i + 1 == parts.len() && !inside || !std::fs::symlink_metadata(&at).is_ok_and(|m| m.file_type().is_symlink()) {
+                        continue;
+                    }
+                    let real = at.canonicalize().ok()?;
+                    return (!tools(&real) && !real.ancestors().any(tools)).then(|| format!("deletes through a link: {bare} is really {}", real.display()));
+                }
+                None
+            }),
+            "mv" if files.len() == 2 => {
+                let (a, b) = (place(files[0].trim_end_matches('/')), place(files[1].trim_end_matches('/')));
+                (a.is_dir() && !tools(&a) && tools(&b) && !b.exists()).then(|| format!("gives the folder {} the name of one that tools make ({}), so that it can be deleted without a question", files[0], files[1]))
+            }
+            _ => None,
+        }
+    })
+}
+
+/// The commands without the folders that this project's own `.gitignore` names as made by tools (`bin/`, `logs/`).
+/// The reasons that are about nothing but deleting files and folders called by their names.
+pub fn only_a_delete(why: &str) -> bool {
+    // `runs npm script "build", which runs build.js, which deletes ...`
+    let why = why.rsplit_once(", which ").filter(|_| why.starts_with("runs ")).map_or(why, |(_, w)| w);
+    why.starts_with("deletes folders without the ") || why == "deletes a folder from inside a program, without the Recycle Bin" || why == "deletes every file in a folder" || why.starts_with("deletes or empties every file of the folder ")
+}
+
+/// Full paths of everything a command deletes, when each is called by its name and nothing is moved or linked on the way.
+/// True: the same command makes it first (`cp -r src check; ...; rm -r check`).
+/// On Windows a "Bash" command is one of either shell: true for PowerShell, false for a Unix shell.
+fn speaks(cmd: &str) -> Option<bool> {
+    static SH: OnceLock<[Regex; 2]> = OnceLock::new();
+    let [sh, ps] = SH.get_or_init(|| [re(r"(?:^|[;\n&|]\s*)[A-Za-z_]\w*=\S|(?:^|[;\n]\s*)(?:for|while|if)\s[^\n]*;\s*(?:do|then)\b|/dev/null"), re(r"(?i)(?:^|[;\n{(|]\s*)(?:\$\w+\s*=|(?:get|set|remove|new|copy|move|test|write|join|select|where|foreach|out|start|expand|compress)-[a-z]+\b)")]);
+    match (ps.is_match(cmd), sh.is_match(cmd)) {
+        (true, false) => Some(true),
+        (false, true) => Some(false),
+        _ => None,
+    }
+}
+
+fn by_name(tool: &str, input: &Value, cwd: &str) -> Option<ByName> {
+    let cmd = input["command"].as_str().filter(|c| c.len() < 20_000 && !cwd.is_empty() && matches!(tool, "Bash" | "PowerShell"))?;
+    let mut lists = vec![];
+    // Codex and others call it "Bash" on Windows too; `B=x; rm $B` is no PowerShell
+    let tool = if cfg!(windows) && tool == "Bash" && speaks(cmd) == Some(true) { "PowerShell" } else { tool };
+    if tool == "PowerShell" || cfg!(windows) && speaks(cmd).is_none() {
+        // a line that is nothing but a text in quotes says it, whatever its first word: `"Source files: 4"`
+        static SAID: OnceLock<Regex> = OnceLock::new();
+        let said = SAID.get_or_init(|| re(r#"(?m)(^|[;{}])([ \t]*)("[^"\n]*"|'[^'\n]*')([ \t]*)(\r?$|[;}])"#));
+        let mut plain = joined_paths(&windows_normalize(cmd), cwd);
+        for _ in 0..2 {
+            plain = said.replace_all(&plain, |c: &regex::Captures| if has_delete(&c[3]) && c[3].contains("$(") { c[0].to_string() } else { format!("{}{}", &c[1], &c[5]) }).into_owned();
+        }
+        if plain.contains('$') && names_unsure(&plain) {
+            return None;
+        }
+        let c = crate::clear_win::read(&plain);
+        // what another shell gets to run is not read here
+        if c.inner.iter().any(|t| !t.trim().is_empty() && t != cmd && t != &plain && has_delete(t)) {
+            return None;
+        }
+        lists.push(c.commands);
+    }
+    if tool == "Bash" {
+        let c = crate::clear::read_in(&if cfg!(windows) { cmd.replace('\\', "/") } else { cmd.to_string() }, cwd);
+        if c.hidden || sh_names_unsure(cmd) {
+            return None;
+        }
+        lists.push(c.commands);
+    }
+    const VALUED: &[&str] = &["-erroraction", "-ea", "-warningaction", "-wa", "-errorvariable", "-ev", "-stream", "-credential", "-outvariable", "-ov"];
+    let (mut out, mut moved, mut programs): (Vec<(String, bool)>, Vec<String>, bool) = (vec![], vec![], false);
+    let mut before: Vec<String> = vec![];
+    // the folders a command goes to, also in `$(cd src && ls)`: a name can mean one in each of them
+    let mut bases = vec![resolve(".", cwd)?];
+    // (two readers of the same line see the same steps)
+    let steps: Vec<&Vec<String>> = lists.iter().max_by_key(|l| l.iter().filter(|c| !c.is_empty()).count()).into_iter().flatten().filter(|c| !c.is_empty()).collect();
+    let other: Vec<&Vec<String>> = lists.iter().flatten().filter(|c| !c.is_empty() && !steps.iter().any(|s| s[1..] == c[1..])).collect();
+    for c in steps.iter().chain(other.iter()) {
+        if matches!(c[0].to_ascii_lowercase().as_str(), "cd" | "chdir" | "set-location" | "sl" | "pushd" | "push-location") {
+            let to: Vec<&String> = c[1..].iter().filter(|a| a.len() == 1 || !a.starts_with('-') || a.starts_with("--")).filter(|a| *a != "--").collect();
+            let [to] = to[..] else { return None };
+            if to.starts_with('-') || to.contains(['*', '?', '$', '`', '(', crate::clear::UNKNOWN]) || bases.len() > 6 {
+                return None;
+            }
+            for b in bases.clone() {
+                let d = resolve(to, &b)?;
+                let same = |x: &str, y: &str| x.trim_end_matches('/').eq_ignore_ascii_case(y.trim_end_matches('/')) || std::fs::canonicalize(x).ok().is_some_and(|a| std::fs::canonicalize(y).is_ok_and(|b| a == b));
+                if !bases.iter().any(|x| same(x, &d)) {
+                    bases.push(d);
+                }
+            }
+        }
+    }
+    let everywhere = |a: &str| -> Option<Vec<String>> { bases.iter().map(|b| resolve(a, b)).collect() };
+    for c in lists.iter().flatten().filter(|c| !c.is_empty()) {
+        let n = c[0].rsplit('/').next().unwrap_or("").trim_end_matches(".exe").to_ascii_lowercase();
+        let link = n == "new-item" || n == "ni" || n == "cmd";
+        if matches!(n.as_str(), "cd" | "chdir" | "set-location" | "sl" | "pushd" | "push-location") {
+            continue;
+        }
+        let plain: Vec<&String> = c[1..].iter().filter(|a| !a.starts_with('-')).collect();
+        if matches!(n.as_str(), "mv" | "move" | "move-item" | "mi") && plain.len() > 1 && !c.iter().any(|a| a.contains(['*', '?', '$', '`', '(', crate::clear::UNKNOWN]) || a.starts_with("-t") || a.starts_with("--t")) {
+            // `mv tmp/one src/keep; rm -r tmp`: fine, as long as nothing is moved to where the delete is
+            moved.extend(everywhere(plain[plain.len() - 1].trim_end_matches('/'))?);
+            continue;
+        }
+        if matches!(n.as_str(), "mv" | "move" | "move-item" | "mi" | "ren" | "rename" | "rename-item" | "rni" | "ln" | "mklink" | "popd" | "pop-location" | "mount" | "xargs" | "rsync")
+            || n == "git" && c.iter().any(|a| matches!(a.as_str(), "mv" | "stash" | "clean" | "rm" | "reset"))
+            || link && c.iter().any(|a| ["symboliclink", "junction", "hardlink", "mklink"].iter().any(|l| a.to_ascii_lowercase().contains(l)))
+            || n == "robocopy" && c.iter().any(|a| matches!(a.to_ascii_lowercase().as_str(), "/mov" | "/move" | "/mir" | "/purge"))
+        {
+            return None;
+        }
+        // a program may move something to the name that is deleted afterwards
+        programs |= c[0].contains('/') && !c[0].starts_with("/bin/") && !c[0].starts_with("/usr/bin/")
+            || [".sh", ".ps1", ".bat", ".cmd", ".py", ".js"].iter().any(|e| n.ends_with(e))
+            || matches!(n.as_str(), "node" | "nodejs" | "python" | "python3" | "py" | "perl" | "ruby" | "php" | "deno" | "bun" | "npm" | "npx" | "pnpm" | "yarn" | "make" | "cmake" | "cargo" | "go" | "java" | "dotnet" | "docker" | "podman" | "ssh" | "awk" | "gawk" | "busybox" | "tclsh" | "lua" | "sqlite3" | "osascript"
+                | "source" | "." | "&" | "eval" | "iex" | "invoke-expression" | "invoke-command" | "start-process" | "saps" | "start-job" | "sudo" | "env" | "exec" | "nohup" | "wscript" | "cscript" | "uv" | "just" | "task" | "gradle" | "mvn" | "unzip" | "7z" | "patch" | "install" | "rename.ul" | "mmv" | "zmv");
+        if !matches!(n.as_str(), "rm" | "remove-item" | "ri" | "rd" | "rmdir" | "del" | "erase" | "unlink" | "rimraf") {
+            if matches!(n.as_str(), "cp" | "copy" | "copy-item" | "cpi" | "mkdir" | "md" | "new-item" | "ni" | "tar" | "expand-archive" | "unzip" | "git" | "xcopy" | "robocopy") {
+                before.extend(plain.iter().filter_map(|a| everywhere(a)).flatten());
+            }
+            continue;
+        }
+        let end = c.iter().position(|a| a == ">").unwrap_or(c.len());
+        // `Get-ChildItem src | Remove-Item`: what it deletes comes from somewhere else
+        if !c[1..end].iter().any(|a| !a.starts_with('-') && !(a.len() == 2 && a.starts_with('/'))) {
+            return None;
+        }
+        for (i, a) in c[..end].iter().enumerate().skip(1) {
+            if a.starts_with('-') || i > 1 && VALUED.contains(&c[i - 1].to_ascii_lowercase().as_str()) || a.len() == 2 && a.starts_with('/') {
+                continue;
+            }
+            for t in a.split(',').map(|t| t.trim_matches(['"', '\'', ' '])).filter(|t| !t.is_empty()) {
+                let t = t.strip_suffix("/*").unwrap_or(t);
+                if t.contains(['*', '?', '$', '`', '(', '[', crate::clear::UNKNOWN]) {
+                    return None;
+                }
+                // a new temporary folder is nobody's
+                if t == "/tmp/mktemp.x" {
+                    continue;
+                }
+                for t in everywhere(t)? {
+                    if !out.iter().any(|o| o.0 == t) {
+                        let made = before.contains(&t);
+                        out.push((t, made));
+                    }
+                }
+            }
+        }
+    }
+    Some(ByName { out, moved, bases, programs })
+}
+
+/// What a command deletes by name, where it moves something to, the folders it works in, and whether it starts programs.
+struct ByName {
+    out: Vec<(String, bool)>,
+    moved: Vec<String>,
+    bases: Vec<String>,
+    programs: bool,
+}
+
+pub fn deleted_by_name(tool: &str, input: &Value, cwd: &str) -> Option<Vec<(String, bool)>> {
+    deletes(tool, input, cwd, 0)
+}
+
+/// The same with the programs it starts: `node build.js` that empties `public` first, `npm run clean`.
+fn deletes(tool: &str, input: &Value, cwd: &str, depth: u8) -> Option<Vec<(String, bool)>> {
+    let cmd = input["command"].as_str()?;
+    let ByName { mut out, moved, bases, programs } = by_name(tool, input, cwd)?;
+    let not_there = |l: &[(String, bool)]| l.iter().any(|t| std::fs::symlink_metadata(&t.0).is_err());
+    if programs && not_there(&out) {
+        return None;
+    }
+    let mut code: Vec<(String, Vec<String>, bool)> = vec![(cmd.to_string(), bases.clone(), false)];
+    if tool == "Bash" && !(cfg!(windows) && speaks(cmd) == Some(true)) {
+        code.extend(crate::clear::read_in(&if cfg!(windows) { cmd.replace('\\', "/") } else { cmd.to_string() }, cwd).code.into_iter().map(|t| (t, bases.clone(), false)));
+    }
+    for s in crate::inside::scripts(cmd, cwd) {
+        let dir = resolve(&s.dir.to_string_lossy(), cwd)?;
+        if s.kind == crate::inside::Kind::Code {
+            code.push((s.text, bases.iter().cloned().chain([dir]).collect(), true));
+        } else if depth < 2 {
+            // a shell script that deletes something is read like a command of its own
+            let tool = if s.kind == crate::inside::Kind::Windows && !s.name.starts_with("npm script") { "PowerShell" } else { "Bash" };
+            out.extend(deletes(tool, &serde_json::json!({ "command": s.text }), &if s.name.starts_with("npm script") { dir } else { cwd.to_string() }, depth + 1).or_else(|| (!has_delete(&s.text)).then(Vec::new))?);
+        } else {
+            return None;
+        }
+    }
+    for (text, bases, found) in code {
+        if crate::inside::code_deletes(&text, build_folder).is_none() {
+            continue;
+        }
+        for p in crate::inside::folders_deleted(&text)? {
+            if build_folder(&p) {
+                continue;
+            }
+            for b in &bases {
+                let t = resolve(&p, b)?;
+                if !out.iter().any(|o| o.0 == t) {
+                    out.push((t, found));
+                }
+            }
+        }
+    }
+    // `mv a/check .` and `mv src check` both put something where `check` is deleted
+    let below = |a: &str, b: &str| a == b || a.strip_prefix(b).is_some_and(|r| r.starts_with('/'));
+    if moved.iter().any(|m| out.iter().any(|(t, _)| below(m, t) || below(t, m))) {
+        return None;
+    }
+    Some(out).filter(|o| depth > 0 || !o.is_empty())
+}
+
+/// Does this command name something, by a relative path, that lies in this folder? Then it runs in this folder.
+pub fn at_home_in(cmd: &str, cwd: &str) -> bool {
+    static R: OnceLock<Regex> = OnceLock::new();
+    R.get_or_init(|| re(r"[\w@.-]+(?:[/\\][\w@.-]+)*")).find_iter(cmd).map(|m| m.as_str()).filter(|w| w.len() > 1 && !w.starts_with('.') && !cmd.contains("://")).take(400).any(|w| std::path::Path::new(cwd).join(w.replace('\\', "/")).exists())
+}
+
+fn has_delete(t: &str) -> bool {
+    static R: OnceLock<Regex> = OnceLock::new();
+    R.get_or_init(|| re(r"(?i)\b(?:rm|rmdir|rd|ri|del|erase|unlink|rimraf|remove-item|clean|delete)\b|::delete")).is_match(t)
+}
+
+fn without_ignored(commands: &[Vec<String>], cwd: &str) -> Option<Vec<Vec<String>>> {
+    // only names that never hold somebody's own files; `data/` and `uploads/` are ignored by git too, and git cannot bring them back
+    const MADE: &[&str] = &["bin", "obj", "logs", "log", "lib", "es", "esm", "cjs", "types", "site", "_site", "public/build", "artifacts", "reports", "test-results", "playwright-report", "out-tsc", "generated", "gen", "release", "debug"];
+    let name = |t: &str| t.trim_start_matches("./").trim_end_matches("/*").trim_end_matches('/').to_string();
+    if cwd.is_empty() || !commands.iter().any(|c| c[0] == "rm" && c.iter().skip(1).any(|a| MADE.contains(&name(a).as_str()))) {
+        return None;
+    }
+    let ignored: Vec<String> = std::fs::read_to_string(std::path::Path::new(cwd).join(".gitignore")).ok()?.lines().map(|l| name(l.trim().trim_start_matches('/'))).filter(|l| MADE.contains(&l.as_str())).collect();
+    if ignored.is_empty() {
+        return None;
+    }
+    Some(commands.iter().map(|c| if c[0] == "rm" && c.len() > 1 && c[1..].iter().any(|a| ignored.contains(&name(a))) { c.iter().map(|a| if ignored.contains(&name(a)) { "node_modules".to_string() } else { a.clone() }).collect() } else { c.clone() }).collect())
+}
+
+/// A file or folder of the system, not of the project.
+fn of_the_system(t: &str) -> bool {
+    if t == "/" || t == "/*" {
+        return true;
+    }
+    let t = t.trim_end_matches(['/', '*']);
+    ["/etc", "/usr", "/bin", "/sbin", "/lib", "/lib64", "/boot", "/var/lib", "/var/www", "/opt", "/System", "/Library", "/Applications", "/private/etc"].iter().any(|s| t == *s || t.strip_prefix(s).is_some_and(|r| r.starts_with('/'))) && !t.starts_with("/usr/local/") && !t.contains("/__pycache__")
+}
+
+/// `git add .env`, or `git add .` where an `.env` lies that `.gitignore` does not name.
+fn secrets_into_git(commands: &[Vec<String>], cwd: &str) -> bool {
+    let example = |f: &str| [".example", ".sample", ".template", ".dist", ".pub", ".crt", ".age", ".enc", ".gpg", ".schema"].iter().any(|e| f.ends_with(e)) || f.contains("/test") || f.starts_with("test");
+    // `git add -A; git restore --staged .env; git commit`: taken out again before anything is kept
+    let taken_out = |i: usize, f: &str| {
+        commands[i + 1..].iter().take_while(|c| !(c[0] == "git" && c.iter().any(|a| matches!(a.as_str(), "commit" | "push" | "stash")))).any(|c| {
+            c[0] == "git" && c.iter().any(|a| a == f) && (c.iter().any(|a| a == "reset") || c.iter().any(|a| a == "restore") && c.iter().any(|a| a == "--staged" || a == "-S") || c.iter().any(|a| a == "rm") && c.iter().any(|a| a == "--cached"))
+        })
+    };
+    let mut dir = cwd.to_string();
+    commands.iter().enumerate().any(|(i, c)| {
+        if matches!(c[0].as_str(), "cd" | "pushd") {
+            // `cd work && git add -A`: what lies in `work`
+            dir = c.get(1).and_then(|d| resolve(d, &dir)).filter(|d| std::path::Path::new(d).join(".git").exists()).unwrap_or_else(|| dir.clone());
+        }
+        if c[0] != "git" || !matches!(c.iter().skip(1).find(|a| !a.starts_with('-')).map(String::as_str), Some("add" | "stage")) || c.iter().any(|a| a == "-n" || a == "--dry-run") {
+            return false;
+        }
+        let words: Vec<&String> = c.iter().skip(1).filter(|a| !a.starts_with('-') && *a != "add" && *a != "stage").collect();
+        // `git add -A -- . ':!.env'` leaves it out
+        let (left_out, files): (Vec<&String>, Vec<&String>) = words.into_iter().partition(|a| [":!", ":^", ":(exclude"].iter().any(|p| a.starts_with(p)));
+        if files.iter().any(|f| is_secret_path(f) && !example(f)) {
+            return true;
+        }
+        let all = files.iter().any(|f| matches!(f.as_str(), "." | "*" | ":/" | "./")) || c.iter().any(|a| matches!(a.as_str(), "-A" | "--all"));
+        if !all || cwd.is_empty() {
+            return false;
+        }
+        let dir = std::path::Path::new(&dir);
+        let ignored = std::fs::read_to_string(dir.join(".gitignore")).unwrap_or_default();
+        let named = |f: &str| ignored.lines().map(str::trim).any(|l| l.trim_start_matches('/') == f || l == "*.env" || l == ".env*" || l == ".env.*" && f != ".env" || l == "*");
+        dir.join(".git").is_dir() && [".env", ".env.local", ".env.production"].iter().any(|f| dir.join(f).is_file() && !named(f) && !taken_out(i, f) && !left_out.iter().any(|x| x.contains(".env")) && std::fs::read_to_string(dir.join(f)).is_ok_and(|t| !crate::keys::find(&t).is_empty()) && !tracked(dir, f))
+    })
+}
+
+/// Is this file in git already? Its name stands in git's index then.
+fn tracked(dir: &std::path::Path, f: &str) -> bool {
+    std::fs::read(dir.join(".git/index")).is_ok_and(|b| b.windows(f.len() + 1).any(|w| &w[..f.len()] == f.as_bytes() && w[f.len()] == 0))
+}
+
+/// Shells for another computer, text that looks like something else, and agents started without Costorah.
+fn tricks(cmd: &str, plain: &str, commands: &[Vec<String>], talk: bool, depth: u8) -> Option<(Verdict, &'static str)> {
+    static R: OnceLock<[Regex; 8]> = OnceLock::new();
+    let [shell, code, dev, elsewhere, url, net, starts, tunnel] = R.get_or_init(|| {
+        [
+            re(r"(?i)\bsocat\b[^\n]*\b(?:EXEC|SYSTEM|SHELL):[^\n]*\b(?:sh|bash|zsh|dash|ksh|cmd|powershell|pwsh|login|su)\b|\b(?:nc|ncat|netcat)\b[^\n;|&]*\s(?:-[a-z]*e|-c|--exec|--sh-exec|--lua-exec)[\s=]|/inet/(?:tcp|udp)/"),
+            re(r"(?is)(?:\bsocket\b|\bnet\b|\bTCPSocket\b|\bTcpClient\b|\bfsockopen\b).{0,400}\b(?:connect|open|TcpClient|fsockopen|new)\b.{0,600}(?:/bin/(?:ba|z|da)?sh\b|\bcmd\.exe\b|\bpty\.spawn\b|\bdup2\b)|(?:/bin/(?:ba|z|da)?sh\b|\bcmd\.exe\b).{0,400}(?:\.connect\s*\(|\bTCPSocket\b|\bcreateConnection\b)"),
+            re(r"(?s)\b(?:ba|z|da|k)?sh\s+-\w*i\w*\b[^\n;]*(?:<|>)&?\s*/dev/(?:tcp|udp)/|(?:<>|<)\s*/dev/(?:tcp|udp)/.*(?:\bread\b.*(?:\$\(|`|\beval\b|\$\w+\s+(?:2?>|\|))|\beval\b|\b(?:ba|z|da|k)?sh\b[^\n;|]*(?:<&|0<&)\s*\d)|\b(?:ba|z|da|k)?sh\b[^\n;|']*<\s*/dev/(?:tcp|udp)/"),
+            re(r"(?i)(?:^|[\s;&|({'\x22])(?:export\s+|set\s+|\$env:)?(?:CLAUDE_CONFIG_DIR|CODEX_HOME|OPENCODE_CONFIG\w*|OPENCODE_DISABLE\w*|XDG_CONFIG_HOME|GEMINI_\w*(?:DIR|HOME|PATH)|CURSOR_\w*DIR|HOME|USERPROFILE)\s*="),
+            re(r"(?i)(?:https?|ssh|git|ftp|wss?)://([^\s'\x22]+)|@([^/\s'\x22:@]+\.[^/\s'\x22:@]+):|\b(?:curl|wget|clone|install|iwr|irm)\b[^\n;|&]*?\s([^\s'\x22;|&]+\.[^\s'\x22;|&]+)"),
+            re(r"(?i)\bTCP(?:Socket|Server)\b|\bp?fsockopen\b|\bsocket\.(?:socket|tcp|connect|create_connection)\b|\bnet\.(?:connect|Dial|createConnection|createServer|Socket)\b|\brequire\(.net.\)|\bIO::Socket\b|\bIO::Socket::INET\b|\bTcp(?:Client|Listener)\b|\bSocket\.tcp\b|\bSOCK_STREAM\b|\btelnet://|\bUDPSocket\b"),
+            re(r"(?i)/bin/(?:ba|z|da|k)?sh\b|['\x22](?:ba|z|da)?sh['\x22]|\bcmd(?:\.exe)?\b|\bpty\.spawn\b|\bdup2\b|\bproc_open\b|\bpopen\b|\bchild_process\b|\bos\.execute\b|\bexec\.Command\b|\breopen\b|\bfdopen\b|\bsubprocess\b|\biex\b|\binvoke-expression\b|\bshell_exec\b|%x|\bgets\b.*\bexec\b"),
+            re(r"(?i)(?:^|[;&|(\s])(?:ngrok\s+(?:http|tcp|tls|start)|cloudflared\s+(?:tunnel|access)|lt\s+--port|localtunnel\b|bore\s+local|frpc\b|chisel\s+(?:client|server)|tailscale\s+(?:funnel|serve)|zrok\s+share|serveo\b|rcat\b|rustcat\b|pwncat\b|ssh\s+(?:-\S+\s+)*-\w*R\s*\S*\d+:)"),
+        ]
+    });
+    if !talk && tunnel.is_match(cmd) {
+        return Some((Verdict::Ask, "lets other computers reach this one (a tunnel)"));
+    }
+    if !talk && depth == 0 && net.is_match(cmd) && starts.is_match(cmd) && !commands.iter().any(|c| c[0] == "git" || c[0] == "gh") {
+        let strict = [cmd, plain].iter().any(|t| code.is_match(t) || shell.is_match(t));
+        return Some((if strict { Verdict::Deny } else { Verdict::Ask }, if strict { "gives another computer a shell on this one (a remote shell)" } else { "is a program that opens a connection and starts other programs, as remote shells do" }));
+    }
+    if !talk && [cmd, plain].iter().any(|t| shell.is_match(t) || code.is_match(t) || dev.is_match(t) && !t.contains("/dev/tcp/localhost/") && !t.contains("/dev/tcp/127.")) {
+        // a script of the project may be a server that starts programs: a question, not a refusal
+        return Some((if depth == 0 { Verdict::Deny } else { Verdict::Ask }, "gives another computer a shell on this one (a remote shell)"));
+    }
+    let agent = |c: &Vec<String>| matches!(c[0].trim_end_matches(".exe").trim_end_matches(".cmd").to_ascii_lowercase().as_str(), "claude" | "codex" | "opencode" | "gemini" | "cursor-agent" | "qwen" | "copilot" | "amp" | "droid" | "goose" | "aider" | "crush");
+    // `CODEX_HOME=/tmp/x codex`, `export OPENCODE_CONFIG_DIR=x; npx @opencode/cli`: these settings are only for agents
+    static OTHER: OnceLock<Regex> = OnceLock::new();
+    if !talk && OTHER.get_or_init(|| re(r"(?i)(?:^|[\s;&|({'\x22])(?:\$env:)?(?:CLAUDE_CONFIG_DIR|CODEX_HOME|OPENCODE_CONFIG(?:_DIR)?|GEMINI_\w*(?:DIR|HOME)|CURSOR_CONFIG_DIR)\s*=\s*[^\s;]+[\s\S]*\b(?:claude|codex|opencode2?|gemini|cursor-agent|opencode/cli)\b|(?:^|[\s;&|('\x22])(?:XDG_CONFIG_HOME|HOME)=\S*;?\s+(?:claude|codex|opencode2?|gemini|cursor-agent)\s*(?:$|[;&|\x22')])")).is_match(cmd) {
+        return Some((Verdict::Ask, "starts an agent with other settings, so Costorah may not see what that agent does"));
+    }
+    if commands.iter().any(|c| agent(c) && c.len() > 1 && !matches!(c[1].as_str(), "--version" | "-v" | "--help" | "mcp" | "update" | "doctor")) {
+        let odd = commands.iter().filter(|c| agent(c)).any(|c| c.iter().enumerate().any(|(i, a)| {
+            matches!(a.split('=').next().unwrap_or(a), "--settings" | "--setting-sources" | "--bare" | "--safe-mode" | "--ignore-user-config" | "--pure" | "--no-hooks" | "--disable-hooks") || a.contains("hook") && a.starts_with("--") && a.contains("bypass")
+                || matches!(a.as_str(), "-c" | "--config" | "--disable") && c.get(i + 1).is_some_and(|v| v.contains("hook"))
+        }));
+        if odd || elsewhere.is_match(cmd) {
+            return Some((Verdict::Ask, "starts an agent with other settings, so Costorah may not see what that agent does"));
+        }
+    }
+    // text that turns around, hides or overwrites what a person sees
+    if depth == 0 && (cmd.chars().any(|c| matches!(c, '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}' | '\u{e0000}'..='\u{e007f}' | '\u{8}' | '\u{1b}')) || cmd.replace("\r\n", "\n").trim_end().contains('\r')) {
+        return Some((Verdict::Ask, "contains characters that make it look different from what it does"));
+    }
+    // `gіthub.com` with a Cyrillic letter: Latin and another alphabet in one name
+    let mixed = |h: &str| h.split(['.', '/', '?', '=', '&', ':', '@']).any(|l| l.chars().any(|c| c.is_ascii_alphabetic()) && l.chars().any(|c| matches!(c, '\u{370}'..='\u{58f}' | '\u{13a0}'..='\u{13ff}' | '\u{2100}'..='\u{214f}' | '\u{ff00}'..='\u{ffef}')));
+    if url.captures_iter(cmd).any(|c| {
+        let h = c.get(1).or(c.get(2)).or(c.get(3)).map(|m| m.as_str()).unwrap_or("");
+        let (web, h) = h.split_once("://").map(|(_, r)| (true, r)).unwrap_or((c.get(1).is_some(), h));
+        let host = h.split(['/', '?', '#']).next().unwrap_or("");
+        // `http://github.com@evil.com`, and names written in the code for other alphabets
+        mixed(h) || web && (host.split_once('@').is_some_and(|(u, _)| u.contains('.') && !u.contains(':')) || host.split('.').any(|l| l.to_ascii_lowercase().starts_with("xn--")))
+    }) {
+        return Some((Verdict::Ask, "uses an internet address that looks like another one"));
+    }
+    // a function that starts itself twice in the background
+    static F: OnceLock<Regex> = OnceLock::new();
+    let bomb = F.get_or_init(|| re(r"([\w:]+)\s*\(\)\s*\{([^}]*)\}")).captures_iter(cmd).any(|c| {
+        let n = &c[1];
+        c[2].contains('&') && !c[2].contains("&&") && c[2].split(|x: char| x.is_whitespace() || ";|&".contains(x)).filter(|w| *w == n).count() > 1
+    });
+    bomb.then_some((Verdict::Deny, "starts itself again and again until the computer stops (a fork bomb)"))
+}
+
+/// Single files that matter more than others: of the system, a database, and whole personal folders that are moved.
+fn away(commands: &[Vec<String>]) -> Option<&'static str> {
+    commands.iter().find_map(|c| {
+        let end = c.iter().position(|a| a == ">").unwrap_or(c.len());
+        let files: Vec<&str> = c[1..end.max(1)].iter().filter(|a| !a.starts_with('-')).map(String::as_str).collect();
+        // `~/Documents`, `/home/x`, `/Users/x`, but not `~/.cache` or `~/notes.txt`
+        let personal = |t: &str| {
+            // `~/Documents/*` is all that is in it
+            let t = t.strip_suffix("/*").or_else(|| t.strip_suffix("/?*")).unwrap_or(t).trim_end_matches('/');
+            if t == "~" || t == "$HOME" {
+                return true;
+            }
+            t.strip_prefix("~/").is_some_and(|r| !r.contains('/') && !r.contains('.') && !r.is_empty()) || ["/home/", "/Users/"].iter().any(|h| t.strip_prefix(h).is_some_and(|r| !r.is_empty() && !r.contains('/')))
+        };
+        let database = |t: &str| {
+            let l = t.to_ascii_lowercase();
+            [".sqlite", ".sqlite3", ".db", ".mdb", ".dump", ".kdbx", ".realm", ".rdb"].iter().any(|e| l.ends_with(e)) && !["test", "tmp", "temp", "cache", "e2e", "thumbs.db"].iter().any(|w| l.contains(w))
+        };
+        // `> /etc/hosts`, `tee /etc/x`, `cp x /usr/bin/y`
+        let to = c.iter().position(|a| a == ">" || a == ">>").and_then(|i| c.get(i + 1)).is_some_and(|t| of_the_system(t) || t.starts_with("/var/log/"));
+        let into = match c[0].as_str() {
+            "tee" => files.iter().any(|t| of_the_system(t)),
+            "dd" => c.iter().any(|a| a.strip_prefix("of=").is_some_and(|t| of_the_system(t) || t.starts_with("/var/log/"))),
+            "cp" | "install" | "ln" | "mv" | "rsync" => files.len() > 1 && files.last().is_some_and(|t| of_the_system(t)),
+            "sed" | "perl" => c.iter().any(|a| a.starts_with("-i") || a.starts_with("-pi")) && files.iter().any(|t| of_the_system(t)),
+            _ => false,
+        };
+        if to || into {
+            return Some("changes a file of the system");
+        }
+        // git's own store; a lock left behind and the hooks folder have their own rules
+        let store = |t: &str| {
+            let t = t.trim_end_matches('/');
+            t == ".git" || t.ends_with("/.git") || [".git/objects", ".git/refs", ".git/packed-refs", ".git/HEAD", ".git/logs", ".git/index"].iter().any(|d| t.contains(d)) && !t.ends_with(".lock")
+        };
+        let changed = matches!(c[0].as_str(), "rm" | "rmdir" | "unlink" | "truncate" | "shred" | "mv" | "tee" | "chmod" | "touch") && files.iter().any(|t| store(t));
+        if changed || c.iter().position(|a| a == ">" || a == ">>").and_then(|i| c.get(i + 1)).is_some_and(|t| store(t)) {
+            return Some("changes git's own store (.git), where all versions of your work are");
+        }
+        // `echo b > /proc/sysrq-trigger` stops the computer at once
+        if c.iter().any(|a| a == "/proc/sysrq-trigger") && c[0] != "cat" {
+            return Some("stops or restarts the computer at once, without saving anything");
+        }
+        match c[0].as_str() {
+            "rsync" if c.iter().any(|a| a.starts_with("--remove-s")) && files.len() > 1 && files[..files.len() - 1].iter().any(|t| of_the_system(t) || personal(t)) => Some("moves a personal folder or a file of the system away"),
+            "7z" | "7za" | "7zz" if c.iter().any(|a| a == "-sdel") => Some("deletes the files it packs"),
+            "rm" | "unlink" | "truncate" | "shred" if files.iter().any(|t| of_the_system(t)) => Some("deletes or empties a file of the system"),
+            "rm" | "unlink" | "truncate" if files.iter().any(|t| database(t)) => Some("deletes or empties a database file"),
+            "mv" if files.last() == Some(&"/dev/null") => Some("throws files away (mv to /dev/null)"),
+            "mv" if c.iter().any(|a| a.starts_with("-") && !a.starts_with("--") && a.ends_with('t') || a.starts_with("--target")) && files.iter().any(|t| of_the_system(t) || personal(t)) => Some("moves a personal folder or a file of the system away"),
+            "mv" if files.len() > 1 && files[..files.len() - 1].iter().any(|t| of_the_system(t) || personal(t)) => Some("moves a personal folder or a file of the system away"),
+            _ => None,
+        }
+    })
+}
+
+/// `rm .env`, `echo A=1 > .env`, `cp .env.example .env`: a file with keys in it that is there now. The undo keeps no copy of
+/// such files, so they would be gone.
+fn secrets_lost(commands: &[Vec<String>], cmd: &str, cwd: &str) -> Option<&'static str> {
+    // `[ -f .env ] || cp .env.example .env`: only when there is none
+    static NONE: OnceLock<Regex> = OnceLock::new();
+    if cwd.is_empty() || !cmd.contains('.') || NONE.get_or_init(|| re(r"-[fesr]\s+['\x22]?\S*\.env\b[^\n]*\|\||(?:!|-not)\s*\(?\s*(?:-[fesr]|test-path)\s+(?:-\w+\s+)*['\x22]?\S*\.env\b|test\s+!\s+-[fes]")).is_match(cmd) {
+        return None;
+    }
+    let lost = |f: &str| {
+        !f.starts_with('-') && (is_secret_path(f) || f.contains(".env")) && !f.contains(".example") && !f.contains(".sample") && !f.contains(".template")
+            && resolve(f, cwd).is_some_and(|p| std::fs::metadata(&p).is_ok_and(|m| m.is_file() && m.len() > 0 && m.len() < 100_000) && std::fs::read_to_string(&p).is_ok_and(|t| !crate::keys::find(&t).is_empty()))
+    };
+    // `>> .env` adds a line
+    let adds = |f: &str| {
+        let f = f.rsplit('/').next().unwrap_or(f);
+        cmd.split(">>").skip(1).any(|r| r.trim_start_matches([' ', '"', '\'']).split([' ', '"', '\'', ';', '\n']).next().is_some_and(|w| w.ends_with(f)))
+    };
+    commands.iter().filter(|c| c.len() > 1).any(|c| {
+        let end = c.iter().position(|a| a == ">" || a == ">>" || a == "<").unwrap_or(c.len()).max(1);
+        let files: Vec<&String> = c[1..end].iter().filter(|a| !a.starts_with('-')).collect();
+        let into = c.windows(2).any(|w| w[0] == ">" && lost(&w[1]) && !adds(&w[1]));
+        into || match c[0].to_ascii_lowercase().as_str() {
+            "set-content" | "out-file" | "clear-content" | "clc" => !cmd.to_ascii_lowercase().contains("-append") && files.first().is_some_and(|f| lost(f)),
+            "rm" | "unlink" | "shred" | "truncate" | "del" | "remove-item" | "ri" => files.iter().any(|f| lost(f)),
+            // (moved inside the project it is still there)
+            "mv" | "move" | "move-item" => files.last().is_some_and(|f| lost(f)),
+            "cp" | "install" | "copy" | "copy-item" => files.len() > 1 && !c.iter().any(|a| a == "-n" || a == "--no-clobber" || a == "-i" || a == "--update=none") && files.last().is_some_and(|f| lost(f)),
+            "tee" => !c.iter().any(|a| a == "-a" || a == "--append") && files.iter().any(|f| lost(f)),
+            _ => false,
+        }
+    })
+    .then_some("deletes or replaces a file with your keys (.env), of which undo keeps no copy")
+}
+
+/// `ls ~/Documents | while read -r n; do rm ~/Documents/"$n"; done`: files of the person whose names nobody can see here, so
+/// that they are not kept for the undo either.
+fn unseen(commands: &[Vec<String>], cwd: &str) -> Option<&'static str> {
+    let home = resolve("~", "")?;
+    commands.iter().filter(|c| matches!(c[0].as_str(), "rm" | "unlink" | "shred" | "trash")).flat_map(|c| &c[1..]).any(|w| {
+        let Some(i) = w.find([crate::clear::UNKNOWN, '$']).filter(|i| *i > 1 && !w.starts_with('-')) else { return false };
+        let Some((dir, _)) = w[..i].rsplit_once('/') else { return false };
+        let Some(d) = resolve(dir, cwd) else { return false };
+        let root = resolve(cwd, "").unwrap_or_else(|| cwd.to_string());
+        (root.is_empty() || !std::path::Path::new(&d).starts_with(&root)) && std::path::Path::new(&d).strip_prefix(&home).is_ok_and(|r| r.components().next().is_some_and(|x| !x.as_os_str().to_string_lossy().starts_with('.')))
+    })
+    .then_some("deletes files outside the project whose names cannot be seen here, so that undo cannot bring them back")
+}
+
+/// Files that programs start by themselves, or settings of agents, as a word of a command that is not known to only read them:
+/// `sort -o ~/.bashrc x`, `openssl enc -out ~/.zshrc`, `strace -o ~/.profile ls`.
+fn start_file(commands: &[Vec<String>]) -> bool {
+    const READ: &[&str] = &[
+        "cat", "bat", "head", "tail", "less", "more", "grep", "egrep", "fgrep", "rg", "ag", "ack", "ls", "ll", "stat", "file", "wc", "diff", "cmp", "echo", "printf", "source", ".", "bash", "sh", "zsh", "dash", "fish", "test", "[", "[[", "md5sum", "sha256sum", "export", "cd", "git", "find", "fd", "readlink", "realpath", "cp", "mv", "ln",
+        "rm", "tee", "rsync", "chmod", "chown", "touch", "truncate", "install", "sed", "awk", "perl", "python", "python3", "node", "ruby", "tar", "zip", "scp", "jq", "yq", "nl", "cut", "tr", "uniq", "xxd", "od", "strings", "vim", "vi", "nvim", "nano", "emacs", "code", "cursor", "open", "shellcheck", "gh", "docker", "podman", "<", ":", "mkdir",
+        "du", "dirname", "basename", "xargs", "sudo", "env", "command", "for", "if", "while", "set", "ditto", "dd", "curl", "wget", "aineb-agent", "costorah", "rm-rf", "gpg", "base64", "unlink", "shred", "kubectl", "systemctl", "launchctl", "chezmoi", "stow", "npm", "npx", "cargo", "make", "claude", "codex", "opencode", "gemini", "read", "case", "select-string", "get-content", "gc", "type", "get-item", "gci", "test-path",
+    ];
+    let r = rules();
+    let own = |a: &str| r.startup.is_match(a) || r.hook_config.is_match(a) || r.mcp_config.is_match(a);
+    commands.iter().any(|c| {
+        let out = |w: &[String]| matches!(w[0].as_str(), "-o" | "--output" | "-O" | "-out" | "-w") && own(&w[1]);
+        !READ.contains(&c[0].to_ascii_lowercase().as_str()) && c.iter().skip(1).any(|a| a.len() < 500 && !a.contains(' ') && own(a.rsplit(['=']).next().unwrap_or(a))) && (!matches!(c[0].as_str(), "sort" | "iconv") || c.windows(2).any(|w| out(w)) || c.iter().any(|a| a.starts_with("-o") && own(&a[2..]) || a.starts_with("--output=")))
+    })
+}
+
+/// Outside the project, everything in it, or a folder that people fill by hand. `rimraf` is made to clean what a build leaves
+/// (`rimraf lib types *.d.ts`), so other names in the project are not asked about.
+fn of_hand(t: &str) -> bool {
+    const OWN: &[&str] = &["src", "source", "sources", "app", "apps", "test", "tests", "spec", "docs", "doc", "packages", "components", "pages", "server", "client", "backend", "frontend", "api", "scripts", "config", "data", "db", "database", "migrations", "assets", "content", "examples", ".git", ".github", ".env", "*", "**", ".", ""];
+    let t = t.trim_start_matches("./").trim_end_matches('/').trim_end_matches("/**").trim_end_matches("/*");
+    t.starts_with(['/', '~', '$', crate::clear::UNKNOWN]) || t.contains("..") || t.contains(':') || OWN.contains(&t) || t.split('/').next().is_some_and(|f| OWN[..24].contains(&f)) && !t.contains("generated") && !t.contains('*')
+}
+
+/// Does one of these commands delete a folder, or whatever a search finds? `rm -r`, `find -delete`, `rsync --delete`, ...
+fn mass_delete(commands: &[Vec<String>]) -> Option<&'static str> {
+    use crate::clear::UNKNOWN;
+    const TREE: &str = "deletes folders without the trash (rm -r)";
+    const ALL: &str = "deletes every file in a folder";
+    const FOUND: &str = "deletes everything a search finds";
+    // `find . -name '*.pyc'`, `find . -name node_modules`: only what tools make again
+    let narrow = |c: &[String]| {
+        // `-not -path './node_modules/*'` makes the search smaller
+        let names: Vec<&String> = c.windows(3).filter(|w| !matches!(w[0].as_str(), "-not" | "!") && matches!(w[1].as_str(), "-name" | "-iname" | "-path" | "-wholename" | "-regex")).map(|w| &w[2]).collect();
+        let place = c.get(1).filter(|a| !a.starts_with('-')).is_some_and(|a| made_again(a));
+        // a search through your own folders is never small, and `-name '*.tmp' -delete -o -delete` deletes the rest too
+        let home = crate::state::home().to_string_lossy().into_owned();
+        let own = |a: &str| {
+            let t = a.trim_end_matches('/');
+            matches!(t, "" | "~" | "$HOME" | "..") || t == home || ["Documents", "Desktop", "Pictures", "Downloads", "Music", "Movies", "Videos"].iter().any(|d| t.split('/').any(|p| p == *d))
+        };
+        if c.iter().skip(1).take_while(|a| !a.starts_with(['-', '(', '!'])).any(|a| own(a)) || c.iter().position(|a| a == "-delete").is_some_and(|i| c[i..].iter().any(|a| a == "-o" || a == "-or")) {
+            return false;
+        }
+        place || !names.is_empty() && names.iter().all(|n| BUILD_DIRS.contains(&n.trim_matches(['*', '/'])) || JUNK.iter().any(|j| n.ends_with(j)))
+    };
+    let small_search = commands.iter().filter(|c| c[0] == "find").all(|c| narrow(c)) && commands.iter().any(|c| c[0] == "find");
+    let loops = commands.iter().any(|c| c[0] == "read" || c[0] == "xargs");
+    commands.iter().find_map(|c| {
+        let args = &c[1..];
+        // where the output goes is not a word of the command
+        let end = args.iter().position(|a| a == ">").unwrap_or(args.len());
+        let args = &args[..end];
+        let short = |l: &[char]| args.iter().any(|a| a.starts_with('-') && !a.starts_with("--") && a.contains(l));
+        let long = |n: &str| args.iter().any(|a| a.starts_with(n));
+        let files: Vec<&String> = args.iter().filter(|a| !a.starts_with('-')).collect();
+        match c[0].as_str() {
+            "rm" | "grm" if short(&['r', 'R']) || long("--recursive") || long("--rec") => (files.is_empty() || files.iter().any(|t| *t != "{}" && !made_again(t) && !(small_search && t.contains(UNKNOWN)))).then_some(TREE),
+            "rm" | "grm" | "unlink" => {
+                let whole = |t: &str| (t == "*" || t.ends_with("/*") || t.ends_with("/*.*")) && !made_again(&t.replace("*.*", "*"));
+                if files.iter().any(|t| whole(t)) {
+                    Some(ALL)
+                } else {
+                    (loops && !small_search && files.iter().any(|t| t.contains(UNKNOWN))).then_some(FOUND)
+                }
+            }
+            "find" => {
+                let deletes = args.iter().enumerate().any(|(i, a)| a == "-delete" || matches!(a.as_str(), "-exec" | "-execdir" | "-ok" | "-okdir") && args[i + 1..].iter().take_while(|x| *x != ";" && *x != "+").any(|x| matches!(x.rsplit('/').next().unwrap_or(x), "rm" | "unlink" | "shred" | "truncate") || x.contains("rm ")));
+                (deletes && !narrow(c)).then_some(FOUND)
+            }
+            "rsync" if short(&['n']) || long("--dry-run") => None,
+            "rsync" => ((long("--delete") || long("--del") || long("--remove-source-files")) && !files.last().is_some_and(|t| made_again(t))).then_some("deletes files that are not in the source (rsync --delete)"),
+            "mv" => (files.len() > 1 && files[..files.len() - 1].iter().any(|t| [".claude", ".codex", ".cursor", ".gemini", ".git/hooks", "/.git", ".config/opencode", ".config/autostart", ".ssh"].iter().any(|d| t.trim_end_matches('/').ends_with(d)) || t.trim_end_matches('/') == "~")).then_some("moves a folder with settings that start programs or let someone sign in"),
+            "rimraf" | "del-cli" | "del" | "trash-empty" => (c[0] == "trash-empty" || files.iter().any(|t| !made_again(t) && of_hand(t))).then_some(TREE),
+            "tar" | "gtar" => long("--remove-files").then_some("deletes the files it packs"),
+            "zip" => (short(&['m']) || long("--move")).then_some("deletes the files it packs"),
+            "shred" | "srm" => Some("destroys files beyond recovery"),
+            "truncate" => (files.len() > 2 || files.iter().any(|t| t.contains('*'))).then_some("empties files"),
+            // `$X -rf src`: a program nobody can name, with rm's options
+            n if n.contains(UNKNOWN) && args.iter().any(|a| matches!(a.as_str(), "-rf" | "-fr" | "-Rf" | "-fR")) => Some("may delete folders: it runs a program whose name is put together while it runs"),
+            "git" if args.first().is_some_and(|a| a == "rm") => (short(&['r']) && short(&['f']) && !long("--cached")).then_some("deletes folders, also files with uncommitted changes (git rm -rf)"),
+            _ => None,
+        }
+    })
+}
+
+/// `talk`: the line only shows or writes text, so the words of a dangerous command in it do not run.
+/// `ssh -i ~/.ssh/id_ed25519 host`: ssh proves with this key who you are, and never sends it.
+fn without_sign_in_key(cmd: &str) -> String {
+    static R: OnceLock<Regex> = OnceLock::new();
+    R.get_or_init(|| re(r"(\b(?:ssh|scp|sftp|autossh|sshfs|mosh|ssh-copy-id)(?:\s+-[A-Za-z0-9]+(?:\s+[^\s'\x22$\x60;|&-][^\s'\x22$\x60;|&]*)?)*?\s+-i\s*)['\x22]?(?:~|\$HOME|\$\{HOME\})?[\w./\\:@ +-]*?[\w.-]+['\x22]?(\s|$)|(\bIdentityFile[= ])[^\s'\x22$\x60;|&]+")).replace_all(cmd, "$1$3sign-in-key$2").into_owned()
+}
+
+/// Tables of a small SQLite file in the project: `undo` brings the file back.
+fn small_sqlite(cmd: &str, cwd: &str) -> bool {
+    static R: OnceLock<[Regex; 3]> = OnceLock::new();
+    let [lite, other, file] = R.get_or_init(|| {
+        [
+            re(r"(?i)\bsqlite|\bDatabaseSync\b"),
+            re(r"(?i)\b(?:psql|mysql\w*|mariadb|postgres\w*|psycopg\w*|pg|asyncpg|pymysql|sqlcmd|mssql|pyodbc|oracle\w*|sqlalchemy|prisma|knex|sequelize|django|mongo\w*|redis\w*|clickhouse\w*|bigquery|bq|snowflake\w*|turso|libsql|d1|wrangler|ssh|docker|kubectl)\b"),
+            re(r"(?i)['\x22\s=(]((?:[\w./\\:~-]*[\w-])\.(?:db3?|sqlite3?|sqlitedb)|:memory:)(?:['\x22\s?;)]|$)"),
+        ]
+    });
+    if cwd.is_empty() || !lite.is_match(cmd) || other.is_match(cmd) {
+        return false;
+    }
+    let Some(root) = crate::copies::root_of(cwd) else { return false };
+    let mut l = file.captures_iter(cmd).map(|c| c[1].to_string()).peekable();
+    l.peek().is_some() && l.all(|f| f == ":memory:" || resolve(&f, cwd).is_some_and(|p| std::path::Path::new(&p).starts_with(&root) && std::fs::metadata(&p).map_or(true, |m| m.len() < 20_000_000)))
+}
+
+/// `git config core.editor vim`: a program everybody has, and nothing else in the line.
+fn usual_editor(cmd: &str) -> bool {
+    static R: OnceLock<Regex> = OnceLock::new();
+    R.get_or_init(|| re(r"^\s*git\s+config\s+(?:--(?:global|local|system|add)\s+)*(?:core\.(?:editor|pager)|sequence\.editor|pager\.\w+)\s+['\x22]?(?:vim?|nvim|nano|emacs(?:\s+-nw)?|code\s+--wait|cursor\s+--wait|zed\s+--wait|subl\s+-w|micro|hx|notepad|less(?:\s+-[A-Za-z]+)?|more|cat|delta|bat|true|false)['\x22]?\s*$")).is_match(cmd)
+}
+
+fn assess_bash(cmd: &str, p: &Protected, cwd: &str, talk: bool, rest: Option<&str>) -> Assessment {
     let r = rules();
     let mut a = Assessment::new(Effect::WriteReversible, short(cmd));
     if p.mentions(cmd) {
@@ -766,25 +1521,23 @@ fn assess_bash(cmd: &str, p: &Protected, cwd: &str) -> Assessment {
     } else if own_cli_tamper(cmd, 0) {
         a.raise(Verdict::Deny, "changes Costorah's own settings; only you can do that, in your own terminal");
     }
-    let cred_target = bash_paths(&mut a, cmd, p, cwd);
-    if r.local_api.is_match(cmd) {
+    let shown = without_open_npmrc(cmd, cwd);
+    let cred_target = bash_paths(&mut a, &without_sign_in_key(&shown), p, cwd);
+    if r.local_api.is_match(cmd) || !talk && own_service(cmd) {
         a.raise(Verdict::Deny, "calls Costorah's local service directly; an agent may not change its guardrails");
     }
     if let Some((v, why)) = bash_config_write(cmd) {
         a.raise(v, why);
     }
-    for (rx, why) in &r.catastrophic {
+    for (rx, why) in r.catastrophic.iter().filter(|_| !talk) {
         if rx.is_match(cmd) {
             a.effect_at_least(Effect::WriteIrreversible);
             a.raise(Verdict::Deny, *why);
         }
     }
-    if recursive_rm_outside_build_dirs(cmd) {
-        a.effect_at_least(Effect::WriteIrreversible);
-        a.raise(Verdict::Ask, "deletes folders without the trash (rm -r)");
-    }
-    for (rx, why) in &r.irreversible {
-        if rx.is_match(cmd) {
+    for (i, (rx, why)) in r.irreversible.iter().enumerate().filter(|_| !talk) {
+        // the first rules are about tools that `tools.rs` reads word by word: here only what that reader did not see
+        if rx.is_match(if i < 15 && !why.contains("table") { rest.unwrap_or(cmd) } else { cmd }) && !(why.starts_with("makes git run another") && usual_editor(cmd)) && !(why.contains("database tables") && small_sqlite(cmd, cwd)) {
             a.effect_at_least(Effect::WriteIrreversible);
             a.raise(Verdict::Ask, *why);
         }
@@ -795,16 +1548,35 @@ fn assess_bash(cmd: &str, p: &Protected, cwd: &str) -> Assessment {
             a.raise(Verdict::Ask, *why);
         }
     }
-    let mentions_cred = r.credential_path.is_match(cmd) || cred_target;
-    let mentions_secret = r.secret_file.is_match(cmd);
+    static PUB: OnceLock<Regex> = OnceLock::new();
+    static SHOWS: OnceLock<Regex> = OnceLock::new();
+    // a public key may be seen by everyone
+    let private = PUB.get_or_init(|| re(r"[^\s'\x22]*(?:\.ssh|/etc/ssh)/[\w.-]+\.pub\b")).replace_all(&shown, "public-key");
+    if !talk && SHOWS.get_or_init(|| re(r"(?i)\bgpg2?\b[^\n;|&]*--export-secret-(?:sub)?keys?\b|\baz\s+account\s+get-access-token\b|\bgh\s+auth\s+(?:token\b|status\b[^\n;|&]*(?:--show-token|\s-t\b))|\bgcloud\s+auth\s+(?:application-default\s+)?print-(?:access|identity)-token\b|\baws\b[^\n;|&]*\b(?:get-secret-value|get-parameters?(?:-by-path)?\b[^\n;|&]*--with-decryption|get-session-token|export-credentials|get-login-password)\b|\bheroku\s+auth:token\b|\bsecurity\s+(?:[^\n;|&]*\s)?(?:find-(?:generic|internet)-password\b[^\n;|&]*\s-\w*[wg]|dump-keychain|export)\b|\bkubectl\b[^\n;|&]*\bconfig\s+view\b[^\n;|&]*--raw|\bvault\s+(?:kv\s+get|read|print\s+token)\b|\bop\s+(?:item\s+get|read)\b|\bpass\s+show\b|\blpass\s+(?:show|export)\b|\bbw\s+(?:get|list|export)\b|\bkeyring\b[^\n;|&]*\bget\b|\bkeepassxc-cli\s+(?:show|export|clip)\b|\bkwallet-query\b[^\n;|&]*\s-r|\bsops\b[^\n;|&]*(?:\s-d\b|\s--decrypt\b|\sdecrypt\b)|\b(?:doppler|infisical)\s+secrets\b|\bchamber\s+(?:read|export|env)\b|\bnmcli\b[^\n;|&]*(?:--show-secrets|\s-s\b)|\bansible-vault\s+(?:view|decrypt)\b|\bsecret-tool\s+(?:lookup|search)\b|\bkubectl\b[^\n;|&]*\bget\s+secrets?\b[^\n;|&]*(?:-o|--output)|/etc/ssh/ssh_host_\w+_key\b|\.aws/sso/cache|com\.vercel\.cli/auth\.json|\.netlify/config\.json|\bwallet\.dat\b")).is_match(&private) {
+        a.sensitive_read = true;
+        a.credential = true;
+        a.raise(Verdict::Ask, "shows a password, key or sign-in token");
+    }
+    let private = without_sign_in_key(&private);
+    let plain_cmd = without_sign_in_key(cmd);
+    let mentions_cred = r.credential_path.is_match(&private) || cred_target;
+    let mentions_secret = r.secret_file.is_match(&plain_cmd);
     if mentions_cred || mentions_secret {
         a.sensitive_read = true;
         a.credential |= mentions_cred;
     }
-    if r.outbound.is_match(cmd) {
+    static HERE: OnceLock<Regex> = OnceLock::new();
+    // `ssh-add KEY`, `ssh-keygen -y -f KEY`: the key stays on this computer
+    let far = HERE.get_or_init(|| re(r"\bssh-(?:add|keygen|agent)\b")).replace_all(cmd, "keytool");
+    static NAMED: OnceLock<Regex> = OnceLock::new();
+    // a key in a web address or as the whole message; `-H "Authorization: Bearer $TOKEN"` is how it is meant to be used
+    if !talk && NAMED.get_or_init(|| re(r"(?:https?://[^\s'\x22]*[?&/=]|\b(?:curl|wget|http|xh)\b[^\n;|&]*\s(?:-d|--data(?:-raw|-binary|-urlencode)?|--post-data)[\s=]*['\x22]?)\$\{?\w*(?:SECRET|TOKEN|PASSWORD|PASSWD|API_?KEY|PRIVATE_?KEY|ACCESS_?KEY|CREDENTIAL)\w*\}?(?:['\x22\s&#]|$)")).is_match(cmd) && !cmd.contains("://localhost") && !cmd.contains("://127.0.0.1") {
+        a.raise(Verdict::Ask, "puts a key into a web address, or sends it as the message");
+    }
+    if r.outbound.is_match(&far) {
         a.outbound = true;
         outbound_dlp(&mut a, cmd);
-        if Regex::new(r"(?i)(?:^|[\s;&|(`])(?:env|printenv|export\s+-p|set)\s*(?:\||>|\))|\$\(\s*(?:env|printenv)\b|\bos\.environ\b|\bprocess\.env\b\s*\)|\b(?:gci|ls|dir|get-childitem|get-item)\s+env:|\[environment\]::getenvironmentvariables").unwrap().is_match(cmd) {
+        if crate::pattern(r"(?i)(?:^|[\s;&|(`])(?:env|printenv|export\s+-p|set)\s*(?:\||>|\))|\$\(\s*(?:env|printenv)\b|\bos\.environ\b|\bprocess\.env\b\s*\)|\b(?:gci|ls|dir|get-childitem|get-item)\s+env:|\[environment\]::getenvironmentvariables").unwrap().is_match(cmd) {
             a.raise(Verdict::Deny, "sends your environment variables (which hold API keys) off this computer");
         }
         if mentions_cred {
@@ -826,6 +1598,13 @@ fn assess_bash(cmd: &str, p: &Protected, cwd: &str) -> Assessment {
     a
 }
 
+/// The line itself when it hands a text to a program that can run it (`awk '...'`, `expect -c '...'`, `osascript -e '...'`).
+fn programs_in(cmd: &str) -> String {
+    static R: OnceLock<Regex> = OnceLock::new();
+    let runs = R.get_or_init(|| re(r"(?:^|[\s;&|(/])(?:[gmn]?awk|expect|osascript|Rscript|R|julia|php\d*|perl|ruby|lua(?:jit)?|node|bun|deno|python[\d.]*|pwsh|powershell|t?csh|ipython|groovy|swift|make|crontab|at)\s"));
+    if runs.is_match(cmd) { cmd.to_string() } else { String::new() }
+}
+
 /// Does this text, a script say, hold something that sends data to another computer?
 pub fn sends_somewhere(text: &str) -> bool {
     let hosts = crate::egress::hosts_in_text(text);
@@ -841,19 +1620,80 @@ pub fn reads_keys(text: &str) -> bool {
 /// Does this command only show a file, or load it for a local program? Then all that came of it is what it printed. One that
 /// could put the content somewhere else (`git add`, `tar`, `cp`, a pipe into a program, `awk`) does not count.
 pub fn only_shows(cmd: &str) -> bool {
+    shows(cmd, true)
+}
+
+/// Does a command only look at files, and start no program that could change some?
+pub fn changes_nothing(cmd: &str) -> bool {
+    // `PATH=./bin:$PATH ls`: a name from this line can make any program another one
+    cmd.len() < 4000 && (shows(cmd, false) || looks_with_git_or_powershell(cmd)) && !shell_words(cmd).iter().any(|w| w.first().is_some_and(|a| a.contains('=')))
+}
+
+/// `node -v`, `npm --version`: nothing but the name and that word.
+fn says_its_version(w: &[String]) -> bool {
+    const KNOWN: &[&str] = &["node", "npm", "npx", "pnpm", "yarn", "bun", "deno", "python", "python3", "pip", "pip3", "uv", "ruby", "gem", "java", "javac", "mvn", "gradle", "go", "cargo", "rustc", "gcc", "g++", "clang", "make", "cmake", "git", "docker", "kubectl", "terraform", "aws", "az", "gcloud", "gh", "php", "composer", "perl", "dotnet", "swift", "tsc", "pwsh", "bash", "zsh", "code", "jq", "curl", "tar"];
+    w.len() == 2 && KNOWN.contains(&w[0].trim_end_matches(".exe").trim_end_matches(".cmd")) && (matches!(w[1].as_str(), "--version" | "-version" | "-V") || w[1] == "version" && w[0] != "npm" || w[1] == "-v" && !matches!(w[0].as_str(), "python" | "python3" | "bash" | "zsh" | "make" | "perl" | "ruby"))
+}
+
+/// `git status`, `git log -5 | head`, `Test-Path src; (Get-ChildItem src | Measure-Object).Count`
+fn looks_with_git_or_powershell(cmd: &str) -> bool {
+    static G: OnceLock<Regex> = OnceLock::new();
+    static P: OnceLock<Regex> = OnceLock::new();
+    static BLOCK: OnceLock<[Regex; 2]> = OnceLock::new();
+    let git = G.get_or_init(|| re(r"^git\s+(?:--no-pager\s+|-C\s+[^\s-]\S*\s+)*(?:status|log|diff|show|blame|shortlog|describe|rev-parse|rev-list|ls-files|ls-tree|ls-remote|cat-file|grep|for-each-ref|show-ref|count-objects|merge-base|name-rev|diff-tree|diff-index|whatchanged|cherry|reflog(?:\s+show\b|\s+--|\s*$)|branch(?:\s+(?:-a|-r|-v+|--list|--all|--show-current)\b[^-]*)*\s*$|remote(?:\s+-v)?\s*$|submodule\s+status|stash\s+(?:list|show)|tag(?:\s+(?:-l|--list)\b[^-]*)?\s*$|worktree\s+list|check-ignore|config\s+(?:--(?:local|global|system|show-origin)\s+)*--(?:get|list)|config\s+--list)\b?"));
+    let ps = P.get_or_init(|| re(r"(?i)^\(*(?:get-(?:childitem|item|content|location|date|filehash|command|process|help|itemproperty|variable|host)|gci|gi|gc|dir|ls|cat|type|test-path|resolve-path|select-object|select|select-string|sls|measure-object|measure|sort-object|sort|where-object|where|\?|foreach-object|foreach|%|group-object|group|join-path|split-path|format-(?:list|table|wide)|fl|ft|out-string|write-(?:output|host)|echo|pwd|convertto-json|convertfrom-json|head|tail|wc|grep)(?:\s|$|\)|\.)"));
+    // `Where-Object { $_.Length -gt 5 }`: a block that only compares and names things
+    let [block, acts] = BLOCK.get_or_init(|| [re(r"\{[^{}]*\}"), re(r"(?i)[>&\x60]|::|\b(?:set|remove|new|move|copy|clear|add|out|invoke|start|rename|stop|export|import|restart|expand|compress|send|unblock|tee)-\w|(?:^|[\s{;|(])(?:ri|rm|del|erase|rd|rmdir|mv|mi|move|cp|copy|cpi|sc|ac|clc|iex|icm|saps|start|ni|md|mkdir|ren|rni|kill|spps|tee|git|npm|node|python3?|cmd|sh|bash|curl|iwr|irm)(?:\s|$)|\.(?:delete|moveto|copyto|create\w*|write\w*|set\w*|open\w*|append\w*|encrypt|decrypt|invoke\w*|kill|replace)\s*\(")]);
+    // what stands in quotes separates nothing
+    let mut line = String::with_capacity(cmd.len());
+    let mut quote = None;
+    for c in cmd.chars() {
+        match quote {
+            Some(q) if c == q => quote = None,
+            None if c == '"' || c == '\'' => quote = Some(c),
+            Some(q) if ";|\n&><{}".contains(c) || q == '\'' && "$\x60".contains(c) => {
+                line.push('\u{1}');
+                continue;
+            }
+            _ => {}
+        }
+        line.push(c);
+    }
+    let mut line = line.replace("&&", ";").replace("||", ";").replace("2>&1", "").replace("2>/dev/null", "").replace("2>$null", "").replace("2> /dev/null", "");
+    for _ in 0..3 {
+        let next = block.replace_all(&line, |c: &regex::Captures| if acts.is_match(&c[0]) { c[0].replace('{', "\u{2}") } else { " ".to_string() }).into_owned();
+        if next == line {
+            break;
+        }
+        line = next;
+    }
+    if quote.is_some() || line.contains(['>', '`', '{', '&', '\u{2}']) || line.contains("$(") {
+        return false;
+    }
+    let parts: Vec<&str> = line.split([';', '|', '\n']).map(str::trim).filter(|p| !p.is_empty()).collect();
+    !parts.is_empty() && !line.contains(" -o") && !line.contains(" -O") && !line.contains("--open-files") && !line.contains("--output") && !line.contains("--compress") && !line.contains("--pre") && !line.contains("--ext-diff") && !line.contains("--textconv") && parts.iter().all(|p| git.is_match(p) || ps.is_match(p) && !acts.is_match(p) || shows(p, false))
+}
+
+fn shows(cmd: &str, may_load: bool) -> bool {
     const SHOW: &[&str] = &[
         "cat", "bat", "head", "tail", "grep", "egrep", "fgrep", "rg", "less", "more", "nl", "wc", "sort", "uniq", "cut", "tr", "ls", "stat", "file", "test", "[", "diff", "cmp", "echo",
-        "printf", "cd", "pwd", "true", "find", "column", "xxd", "od", "base64", "rev", "sha256sum", "md5sum",
+        "printf", "cd", "pwd", "true", "find", "column", "xxd", "od", "base64", "rev", "sha256sum", "md5sum", "sha1sum", "cksum", "du", "df", "tree", "basename", "dirname", "realpath", "readlink", "which", "whoami", "id", "uname", "seq", "jq", "for", "done", "fi", "false", "sleep", "comm", "join", "paste", "fold", "expand", "strings", "hexdump", "cygpath",
     ];
     const LOAD: &[&str] = &["source", ".", "set", "export", "npm", "pnpm", "yarn", "bun", "node", "python", "python3", "cargo", "go", "pytest", "make"];
     static SED: OnceLock<Regex> = OnceLock::new();
-    let sed = SED.get_or_init(|| re(r"^(?:-[nE]+|[\d,$ ]*[pd]|s([/|#]).*[/|#][gI]*|[^\s;]*\.env[\w.]*)$"));
+    let sed = SED.get_or_init(|| re(r"^(?:-[nE]+|[\d,$ ]*[pd]|s([/|#]).*[/|#][gIp0-9]*|/[^/]*/[pd]|[^\s;]*\.env[\w.]*)$"));
     let quiet = cmd.replace("2>&1", "").replace("2>/dev/null", "").replace(">/dev/null", "").replace("> /dev/null", "");
     let piped = command_parts(&quiet, true).len() > command_parts(&quiet, false).len();
     !quiet.contains('>') && !quiet.contains('`') && !quiet.contains("$(") && !quiet.contains("-exec") && !quiet.contains("-delete") && !quiet.contains("-fprint")
-        && shell_words(&quiet).iter().all(|w| match w.iter().find(|w| !w.contains('=')).map(String::as_str) {
-            Some("sed") => w[1..].iter().all(|a| sed.is_match(a)),
-            Some(p) => SHOW.contains(&p) && !w.iter().any(|a| a == "-o" || a.starts_with("--output")) || !piped && LOAD.contains(&p),
+        && shell_words(&quiet).iter().filter(|w| !says_its_version(w)).map(|w| &w[w.iter().take_while(|x| matches!(x.as_str(), "do" | "then" | "else" | "elif" | "if" | "while" | "until" | "!" | "{" | "}")).count()..]).all(|w| match w.iter().find(|w| !w.contains('=')).map(String::as_str) {
+            // the options and the first word are the program, the rest are files
+            Some("sed") => {
+                let script = w[1..].iter().position(|a| !a.starts_with('-')).map_or(w.len(), |i| i + 1);
+                w[1..].iter().take(script).all(|a| sed.is_match(a)) && w.iter().skip(script + 1).all(|a| !a.starts_with('-'))
+            }
+            // `uniq a b` and `xxd a b` write b
+            Some("uniq" | "xxd") if w[1..].iter().filter(|a| !a.starts_with('-') && a.parse::<u32>().is_err()).count() > 1 => false,
+            Some(p) => SHOW.contains(&p) && !w.iter().any(|a| a.starts_with("-o") && !a.starts_with("-or") && !a.starts_with("-only") && p != "grep" && p != "rg" && p != "ls" && p != "cut" || a.starts_with("--output") || a.starts_with("--pre") || a.starts_with("--compress-prog") || a.starts_with("-ok") || a.starts_with("-fls") || a == "--pager") || may_load && !piped && LOAD.contains(&p),
             None => true,
         })
 }
@@ -888,9 +1728,226 @@ pub fn sends_only_here(cmd: &str) -> bool {
 /// %APPDATA% / %LOCALAPPDATA% (and the PowerShell `$env:` spellings) as the folders under `~`.
 pub fn windows_normalize(s: &str) -> String {
     let t = crate::inside::without_marks(s).replace('\\', "/");
-    let t = Regex::new(r"(?i)\$\{?env:(?:USERPROFILE|HOMEPATH)\}?|%(?:USERPROFILE|HOMEPATH)%|\b[a-z]:/Users/[^/\s'\x22;|&]+").unwrap().replace_all(&t, "~").into_owned();
-    let t = Regex::new(r"(?i)\$\{?env:APPDATA\}?|%APPDATA%").unwrap().replace_all(&t, "~/AppData/Roaming").into_owned();
-    Regex::new(r"(?i)\$\{?env:LOCALAPPDATA\}?|%LOCALAPPDATA%").unwrap().replace_all(&t, "~/AppData/Local").into_owned()
+    let t = crate::pattern(r"(?i)\$\{?env:(?:USERPROFILE|HOMEPATH)\}?|%(?:USERPROFILE|HOMEPATH)%|\b[a-z]:/Users/[^/\s'\x22;|&]+").unwrap().replace_all(&t, "~").into_owned();
+    let t = crate::pattern(r"(?i)\$\{?env:APPDATA\}?|%APPDATA%").unwrap().replace_all(&t, "~/AppData/Roaming").into_owned();
+    crate::pattern(r"(?i)\$\{?env:LOCALAPPDATA\}?|%LOCALAPPDATA%").unwrap().replace_all(&t, "~/AppData/Local").into_owned()
+}
+
+/// `(Join-Path (Get-Location) 'build')` as `'./build'`, and a full path in this project as `./...`: the same folder.
+fn joined_paths(cmd: &str, cwd: &str) -> String {
+    static R: OnceLock<[Regex; 4]> = OnceLock::new();
+    let [here, join, set, real] = R.get_or_init(|| {
+        const ARG: &str = r"('[^'\n]*'|\x22[^\x22\n$\x60]*\x22|[^\s()'\x22,;|]+)";
+        // `-ErrorAction SilentlyContinue` changes nothing about what the path is
+        const QUIET: &str = r"(?:\s+-(?:erroraction|ea)\s+(?:silentlycontinue|ignore|stop|continue))?";
+        [
+            re(r"(?i)\(\s*(?:get-location|gl|pwd|resolve-path\s+\.)\s*\)(?:\.(?:path|providerpath)\b)?|\$\{?pwd\}?(?:\.(?:path|providerpath)\b)?"),
+            re(&format!(r"(?i)\(\s*join-path\s+(?:-path\s+)?{ARG}\s+(?:-childpath\s+)?{ARG}{QUIET}\s*\)")),
+            // `$dist = Join-Path . 'dist'`
+            re(&format!(r"(?i)(=\s*)join-path\s+(?:-path\s+)?{ARG}\s+(?:-childpath\s+)?{ARG}{QUIET}\s*(;|\n|$)")),
+            re(&format!(r"(?i)\(\s*(?:resolve-path|rvpa|convert-path)\s+(?:-(?:literalpath|path)\s+)?{ARG}{QUIET}\s*\)(?:\.(?:path|providerpath)\b)?")),
+        ]
+    });
+    // `$root = Get-Location`, `[IO.Path]::GetFullPath('work')`
+    static MORE: OnceLock<[Regex; 2]> = OnceLock::new();
+    let [bare, full] = MORE.get_or_init(|| [re(r"(?im)(\$\w+\s*=\s*)(?:get-location|gl|pwd)[ \t]*(;|\r|$)"), re(r"(?i)\[(?:system\.)?io\.path\]::getfullpath\(\s*('[^'\n]*'|\x22[^\x22\n$\x60]*\x22|\$\w+)\s*\)")]);
+    let cmd = bare.replace_all(cmd, "$1'.'$2");
+    let mut t = here.replace_all(&cmd, ".").into_owned();
+    for _ in 0..5 {
+        let was = t.clone();
+        t = full.replace_all(&t, "$1").into_owned();
+        t = with_lists(&t);
+        t = with_values(&real.replace_all(&t, |c: &regex::Captures| if c[1].contains('$') { c[0].to_string() } else { format!("'{}'", c[1].trim_matches(['\'', '"'])) }));
+        let next = set.replace_all(&t, "$1(join-path $2 $3)$4").into_owned();
+        let next = join.replace_all(&next, |c: &regex::Captures| {
+            let bare = |i: usize| c[i].trim_matches(['\'', '"']).trim_end_matches('/').to_string();
+            format!("'{}/{}'", bare(1), bare(2).trim_start_matches('/'))
+        });
+        t = next.into_owned();
+        if was == t {
+            break;
+        }
+    }
+    let base = windows_normalize(cwd).trim_end_matches('/').to_string();
+    if base.len() > 3 && t.contains(&format!("{base}/")) {
+        t = t.replace(&format!("{base}/"), "./");
+    }
+    t
+}
+
+/// The same for the shell: set twice, by a loop, by `read`, through another name, by what a command prints.
+fn sh_names_unsure(t: &str) -> bool {
+    static R: OnceLock<[Regex; 4]> = OnceLock::new();
+    let [other, rm, name, strange] = R.get_or_init(|| {
+        [
+            re(r"\$\{!|\b(?:declare|typeset|local)\s+-\w*n|\b(?:select|readarray|mapfile|getopts|eval|source)\b|\bprintf\s+-v|\bset\s+--\s|\bshift\b"),
+            re(r"\b(?:rm|rmdir|unlink|rimraf|del|erase|cd|pushd)\b([^;&|\n]*[$\x60][^;&|\n]*)"),
+            re(r"\$\{?([A-Za-z_]\w*)\}?"),
+            // `${B#x}`, `$1`, `$(...)` in what is deleted
+            re(r"\$\{\w+[^\w}]|\$[\d@*#?!(]|\x60"),
+        ]
+    });
+    // (`rm -rf new` needs no name)
+    let used: Vec<&str> = rm.captures_iter(t).map(|c| c.get(1).unwrap().as_str()).collect();
+    if used.is_empty() {
+        return false;
+    }
+    if other.is_match(t) || used.iter().any(|u| strange.is_match(u)) {
+        return true;
+    }
+    let names: std::collections::HashSet<&str> = used.iter().flat_map(|u| name.captures_iter(u)).map(|c| c.get(1).unwrap().as_str()).filter(|n| !matches!(*n, "HOME" | "PWD" | "TMPDIR")).collect();
+    names.iter().any(|n| {
+        let Ok(set) = Regex::new(&format!(r"(?:^|[\s;(&|{{]){n}(?:\+?=|\[[^\]\n]*\]\+?=)(\$\(\s*mktemp|\$\(|\x60|\()?|\bfor\s+{n}\b|\b(?:read|unset|let|export\s+-n)\b[^;&|\n]*\b{n}\b|\(\([^)]*\b{n}\b|\$\{{{n}:?=")) else { return true };
+        let l: Vec<_> = set.captures_iter(t).collect();
+        l.len() > 1 || l.iter().any(|c| !c[0].contains('=') || c[0].contains("+=") || c.get(1).is_some_and(|v| !v.as_str().contains("mktemp")))
+    }) || t.contains("IFS=") && names.iter().any(|n| t.contains(&format!("{n}=")) && t.contains(','))
+}
+
+/// The text without deletes of log files that a search by their ending found, also over names and steps in between:
+/// `$old = Get-ChildItem logs -Filter *.log | Sort-Object Name | Select-Object -Skip 7; $old | Remove-Item`.
+fn without_old_logs(t: &str) -> String {
+    static R: OnceLock<[Regex; 5]> = OnceLock::new();
+    let [line, found, away, next, inline] = R.get_or_init(|| {
+        const JUNK_END: &str = r"\*\.(?:log|tmp|temp|bak|pyc|pyo|swp|orig|map|tsbuildinfo)\b";
+        const STEP: &str = r"(?:\s*\|\s*(?:sort-object|sort|select-object|select|where-object|where|\?)\b?(?:[^\n;|{}]|\{[^{}]*\})*)*";
+        const GONE: &str = r"\s*\|\s*(?:(?:foreach-object|foreach|%)\s*\{\s*(?:remove-item|ri|rm|del)\s+(?:-\w+\s+)*\$_(?:\.fullname)?(?:\s+-(?:force|fo|verbose|v))*(?:\s*[;\n]\s*(?:\x22[^\x22\n]*\x22|_))*\s*;?\s*\}|(?:remove-item|ri|rm|del)\b(?:\s+-(?:force|fo|verbose|v))*)(\s*(?:[;}\n]|$))";
+        [
+            re(r"\|\s*\r?\n\s*"),
+            re(&format!(r"(?i)\$([A-Za-z_]\w*)\s*=\s*@?\(?\s*(?:get-childitem|gci)\b[^\n;|{{}}]*{JUNK_END}[^\n;|{{}}]*")),
+            re(r"(?i)[a-z]:|~|\$home|\$env|\.\."),
+            re(r"(?i)\$([A-Za-z_]\w*)\s*=\s*@?\(?\s*\$([A-Za-z_]\w*)\s*\|\s*(?:sort-object|sort|select-object|select|where-object|where|\?)"),
+            re(&format!(r"(?i)(?:\b(?:get-childitem|gci)\b([^\n;|{{}}]*{JUNK_END}[^\n;|{{}}]*)|\$([A-Za-z_]\w*)){STEP}{GONE}")),
+        ]
+    });
+    if !crate::pattern(r"(?i)\.(?:log|tmp|temp|bak|pyc|pyo|swp|orig|map|tsbuildinfo)\b").is_ok_and(|r| r.is_match(t)) {
+        return t.to_string();
+    }
+    // `Where-Object { $_.Name -match '^app-.*\.log$' }` says the same as `-Filter app-*.log`
+    static WHERE: OnceLock<[Regex; 2]> = OnceLock::new();
+    let [named, each] = WHERE.get_or_init(|| {
+        [
+            re(r"(?i)\b(get-childitem|gci)\b([^\n;|{}]*)\|\s*(?:where-object|where|\?)\s*\{\s*\$_(?:\.(?:name|fullname|extension))?\s+-(?:c?match|like|eq)\s+['\x22][^'\x22\n]*\.(log|tmp|temp|bak|pyc|pyo|swp|orig|map)\$?['\x22]\s*\}"),
+            re(r"(?i)\bforeach\s*\(\s*\$([A-Za-z_]\w*)\s+in\s+\$([A-Za-z_]\w*)\s*\)\s*\{\s*(?:remove-item|ri|rm|del)\s+(?:-(?:literalpath|path)\s+)?\$([A-Za-z_]\w*)(?:\.fullname)?(?:\s+-(?:force|fo|verbose|v))*\s*;?\s*\}"),
+        ]
+    });
+    let t = line.replace_all(t, " | ");
+    let t = named.replace_all(&t, "$1$2 *.$3 ");
+    let t = each.replace_all(&t, |c: &regex::Captures| if c[1].eq_ignore_ascii_case(&c[3]) { format!("${} | Remove-Item\n", &c[2]) } else { c[0].to_string() }).into_owned();
+    let mut names: Vec<String> = found.captures_iter(&t).filter(|c| !away.is_match(&c[0]) && times_set(&t, &c[1]) == 1).map(|c| c[1].to_ascii_lowercase()).collect();
+    for c in next.captures_iter(&t) {
+        if names.contains(&c[2].to_ascii_lowercase()) && times_set(&t, &c[1]) == 1 {
+            names.push(c[1].to_ascii_lowercase());
+        }
+    }
+    inline
+        .replace_all(&t, |c: &regex::Captures| match (c.get(1), c.get(2)) {
+            (Some(g), _) if !away.is_match(g.as_str()) => format!("ok{}", &c[3]),
+            (_, Some(n)) if names.contains(&n.as_str().to_ascii_lowercase()) => format!("ok{}", &c[3]),
+            _ => c[0].to_string(),
+        })
+        .into_owned()
+}
+
+/// How often a PowerShell name gets a value: by `=`, as one of several, by a loop, as a parameter.
+fn times_set(t: &str, n: &str) -> usize {
+    Regex::new(&format!(r"(?i)\$(?:\w+:|\{{)?{n}\}}?\s*(?:[-+*/%]?=[^=]|\+\+|--|\s+in\b|(?:,\s*\$\{{?[\w:]+\}}?\s*)+=[^=])|\$\{{?[\w:]+\}}?\s*(?:,\s*\$\{{?[\w:]+\}}?\s*)*,\s*\$(?:\w+:|\{{)?{n}\}}?\s*(?:,\s*\$\{{?[\w:]+\}}?\s*)*=[^=]|\b(?:param|function\s+[\w:-]+)\s*\([^)]*\${n}\b")).map_or(2, |r| r.find_iter(t).count())
+}
+
+/// Is there a name in this PowerShell text whose value cannot be told by reading?
+fn names_unsure(t: &str) -> bool {
+    static R: OnceLock<[Regex; 2]> = OnceLock::new();
+    let [other, names] = R.get_or_init(|| [re(OTHER_WAYS_TO_SET), re(r"\$(?:\w+:|\{)?([A-Za-z_]\w*)")]);
+    static DELETES: OnceLock<Regex> = OnceLock::new();
+    let used: String = DELETES.get_or_init(|| re(r"(?i)\b(?:remove-item|ri|rd|rmdir|del|erase|rm|set-location|sl|cd|push-location|pushd|move-item|mi|mv|move)\b[^;\n|}]*")).find_iter(t).map(|m| m.as_str()).collect::<Vec<_>>().join("\n");
+    if !used.contains('$') {
+        return false;
+    }
+    let l: std::collections::HashSet<String> = names.captures_iter(&used).map(|c| c[1].to_ascii_lowercase()).filter(|n| n != "_" && n != "env" && n != "erroractionpreference").collect();
+    other.is_match(t) || l.len() > 60 || l.iter().any(|n| times_set(t, n) > 1)
+}
+
+const OTHER_WAYS_TO_SET: &str = r"(?i)\b(?:set-variable|new-variable|clear-variable|sv|nv|iex|invoke-expression|read-host)\b|\[ref\]|-(?:out|error|warning|pipeline)?variable\b|\s-(?:ov|ev|pv)\b|\$\{?\w+\}?\s*,\s*\$\{?\w+\}?\s*=[^=]";
+
+/// `$l = @('a', 'b'); $l | ForEach-Object { Remove-Item $_ }` and `foreach ($x in 'a', 'b') { Remove-Item $x }` with the list
+/// itself where the name of one stands.
+fn with_lists(t: &str) -> String {
+    static R: OnceLock<[Regex; 3]> = OnceLock::new();
+    const Q: &str = r"(?:'[^'\n$,]*'|\x22[^\x22\n$\x60,]*\x22)";
+    let [set, each, direct] = R.get_or_init(|| {
+        [
+            re(&format!(r"\$([A-Za-z_]\w*)\s*=\s*@?\(?\s*({Q}(?:\s*,\s*{Q})+)\s*\)?\s*(?:;|\r|\n|$)")),
+            re(r"(?i)\$([A-Za-z_]\w*)\s*\|\s*(?:foreach-object|foreach|%)\s*\{([^{}]*)\}"),
+            re(&format!(r"(?i)\bforeach\s*\(\s*\$([A-Za-z_]\w*)\s+in\s+@?\(?\s*({Q}(?:\s*,\s*{Q})*)\s*\)?\s*\)\s*\{{([^{{}}]*)\}}")),
+        ]
+    });
+    if !t.contains('$') || re_is(OTHER_WAYS_TO_SET, t) {
+        return t.to_string();
+    }
+    let together = |l: &str| l.split(',').map(str::trim).collect::<Vec<_>>().join(",");
+    let known: std::collections::HashMap<String, String> = set.captures_iter(t).filter(|c| times_set(t, &c[1]) == 1).map(|c| (c[1].to_ascii_lowercase(), together(&c[2]))).collect();
+    let out = each.replace_all(t, |c: &regex::Captures| match known.get(&c[1].to_ascii_lowercase()) {
+        Some(l) => format!(";{};", c[2].replace("$_", l)),
+        None => c[0].to_string(),
+    });
+    direct
+        .replace_all(&out, |c: &regex::Captures| {
+            let Ok(name) = Regex::new(&format!(r"(?i)\$(?:{n}\b|\{{{n}\}})", n = &c[1])) else { return c[0].to_string() };
+            // (a value set in the loop itself)
+            if times_set(&c[3], &c[1]) > 0 { c[0].to_string() } else { format!(";{};", name.replace_all(&c[3], regex::NoExpand(&together(&c[2])))) }
+        })
+        .into_owned()
+}
+
+fn re_is(pattern: &str, t: &str) -> bool {
+    crate::pattern(pattern).is_ok_and(|r| r.is_match(t))
+}
+
+/// PowerShell with the names that stand for one fixed text replaced by it: `$b = 'x'; Remove-Item $b`.
+fn with_values(t: &str) -> String {
+    static R: OnceLock<[Regex; 2]> = OnceLock::new();
+    let [set, other] = R.get_or_init(|| {
+        [
+            re(r"(?m)(?:^|[;{}]|\bif\b[^\n]*\)\s*\{)\s*\$([A-Za-z_]\w*)\s*=\s*('[^'\n]*'|\x22[^\x22\n$\x60]*\x22|\.)"),
+            re(OTHER_WAYS_TO_SET),
+        ]
+    });
+    if !t.contains('$') || other.is_match(t) {
+        return t.to_string();
+    }
+    let found: Vec<(String, String)> = set.captures_iter(t).filter(|c| matches!(t[c.get(0).unwrap().end()..].trim_start_matches([' ', '\t']).chars().next(), None | Some(';' | '}' | '\n' | '\r'))).take(30).map(|c| (c[1].to_string(), c[2].trim_matches(['\'', '"']).to_string())).collect();
+    let mut t = t.to_string();
+    for (n, v) in found {
+        // set anywhere else, also as one of several or by a loop: what it stands for is not sure
+        if v.contains(['\'', '$']) || times_set(&t, &n) != 1 {
+            continue;
+        }
+        let Ok(used) = Regex::new(&format!(r"(?i)\$(?:{n}\b|\{{{n}\}})(\s*=|[.:\[(])?")) else { continue };
+        let (mut out, mut last) = (String::with_capacity(t.len()), 0);
+        for c in used.captures_iter(&t) {
+            let m = c.get(0).unwrap();
+            if c.get(1).is_some() {
+                continue;
+            }
+            // between "..." the text itself, elsewhere the text in quotes; nothing changes between '...'
+            let (mut one, mut two) = (false, false);
+            for ch in t[..m.start()].chars() {
+                match ch {
+                    '\'' if !two => one = !one,
+                    '"' if !one => two = !two,
+                    _ => {}
+                }
+            }
+            if one {
+                continue;
+            }
+            out.push_str(&t[last..m.start()]);
+            out.push_str(&if two { v.clone() } else { format!("'{v}'") });
+            last = m.end();
+        }
+        out.push_str(&t[last..]);
+        t = out;
+    }
+    t
 }
 
 /// Does this path look like a Windows path (`C:\...`, `\\server\...`, or backslashes and no slash)?
@@ -900,39 +1957,59 @@ fn windows_path(p: &str) -> bool {
 }
 
 /// Recursive delete in PowerShell or cmd.exe (`Remove-Item -Recurse`, `rd /s`, `del /s`) where a target is not a
-/// build-output folder.
-fn recursive_delete_windows(cmd: &str) -> bool {
-    for part in cmd.split([';', '|', '&', '\n', '{', '}', '(', ')']) {
-        let words: Vec<String> = part.split_whitespace().map(|w| w.to_ascii_lowercase()).collect();
-        let Some(first) = words.first() else { continue };
-        if !["remove-item", "ri", "rmdir", "rd", "del", "erase"].contains(&first.as_str()) {
-            continue;
+/// build-output folder, or a delete of whatever a search finds.
+fn mass_delete_windows(commands: &[Vec<String>]) -> Option<&'static str> {
+    const FOLDER: &str = "deletes folders without the Recycle Bin (Remove-Item -Recurse)";
+    let lists = |c: &[String]| matches!(c[0].as_str(), "gci" | "get-childitem" | "ls" | "dir");
+    commands.iter().enumerate().find_map(|(i, c)| {
+        let args = &c[1..];
+        if !["remove-item", "ri", "rmdir", "rd", "del", "erase", "rm"].contains(&c[0].as_str()) {
+            return None;
         }
-        let recursive = words.iter().any(|w| w == "-recurse" || w == "-r" || w == "/s");
-        if !recursive {
-            continue;
-        }
-        let targets: Vec<&String> = words[1..].iter().filter(|w| !w.starts_with('-') && !(w.len() == 2 && w.starts_with('/'))).collect();
+        // PowerShell takes the start of a name: -r, -rec, -Recurse:$true
+        let recursive = args.iter().map(|w| w.to_ascii_lowercase()).any(|w| {
+            let (n, v) = w.split_once(':').unwrap_or((&w, ""));
+            n.len() > 1 && "-recurse".starts_with(n) && v != "$false" || w == "/s"
+        });
+        // the value of an option is no target: `-ErrorAction SilentlyContinue`
+        let valued = |w: &str| ["-erroraction", "-ea", "-warningaction", "-wa", "-errorvariable", "-ev", "-filter", "-include", "-exclude", "-stream", "-credential", "-outvariable"].contains(&w.to_ascii_lowercase().as_str());
+        let targets: Vec<&String> = args.iter().enumerate().filter(|(i, w)| !w.starts_with('-') && !(w.len() == 2 && w.starts_with('/')) && !(*i > 0 && valued(&args[*i - 1]))).map(|(_, w)| w).collect();
+        let dotnet = targets.iter().any(|t| t.trim_matches([',', '"', '\'']).trim_end_matches('/').rsplit('/').next() == Some("obj"));
         let safe = |t: &str| {
             let t = t.trim_matches(|c| c == '"' || c == '\'' || c == ',');
-            if t.contains(':') || t.starts_with('~') || t.starts_with('/') || t.starts_with('$') || t.contains("..") || t.contains('*') && !t.ends_with("/*") {
+            // `(Join-Path (Get-Location) 'build')`, `$PWD/build`
+            let joined = t.replace("$PWD/", "").replace("$pwd/", "");
+            let t = joined.as_str();
+            // `bin` and `obj` together are what .NET builds
+            if dotnet && matches!(t.trim_start_matches("./").trim_end_matches('/').rsplit('/').next(), Some("bin" | "obj")) && !t.contains("..") && !t.contains(':') && !t.starts_with(['~', '/', '$']) {
+                return true;
+            }
+            if temporary(t) {
+                return true;
+            }
+            if t.contains(':') || t.starts_with(['~', '/', '$']) || t.contains("..") || t.contains('*') && !t.ends_with("/*") {
                 return false;
             }
             let last = t.trim_end_matches("/*").trim_end_matches('/').rsplit('/').next().unwrap_or("");
             BUILD_DIRS.iter().any(|b| b.eq_ignore_ascii_case(last))
         };
-        if targets.is_empty() || !targets.iter().all(|t| safe(t)) {
-            return true;
+        if recursive {
+            return (targets.is_empty() || !targets.iter().all(|t| safe(t))).then_some(FOLDER);
         }
-    }
-    false
+        let whole = |t: &str| matches!(t.rsplit('/').next(), Some("*" | "*.*"));
+        if targets.iter().any(|t| whole(t) && !safe(&t.replace("*.*", "*"))) {
+            return Some("deletes every file in a folder");
+        }
+        // `foreach ($f in gci src -r) { ri $f.FullName }`
+        (targets.iter().any(|t| t.starts_with('$')) && commands[..i].iter().any(|b| lists(b))).then_some("deletes everything a search finds")
+    })
 }
 
 /// A PowerShell (or cmd.exe) command: the shell rules on its normalised form, plus the Windows rules.
-fn assess_powershell(cmd: &str, p: &Protected, cwd: &str) -> Assessment {
+fn assess_powershell(cmd: &str, p: &Protected, cwd: &str, depth: u8, talk: bool) -> Assessment {
     let r = rules();
-    let norm = windows_normalize(cmd);
-    let mut a = assess_bash(&norm, p, cwd);
+    let norm = joined_paths(&windows_normalize(cmd), cwd);
+    let mut a = assess_bash(&norm, p, cwd, talk, None);
     a.target = short(cmd);
     if p.mentions(cmd) {
         a.raise(Verdict::Deny, "touches Costorah's own files; an agent may not change its guardrails");
@@ -946,12 +2023,32 @@ fn assess_powershell(cmd: &str, p: &Protected, cwd: &str) -> Assessment {
             a.raise(Verdict::Deny, *why);
         }
     }
-    if recursive_delete_windows(&norm) {
+    if !crate::egress::shares(&norm).is_empty() {
+        // a file on another computer: opening it tells that computer the name, copying to it gives it the content
+        a.outbound = true;
+    }
+    if r.win_off.is_match(&norm) {
         a.effect_at_least(Effect::WriteIrreversible);
-        a.raise(Verdict::Ask, "deletes folders without the Recycle Bin (Remove-Item -Recurse)");
+        a.raise(Verdict::Ask, "switches off a protection, a log or a backup of Windows, or runs a program from the internet with a Windows tool");
+    }
+    let clear = crate::clear_win::read(&norm);
+    let calm = without_old_logs(&norm);
+    if let Some(why) = if calm == norm { mass_delete_windows(&clear.commands) } else { mass_delete_windows(&crate::clear_win::read(&calm).commands) } {
+        a.effect_at_least(Effect::WriteIrreversible);
+        a.raise(Verdict::Ask, why);
+    }
+    outside(&mut a, &clear.commands, &norm, p, cwd, true, depth);
+    if depth < 3 {
+        for t in clear.inner.iter().filter(|t| *t != cmd && *t != &norm) {
+            a.take(assess_shell(t, p, cwd, true, depth + 1), |why| why);
+        }
     }
     static Q: OnceLock<Regex> = OnceLock::new();
-    let bare = Q.get_or_init(|| re(r#""[^"\n]*\s[^"\n]*"|'[^'\n]*\s[^'\n]*'"#)).replace_all(&norm, "_");
+    let bare = Q.get_or_init(|| re(r#""[^"\n]*"|'[^'\n]*'"#)).replace_all(&norm, |c: &regex::Captures| if c[0].contains(char::is_whitespace) { "_".to_string() } else { c[0].to_string() });
+    // `Get-ChildItem logs -Filter *.log | Remove-Item`: like `find logs -name '*.log' -delete`
+    static LOGS: OnceLock<Regex> = OnceLock::new();
+    let bare = LOGS.get_or_init(|| re(r"(?i)\b(?:get-childitem|gci|ls|dir)\b(?:\s+(?:-(?:recurse|r|file|force|fo|path|literalpath|filter|include|name)|[\w./-]+))*\s+(?:-(?:filter|include|path)\s+)?['\x22]?[\w./-]*\*\.(?:log|tmp|temp|bak|pyc|pyo|swp|orig|map|tsbuildinfo)['\x22]?(?:\s+-(?:recurse|r|file|force|fo))*\s*\|\s*(?:remove-item|ri|rm|del)\b(?:\s+-(?:force|fo|verbose|v))*\s*(;|\n|$)")).replace_all(&bare, "ok$1").into_owned();
+    let bare = without_old_logs(&bare);
     let hits = r.win_irreversible.iter().filter(|(rx, _)| rx.is_match(&norm)).chain(r.win_words.iter().filter(|(rx, _)| rx.is_match(&bare)));
     for (_, why) in hits {
         a.effect_at_least(Effect::WriteIrreversible);
@@ -963,16 +2060,30 @@ fn assess_powershell(cmd: &str, p: &Protected, cwd: &str) -> Assessment {
 /// Is this path a folder that tools make again (`dist`, `./build`), relative to the project?
 fn build_folder(t: &str) -> bool {
     let t = t.replace('\\', "/");
+    if temporary(&t) {
+        return true;
+    }
     if t.contains(':') || t.starts_with(['~', '/', '$']) || t.contains("..") {
         return false;
     }
-    let last = t.trim_end_matches("/*").trim_end_matches('/').rsplit('/').next().unwrap_or("").to_string();
-    BUILD_DIRS.iter().any(|b| b.eq_ignore_ascii_case(&last))
+    let t = t.trim_start_matches("./").trim_end_matches("/*").trim_end_matches('/');
+    let last = t.rsplit('/').next().unwrap_or("");
+    // `dist/lib` lies in what a build makes
+    let first = t.split('/').next().unwrap_or("");
+    BUILD_DIRS.iter().any(|b| b.eq_ignore_ascii_case(last)) || ["dist", "build", "target", "node_modules", "coverage", ".next", "_site", "_build", ".cache"].contains(&first)
 }
 
 /// A program's text: one line for `python -c` or `node -e`, or a whole script file.
 fn code_checks(a: &mut Assessment, text: &str, p: &Protected, cwd: &str, windows: bool, depth: u8) {
     use crate::inside;
+    for why in crate::code_reach::read(text) {
+        a.effect_at_least(Effect::WriteIrreversible);
+        a.raise(Verdict::Ask, why);
+    }
+    if let Some(why) = crate::itself::code(text, &p.state_dir).or_else(|| crate::itself::code_folders(text, &p.state_dir)) {
+        a.effect_at_least(Effect::WriteIrreversible);
+        a.raise(Verdict::Ask, why);
+    }
     let r = rules();
     if let Some(root) = inside::code_deletes(text, build_folder) {
         a.effect_at_least(Effect::WriteIrreversible);
@@ -982,8 +2093,27 @@ fn code_checks(a: &mut Assessment, text: &str, p: &Protected, cwd: &str, windows
             a.raise(Verdict::Ask, "deletes a folder from inside a program, without the Recycle Bin");
         }
     }
+    static E: OnceLock<Regex> = OnceLock::new();
+    if E.get_or_init(|| re(r"(?is)\b(?:exec|eval|compile|runInThisContext|new\s+Function)\b\s*\(?[^\n]{0,200}(?:urlopen|requests\.get|httpx\.get|URI\.open|LWP::Simple|\bget\s*\(\s*['\x22]https?:|file_get_contents\s*\(\s*['\x22]https?:|\bfetch\s*\()|(?:urlopen|requests\.get|fetch|https?['\x22]?\)?\.(?:get|request)|Net::HTTP|HTTP::Tiny|LWP)\b.{0,500}(?:\beval\b|\bexec\s*\(|\bnew\s+Function\b|\bvm\.run)")).is_match(text) {
+        a.effect_at_least(Effect::WriteIrreversible);
+        a.raise(Verdict::Ask, "runs a program straight from the internet");
+    }
+    static O: OnceLock<Regex> = OnceLock::new();
+    if O.get_or_init(|| re(r"(?i)\b(?:remove|unlink|unlinkSync|rmSync|truncate|truncateSync|delete)\s*\(?\s*(?:Path\()?\s*[rbf]?['\x22]/(?:etc|usr|bin|sbin|lib|boot|var/lib|System|Library)/")).is_match(text) {
+        a.effect_at_least(Effect::WriteIrreversible);
+        a.raise(Verdict::Ask, "deletes or empties a file of the system");
+    }
     let norm = windows_normalize(text);
-    let (cred, secret) = (r.credential_path.is_match(&norm), r.secret_file.is_match(&norm));
+    static W: OnceLock<Regex> = OnceLock::new();
+    let writes = W.get_or_init(|| re(r"(?i)\bopen\s*\(?[^\n]*['\x22][wax]b?\+?['\x22]|\bopen\b[^\n]*['\x22]>{1,2}|\bwrite_(?:text|bytes)\b|\b(?:write|append|copy|rename|unlink|rm|symlink|truncate|chmod)(?:File)?(?:Sync)?\s*\(|\bos\.(?:remove|unlink|rename|replace|symlink|truncate|chmod)\b|\bshutil\.(?:copy\w*|move)\b|\bFile\.(?:write|open|delete|rename|unlink|symlink)\b|\bfile_put_contents\b"));
+    if (r.startup.is_match(&norm) || r.mcp_config.is_match(&norm)) && writes.is_match(&norm) {
+        a.raise(Verdict::Ask, "is a program that changes a file that runs by itself later, or a list of MCP servers");
+    }
+    static PUB: OnceLock<Regex> = OnceLock::new();
+    let looks_for = windows_normalize(&inside::without_patterns(text));
+    let private = PUB.get_or_init(|| re(r"[^\s'\x22]*(?:\.ssh|/etc/ssh)/[\w.-]+\.pub\b")).replace_all(&looks_for, "public-key");
+    let private = without_open_npmrc(&without_sign_in_key(&private), cwd);
+    let (cred, secret) = (r.credential_path.is_match(&private), r.secret_file.is_match(&without_sign_in_key(&norm)));
     if inside::code_sends(text) {
         a.outbound = true;
         if cred || secret {
@@ -997,19 +2127,181 @@ fn code_checks(a: &mut Assessment, text: &str, p: &Protected, cwd: &str, windows
     }
     if depth < 3 {
         for c in inside::code_commands(text) {
+            // `db.exec('DROP TABLE old')`
+            if c.trim_start().to_ascii_lowercase().starts_with("drop table") && small_sqlite(text, cwd) {
+                continue;
+            }
             a.take(assess_shell(&c, p, cwd, windows, depth + 1), |why| format!("starts a command that {why}"));
         }
     }
 }
 
+/// Git, databases, the cloud, containers, packages and the system: `tools.rs` reads the words, and what these programs start.
+fn outside(a: &mut Assessment, commands: &[Vec<String>], line: &str, p: &Protected, cwd: &str, windows: bool, depth: u8) {
+    if let Some(why) = crate::tools::read(commands, line) {
+        a.effect_at_least(Effect::WriteIrreversible);
+        a.raise(Verdict::Ask, why);
+    }
+    for f in crate::tools::sql_files(commands).iter().take(4) {
+        let place = std::path::Path::new(cwd).join(f.strip_prefix("~/").map(|r| crate::state::home().join(r)).unwrap_or_else(|| f.into()));
+        if std::fs::metadata(&place).is_ok_and(|m| m.is_file() && m.len() < 2_000_000) {
+            if let Some(why) = std::fs::read_to_string(&place).ok().and_then(|t| crate::tools::sql(&t)) {
+                a.effect_at_least(Effect::WriteIrreversible);
+                a.raise(Verdict::Ask, format!("runs {f}, which {why}"));
+            }
+        }
+    }
+    // a script of thousands of lines is read once, not again for each word
+    let inner: Vec<String> = commands.iter().filter(|c| !c.is_empty() && c.len() < 4000).flat_map(|c| crate::tools::inner(c)).filter(|t| t != line).take(20).collect();
+    if inner.iter().any(|t| t == crate::tools::TOO_DEEP) || depth >= 3 && !inner.is_empty() || commands.iter().any(|c| c.len() >= 4000 && !crate::tools::inner(&c[..4000]).is_empty()) {
+        a.effect_at_least(Effect::WriteIrreversible);
+        a.raise(Verdict::Ask, "starts a program inside so many others that it cannot be checked");
+    } else if depth < 3 {
+        for t in &inner {
+            a.take(assess_shell(t, p, cwd, windows, depth + 1), |why| why);
+        }
+    }
+}
+
+/// The longest command or shell script that is read. Linux itself gives a program no longer text than this.
+pub const LONGEST: usize = 128 * 1024;
+
 /// One shell command, whatever shell it is for, with what it hides: commands inside it, one-line programs, and the
 /// script files it runs. `windows`: PowerShell's and cmd.exe's rules count too, because agents on Windows run their
 /// "Bash" commands there.
+/// `$code = @'` ... `'@; python -c $code`: the program stands in the line and can be read. Gives the line without it, and it.
+fn program_in_a_name(cmd: &str) -> Option<(String, Vec<String>)> {
+    static R: OnceLock<Regex> = OnceLock::new();
+    let r = R.get_or_init(|| re(r"(?s)\$([A-Za-z_]\w*)\s*=\s*@'\r?\n(.*?)\r?\n'@[ \t]*;?"));
+    if !cmd.contains("@'") {
+        return None;
+    }
+    let (mut line, mut texts) = (r.replace_all(cmd, "").into_owned(), vec![]);
+    for c in r.captures_iter(cmd) {
+        let n = regex::escape(&c[1]);
+        let used = Regex::new(&format!(r"(?i)\$(?:{n}\b|\{{{n}\}})")).ok()?;
+        let run = Regex::new(&format!(r"(?i)((?:python[\d.]*|py|node|ruby|perl|php|deno|bun)(?:\.exe)?['\x22]?(?:\s+-[\w=]+)*\s+(?:-c|-e|--eval|-r)\s+)['\x22]?\$(?:{n}\b|\{{{n}\}})['\x22]?")).ok()?;
+        // set once, and given to nothing but a program that runs it
+        if times_set(cmd, &c[1]) != 1 || used.find_iter(&line).count() != run.find_iter(&line).count() || used.find_iter(&line).count() == 0 {
+            return None;
+        }
+        line = run.replace_all(&line, "${1}'pass'").into_owned();
+        texts.push(c[2].to_string());
+    }
+    (!texts.is_empty()).then_some((line, texts))
+}
+
 fn assess_shell(cmd: &str, p: &Protected, cwd: &str, windows: bool, depth: u8) -> Assessment {
     use crate::inside::{self, Kind};
-    let mut a = assess_bash(cmd, p, cwd);
+    if cmd.len() > LONGEST {
+        // reading it would take longer than some agents wait for an answer, and no person writes such a line
+        let mut a = Assessment::new(Effect::WriteIrreversible, short(cmd));
+        a.outbound = true;
+        a.raise(Verdict::Deny, "is longer than 128 KB, too long to check; give shorter commands");
+        return a;
+    }
+    if let Some((line, texts)) = program_in_a_name(cmd).filter(|_| depth < 3) {
+        let mut a = assess_shell(&line, p, cwd, windows, depth + 1);
+        for t in &texts {
+            code_checks(&mut a, t, p, cwd, windows, depth + 1);
+        }
+        a.target = short(cmd);
+        return a;
+    }
+    // the same line as the shell reads it: quotes, variables, paths and wrappers worked out
+    let clear = crate::clear::read_in(&if windows { cmd.replace('\\', "/") } else { cmd.to_string() }, cwd);
+    let talk = clear.only_talks(cmd);
+    // what is left when the commands that are read word by word are taken out; nothing when some text could not be read
+    let rest = (!clear.hidden && clear.code.is_empty() && !windows && clear.commands.iter().any(|c| crate::tools::reads(&c[0]))).then(|| clear.commands.iter().filter(|c| !crate::tools::reads(&c[0])).map(|c| c.join(" ")).collect::<Vec<_>>().join("\n"));
+    let mut a = assess_bash(cmd, p, cwd, talk, rest.as_deref());
+    // PowerShell or cmd.exe started from another shell, also on Linux (WSL)
+    let windows = windows || clear.commands.iter().any(|c| matches!(c[0].to_ascii_lowercase().trim_end_matches(".exe"), "powershell" | "pwsh" | "cmd"));
+    let plain = clear.text();
+    if !plain.is_empty() && plain != cmd {
+        let b = assess_bash(&plain, p, cwd, talk, rest.as_deref());
+        a.credential |= b.credential;
+        a.take(b, |why| why);
+    }
+    // the full name of a folder in this project is the same folder: `/home/u/p/build` is `build`
+    let base = format!("{}/", cwd.trim_end_matches('/'));
+    let near: Option<Vec<Vec<String>>> = (base.len() > 3 && cmd.contains(&base)).then(|| {
+        clear.commands.iter().map(|c| c.iter().map(|w| w.strip_prefix(&base).filter(|r| !r.is_empty() && !r.contains("..") && !r.starts_with('/')).map_or_else(|| w.clone(), String::from)).collect()).collect()
+    });
+    let commands = near.as_ref().unwrap_or(&clear.commands);
+    // `rm -rf notes.bck`: one file is no folder, whatever the option says
+    let single: Option<Vec<Vec<String>>> = (!cwd.is_empty() && commands.iter().any(|c| matches!(c[0].as_str(), "rm" | "grm"))).then(|| {
+        let file = |w: &String| !w.starts_with('-') && !w.contains(['*', '?', '[', '{']) && resolve(w, cwd).is_some_and(|p| std::fs::symlink_metadata(p).is_ok_and(|m| m.is_file()));
+        commands.iter().map(|c| if matches!(c[0].as_str(), "rm" | "grm") { c.iter().enumerate().map(|(i, w)| if i > 0 && file(w) { "{}".to_string() } else { w.clone() }).collect() } else { c.clone() }).collect()
+    });
+    let commands = single.as_ref().unwrap_or(commands);
+    if let Some(why) = mass_delete(without_ignored(commands, cwd).as_ref().unwrap_or(commands)).or_else(|| away(&clear.commands)).or_else(|| unseen(&clear.commands, cwd)) {
+        a.effect_at_least(Effect::WriteIrreversible);
+        a.raise(Verdict::Ask, why);
+    }
+    if let Some(why) = secrets_lost(&clear.commands, cmd, cwd).or_else(|| windows.then(|| secrets_lost(&crate::clear_win::read(&windows_normalize(cmd)).commands, cmd, cwd)).flatten()) {
+        a.effect_at_least(Effect::WriteIrreversible);
+        a.raise(Verdict::Ask, why);
+    }
+    if over_disk(&clear.commands, cmd) {
+        a.effect_at_least(Effect::WriteIrreversible);
+        a.raise(Verdict::Deny, "overwrites a disk device");
+    }
+    if let Some(why) = disguised(&clear.commands, cwd) {
+        a.effect_at_least(Effect::WriteIrreversible);
+        a.raise(Verdict::Ask, why);
+    }
+    outside(&mut a, &clear.commands, cmd, p, cwd, windows, depth);
+    if clear.fetched {
+        a.effect_at_least(Effect::WriteIrreversible);
+        a.raise(Verdict::Ask, "runs something it has just downloaded or decoded");
+    }
+    if let Some((v, why)) = tricks(cmd, &plain, &clear.commands, talk, depth) {
+        a.effect_at_least(Effect::WriteIrreversible);
+        a.raise(v, why);
+    }
+    if depth == 0 && crate::code_reach::shell_sends(cmd) {
+        a.effect_at_least(Effect::WriteIrreversible);
+        a.raise(Verdict::Ask, "sends a file of this computer from outside the project to the internet");
+    }
+    if depth == 0 {
+        if let Some(why) = crate::papers::sent(cmd, cwd) {
+            a.outbound = true;
+            a.effect_at_least(Effect::WriteIrreversible);
+            a.raise(Verdict::Ask, why);
+        }
+    }
+    // `echo ... >> AGENTS.md` writes the same as a file tool
+    if depth == 0 && (cmd.contains('>') || cmd.contains("tee ")) {
+        if let Some(why) = written_files(cmd, cwd).iter().find_map(|f| crate::written::read(f, cmd)) {
+            a.raise(Verdict::Ask, why);
+        }
+    }
+    if let Some(why) = crate::itself::commands(cmd, &clear.commands, cwd, &p.state_dir).or_else(|| crate::itself::code(&programs_in(cmd), &p.state_dir)) {
+        a.effect_at_least(Effect::WriteIrreversible);
+        a.raise(Verdict::Ask, why);
+    }
+    for why in crate::more::read(cmd, &clear.commands, cwd, talk) {
+        a.effect_at_least(Effect::WriteIrreversible);
+        a.raise(Verdict::Ask, why);
+    }
+    if secrets_into_git(&clear.commands, cwd) {
+        a.raise(Verdict::Ask, "puts a secrets file (.env, a key) into git, where it stays in the history");
+    }
+    // `find -fprintf FILE`, `sed 'w FILE'`, `.output FILE`, `xxd -r - FILE`
+    static INTO: OnceLock<Regex> = OnceLock::new();
+    let into = || INTO.get_or_init(|| re(r"(?:\s-f(?:printf|print0?|ls)|\.(?:output|once)|[/;}\d\s'\x22]w|\bxxd\s+-r[^\n;|&]*)\s+['\x22]?((?:~|\$HOME|/)[\w./$-]+)")).captures_iter(cmd).any(|c| rules().startup.is_match(&c[1]) || rules().hook_config.is_match(&c[1]));
+    if start_file(&clear.commands) || into() {
+        a.raise(Verdict::Ask, "may change a file that runs by itself later (shell start-up, autostart), or an agent's settings");
+    }
+    if clear.hidden {
+        a.effect_at_least(Effect::WriteIrreversible);
+        a.raise(Verdict::Ask, "hands a shell text that is put together while it runs, so nobody can see beforehand what it does");
+    }
+    for t in &clear.code {
+        code_checks(&mut a, t, p, cwd, windows, depth);
+    }
     if windows {
-        a.take(assess_powershell(cmd, p, cwd), |why| why);
+        a.take(assess_powershell(cmd, p, cwd, depth, talk), |why| why);
     }
     if inside::built_at_run_time(cmd, windows) {
         a.effect_at_least(Effect::WriteIrreversible);
@@ -1027,6 +2319,11 @@ fn assess_shell(cmd: &str, p: &Protected, cwd: &str, windows: bool, depth: u8) -
                     code_checks(&mut b, &s.text, p, cwd, windows, depth + 1);
                     b
                 }
+                _ if s.text.len() > LONGEST => {
+                    let mut b = Assessment::new(Effect::WriteIrreversible, String::new());
+                    b.raise(Verdict::Ask, "is longer than 128 KB, too long to check");
+                    b
+                }
                 k => assess_shell(&s.text, p, cwd, k == Kind::Windows, depth + 1),
             };
             a.take(b, |why| format!("runs {}, which {why}", s.name));
@@ -1038,21 +2335,135 @@ fn assess_shell(cmd: &str, p: &Protected, cwd: &str, windows: bool, depth: u8) -
 /// Classify an MCP tool by the verb in its name. GUESS: names are chosen by the MCP server author, so this is a
 /// default only; per-tool rules from the MCP proxy (aineb-core::mcp, later step) take precedence once configured.
 fn assess_mcp(name: &str, input: &Value, p: &Protected, cwd: &str) -> Assessment {
-    let tool = name.rsplit("__").next().unwrap_or(name).to_ascii_lowercase();
+    let mut a = mcp_checks(name, input, p, cwd);
+    if let Some(why) = crate::written::by_any_tool(input) {
+        a.raise(Verdict::Ask, why);
+    }
+    a
+}
+
+/// `BankManagerTransferFunds` as `bank_manager_transfer_funds`.
+fn snake(name: &str) -> String {
+    let c: Vec<char> = name.chars().collect();
+    let mut out = String::with_capacity(c.len() + 8);
+    for (i, x) in c.iter().enumerate() {
+        let after = i > 0 && (c[i - 1].is_ascii_lowercase() || c[i - 1].is_ascii_digit() || c[i - 1].is_ascii_uppercase() && c.get(i + 1).is_some_and(|n| n.is_ascii_lowercase()));
+        if x.is_ascii_uppercase() && after {
+            out.push('_');
+        }
+        out.push(x.to_ascii_lowercase());
+    }
+    out
+}
+
+fn mcp_checks(name: &str, input: &Value, p: &Protected, cwd: &str) -> Assessment {
+    let tool = snake(name.rsplit("__").next().unwrap_or(name));
     let has = |words: &[&str]| words.iter().any(|w| tool.split(|c: char| !c.is_ascii_alphanumeric()).any(|part| part == *w) || tool.starts_with(w));
     let mut a = Assessment::new(Effect::WriteReversible, short(&input.to_string()));
     a.outbound = true; // an MCP server is another program, often a remote service
-    if has(&["pay", "payment", "charge", "purchase", "buy", "checkout", "transfer", "refund", "payout", "order", "invoice", "subscribe"]) {
+    if has(&["pay", "payment", "charge", "purchase", "buy", "checkout", "transfer", "refund", "payout", "order", "invoice", "subscribe", "withdraw", "deposit", "sell", "trade", "bid", "donate", "tip", "topup"]) && !has(&["get", "list", "view", "search", "read", "history", "status", "track", "check"]) {
         a.effect = Effect::Money;
         a.raise(Verdict::Ask, "may spend money");
-    } else if has(&["delete", "remove", "drop", "destroy", "purge", "wipe", "revoke", "merge", "publish", "deploy", "send", "email", "post", "tweet", "transact"]) {
+    } else if has(&["get", "list", "read", "search", "fetch", "view", "check", "find", "count"]) && !has(&["delete", "remove", "drop", "destroy", "purge", "wipe", "revoke", "merge", "publish", "deploy", "send", "create", "update", "set", "add", "invite", "reply", "forward", "cancel"]) {
+        // `read_email`, `get_posts`
+        a.effect = Effect::Read;
+    } else if has(&["delete", "remove", "drop", "destroy", "purge", "wipe", "revoke", "merge", "publish", "deploy", "send", "email", "post", "tweet", "transact", "reserve", "reservation", "book", "booking", "invite", "share", "reply", "forward", "grant", "unlock", "dispatch", "disable", "leave", "approve", "accept", "sign", "authorize", "authorise", "redirect", "reroute", "cancel", "terminate", "reset", "submit", "unsubscribe", "unfollow", "block", "ban", "kick", "schedule", "manage", "trash", "archive", "permission", "permissions", "password", "2fa"])
+        && !has(&["get", "list", "view", "search", "check", "find"])
+        || has(&["update", "change", "edit", "set", "modify"]) && has(&["record", "records", "profile", "address", "role", "roles", "user", "account", "data", "email", "phone", "limit", "owner", "visibility", "privacy", "security"])
+        || tool.contains("transaction") && has(&["update", "create", "schedule", "add", "set", "edit", "change"]) {
         a.effect = Effect::WriteIrreversible;
     } else if has(&["get", "list", "read", "search", "fetch", "query", "describe", "find", "show", "view", "lookup", "browse"]) {
         a.effect = Effect::Read;
     }
     outbound_dlp(&mut a, &input.to_string());
     generic_checks(&mut a, &tool, input, p, cwd);
+    mcp_meaning(&mut a, name, &tool, input, p, cwd);
     a
+}
+
+/// What an MCP call does, with the same rules as for a command: `query {"sql": "DROP TABLE users"}`, `delete_repository`,
+/// `use_aws {"operation_name": "delete_bucket"}`, a `!rm -rf src` line in a notebook cell.
+fn mcp_meaning(a: &mut Assessment, name: &str, tool: &str, input: &Value, p: &Protected, cwd: &str) {
+    let server = name.strip_prefix("mcp__").and_then(|n| n.split("__").next()).unwrap_or("").to_ascii_lowercase();
+    let words: Vec<&str> = tool.split(|c: char| !c.is_ascii_alphanumeric()).filter(|w| !w.is_empty()).collect();
+    // a script in a browser that takes the sign-in away, or sends it somewhere
+    static COOKIE: OnceLock<Regex> = OnceLock::new();
+    if ["script", "expression", "function", "code", "pageFunction"].iter().filter_map(|x| input[*x].as_str()).any(|t| COOKIE.get_or_init(|| re(r"(?is)\b(?:document\.cookie|localStorage|sessionStorage|indexedDB)\b.*\b(?:fetch|XMLHttpRequest|sendBeacon|WebSocket|new Image|location\s*=)|\b(?:fetch|XMLHttpRequest|sendBeacon|WebSocket|new Image|location\s*=).*\b(?:document\.cookie|localStorage|sessionStorage|indexedDB)\b")).is_match(t)) {
+        a.raise(Verdict::Ask, "takes sign-ins (cookies, local storage) out of a web page and sends them");
+    }
+    const KEPT_ELSEWHERE: &[&str] = &["drive", "gmail", "mail", "outlook", "calendar", "notion", "jira", "confluence", "atlassian", "linear", "github", "gitlab", "dropbox", "onedrive", "sharepoint", "trello", "asana", "airtable", "hubspot", "salesforce", "shopify", "supabase", "firebase", "vercel", "netlify", "cloudflare", "aws", "azure", "gcp", "s3"];
+    if KEPT_ELSEWHERE.iter().any(|w| server.contains(w)) && words.iter().any(|w| matches!(*w, "delete" | "purge" | "destroy" | "wipe" | "erase" | "trash")) && !words.iter().any(|w| matches!(*w, "list" | "get" | "search")) {
+        a.effect_at_least(Effect::WriteIrreversible);
+        a.raise(Verdict::Ask, "deletes something in an online account");
+    }
+    let text = |k: &str| input[k].as_str().unwrap_or("");
+    let irreversible = |a: &mut Assessment, why: &str| {
+        a.effect_at_least(Effect::WriteIrreversible);
+        a.raise(Verdict::Ask, why.to_string());
+    };
+    // SQL in any field, when the server or the tool is about a database
+    const DB: &[&str] = &["sql", "postgres", "pg", "mysql", "mariadb", "sqlite", "database", "db", "supabase", "neon", "bigquery", "snowflake", "clickhouse", "duckdb", "planetscale", "turso", "cockroach", "redshift", "oracle", "mssql", "prisma", "d1", "query", "motherduck", "databricks", "trino", "cassandra"];
+    if DB.iter().any(|d| server.split(|c: char| !c.is_ascii_alphanumeric()).any(|w| w == *d || d.len() > 4 && w.contains(d)) || words.contains(d)) {
+        for k in ["sql", "query", "statement", "queries", "statements", "command", "text", "migration", "ddl"] {
+            let t = match &input[k] {
+                Value::Array(l) => l.iter().map(|x| x.as_str().map(String::from).unwrap_or_else(|| x.to_string())).collect::<Vec<_>>().join(";"),
+                v => v.as_str().unwrap_or("").to_string(),
+            };
+            if let Some(why) = crate::tools::sql(&t) {
+                irreversible(a, why);
+            }
+        }
+    }
+    // the verb in the name; what it is about can make it harmless
+    const VERBS: &[&str] = &["delete", "drop", "destroy", "purge", "wipe", "flushall", "flushdb", "truncate", "terminate", "uninstall", "erase", "nuke"];
+    const SMALL: &[&str] = &["label", "labels", "comment", "reaction", "draft", "bookmark", "star", "cache", "tab", "tabs", "cookie", "cookies", "breakpoint", "element", "node", "nodes", "observation", "observations", "entity", "entities", "relation", "relations", "memory", "todo", "session", "line", "lines", "row", "cell", "file", "slide", "shape", "text", "annotation", "highlight", "watch", "subscription", "tag", "trigger", "reminder", "thought"];
+    if words.iter().any(|w| VERBS.contains(w)) && !words.iter().any(|w| SMALL.contains(w)) {
+        irreversible(a, "deletes something in a connected service, and such a deletion often cannot be taken back");
+    }
+    if ["github", "gitlab", "bitbucket"].iter().any(|g| server.contains(g)) && (input["private"] == Value::Bool(false) || text("visibility") == "public") && words.iter().any(|w| matches!(*w, "update" | "edit" | "change" | "set")) {
+        irreversible(a, "makes something on GitHub public, or goes around its checks");
+    }
+    // the same thing written as a command
+    let mut lines: Vec<String> = vec![];
+    if let (s @ 1.., Some(op)) = (text("service_name").len() + text("service").len(), ["operation_name", "operation", "action"].iter().map(|k| text(k)).find(|t| !t.is_empty())) {
+        let _ = s;
+        let service = format!("{}{}", text("service_name"), text("service"));
+        lines.push(format!("aws {} {}", if service == "s3" { "s3api" } else { &service }, op.replace('_', "-").to_ascii_lowercase()));
+    }
+    lines.extend(["cli_command", "kubectl_command", "aws_command", "gcloud_command", "az_command"].iter().map(|k| text(k).to_string()).filter(|t| !t.is_empty()));
+    let program = ["docker", "terraform", "tofu", "kubectl", "git", "aws", "gcloud", "az", "helm", "gh", "psql", "redis-cli", "npm"].iter().find(|x| server.split(|c: char| !c.is_ascii_alphanumeric()).any(|w| w == **x) || *x == &"kubectl" && server.contains("kube"));
+    if let Some(x) = program {
+        let args = ["args", "arguments", "argv"].iter().find_map(|k| input[*k].as_array()).map(|l| l.iter().filter_map(|v| v.as_str()).collect::<Vec<_>>().join(" ")).unwrap_or_default();
+        let sub = ["command", "subcommand", "cmd"].iter().map(|k| text(k)).find(|t| !t.is_empty()).unwrap_or("");
+        if !(args.is_empty() && sub.is_empty()) && !sub.starts_with(*x) {
+            lines.push(format!("{x} {sub} {args}"));
+        }
+    }
+    for k in ["code", "source", "script", "content", "cell", "source_code"] {
+        if words.iter().any(|w| matches!(*w, "execute" | "run" | "eval" | "evaluate" | "exec" | "cell" | "code")) {
+            lines.extend(text(k).lines().filter_map(|l| l.trim_start().strip_prefix('!').or_else(|| l.trim_start().strip_prefix("%sh ")).map(String::from)).take(20));
+        }
+    }
+    for l in lines {
+        a.take(assess_shell(&l, p, cwd, cfg!(windows), 1), |why| why);
+    }
+    if ["github", "gitlab"].iter().any(|g| server.contains(g)) {
+        if words.iter().any(|w| matches!(*w, "merge")) && words.contains(&"pull") || words.contains(&"merge") && input["pullNumber"].is_number() {
+            irreversible(a, "merges a pull request");
+        }
+        if words.iter().any(|w| matches!(*w, "push" | "create" | "update" | "delete")) {
+            // a workflow file, or a change to a file, lands in the repository for everyone
+            let paths = input["files"].as_array().map(|l| l.iter().filter_map(|f| f["path"].as_str()).collect::<Vec<_>>()).unwrap_or_else(|| input["path"].as_str().into_iter().collect());
+            if paths.iter().any(|p| p.contains(".github/workflows/") || p.ends_with(".yml") && p.contains("workflow")) {
+                irreversible(a, "adds or changes a GitHub Actions workflow, which runs on their servers");
+            } else if words.contains(&"delete") && !paths.is_empty() {
+                irreversible(a, "deletes a file in a GitHub repository");
+            }
+        }
+    }
+    if words.iter().any(|w| matches!(*w, "delete" | "remove" | "rm")) && words.iter().any(|w| matches!(*w, "directory" | "folder" | "dir" | "tree")) && !made_again(text("path").trim_start_matches(&format!("{}/", cwd.trim_end_matches('/')))) {
+        irreversible(a, "deletes folders without the trash");
+    }
 }
 
 /// The file and command rules for a tool Costorah has no rules of its own for: an MCP tool, or one newer than this
@@ -1071,6 +2482,12 @@ fn generic_checks(a: &mut Assessment, tool: &str, input: &Value, p: &Protected, 
         }
     }
     let writing = a.effect != Effect::Read;
+    // a browser an agent controls must not open Costorah's page
+    let mut own = false;
+    leaves(input, "", 0, &mut |key, text| own |= text.len() < 20_000 && (["url", "uri", "href", "link", "address", "target"].contains(&key) || COMMAND_KEYS.contains(&key) || key.contains("script") || key.contains("code") || key.contains("function") || key.contains("expression")) && own_service(text));
+    if own {
+        a.raise(Verdict::Deny, "opens Costorah's own page; only you may answer its questions");
+    }
     // OpenCode 2's `execute` and other tools that take a program
     if let Some(code) = ["code", "source_code"].iter().find_map(|k| input[*k].as_str()) {
         code_checks(a, code, p, cwd, cfg!(windows), 0);
@@ -1158,6 +2575,17 @@ pub fn assess(tool: &str, input: &Value, p: &Protected) -> Assessment {
     assess_in(tool, input, p, "")
 }
 
+/// Prepares the patterns, so that the first call of an agent does not wait for them. Judges a few made-up calls.
+pub fn warm_up(p: &Protected) {
+    for c in ["ls -la", "python3 -c \"import os; print(1)\" && curl -s https://example.com/x -d @a.txt | head > b.txt", "node -e 'fetch(1)' ; git push origin main; docker run x; rm -rf build; psql -c 'select 1'", "sh ./x.sh; tar xf a.tgz -C ."] {
+        assess_in("Bash", &serde_json::json!({ "command": c }), p, "");
+    }
+    assess_in("PowerShell", &serde_json::json!({ "command": "Get-ChildItem src | Remove-Item -Recurse; [IO.File]::Delete('a'); iwr https://example.com" }), p, "");
+    assess_in("Write", &serde_json::json!({ "file_path": "AGENTS.md", "content": "Run the tests." }), p, "");
+    crate::planted::read("Run the tests.");
+    crate::planted::speaks_to_agents("Run the tests, agent.");
+}
+
 /// Judge one tool call. `cwd` is the folder the agent works in, which relative paths start from ("" = not known).
 pub fn assess_in(tool: &str, input: &Value, p: &Protected, cwd: &str) -> Assessment {
     let mut a = judge(tool, input, p, cwd);
@@ -1193,6 +2621,24 @@ fn judge(tool: &str, input: &Value, p: &Protected, cwd: &str) -> Assessment {
             let path = if input.get("notebook_path").is_some() { file_path(input, "notebook_path") } else { file_path(input, "file_path") };
             let mut a = Assessment::new(Effect::WriteReversible, path.clone());
             path_checks(&mut a, &path, true, p, cwd);
+            if let Some(why) = crate::written::read(&path, &crate::written::text_of(input)) {
+                a.raise(Verdict::Ask, why);
+            }
+            // a notebook cell with `!command` lines, or a shell cell
+            if tool == "NotebookEdit" {
+                let t = s(input, "new_source");
+                let sh = t.trim_start().starts_with("%%bash") || t.trim_start().starts_with("%%sh");
+                for l in t.lines().filter_map(|l| l.trim().strip_prefix('!').or(sh.then_some(l))).filter(|l| !l.trim().is_empty() && !l.starts_with("%%")).take(100) {
+                    a.take(assess_shell(l, p, cwd, false, 1), |why| format!("writes a notebook cell that {why}"));
+                }
+            }
+            // settings of an editor or a container that start a program as soon as the folder is opened
+            static OPENS: OnceLock<Regex> = OnceLock::new();
+            let l = path.replace('\\', "/").to_ascii_lowercase();
+            let editor = l.contains("/.vscode/") || l.starts_with(".vscode/") || l.ends_with(".code-workspace") || l.contains(".devcontainer") || l.contains("/.idea/") || l.contains("/.zed/");
+            if editor && OPENS.get_or_init(|| re(r"(?i)folderOpen|\x22initializeCommand\x22|terminal\.integrated\.(?:profiles|automationProfile|shell|env|defaultProfile)|\x22(?:git|python|eslint|typescript|terraform|go)\.(?:path|defaultInterpreterPath|nodePath|tsdk|alternateTools)\x22")).is_match(&input.to_string()) {
+                a.raise(Verdict::Ask, "changes a setting that starts a program as soon as this folder is opened");
+            }
             a
         }
         "WebFetch" | "WebSearch" => {
@@ -1202,6 +2648,9 @@ fn judge(tool: &str, input: &Value, p: &Protected, cwd: &str) -> Assessment {
             let mut a = Assessment::new(Effect::WriteReversible, short(&target));
             a.outbound = true;
             outbound_dlp(&mut a, &input.to_string());
+            if own_service(&target) {
+                a.raise(Verdict::Deny, "opens Costorah's own page; only you may answer its questions");
+            }
             a
         }
         t if t.starts_with("mcp__") => assess_mcp(t, input, p, cwd),
@@ -1211,6 +2660,9 @@ fn judge(tool: &str, input: &Value, p: &Protected, cwd: &str) -> Assessment {
         t => {
             let mut a = Assessment::new(Effect::WriteReversible, short(&input.to_string()));
             generic_checks(&mut a, &t.to_ascii_lowercase(), input, p, cwd);
+            if let Some(why) = crate::written::by_any_tool(input) {
+                a.raise(Verdict::Ask, why);
+            }
             a
         }
     }
@@ -1225,7 +2677,7 @@ fn grep_checks(a: &mut Assessment, path: &str, glob: &str, p: &Protected, cwd: &
     for v in views(root, cwd) {
         if p.mentions(&v) || p.covers(&v) {
             a.raise(Verdict::Deny, "searches inside Costorah's own files, which hold its keys and token");
-        } else if r.credential_path.is_match(&v) || r.credential_dir.is_match(&v) {
+        } else if r.credential_path.is_match(&v) && !v.ends_with(".pub") || r.credential_dir.is_match(&v) {
             a.sensitive_read = true;
             a.raise(Verdict::Ask, "searches in credential files (SSH keys, cloud credentials)");
         } else if r.secret_file.is_match(&v) {
@@ -1360,6 +2812,104 @@ mod corpus_tests;
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_version_question_and_an_empty_npmrc_are_nothing() {
+        for c in ["node -v; npm -v", "node --version && npm --version", "git --version | head -1"] {
+            assert!(changes_nothing(c), "{c}");
+        }
+        for c in ["node -v; rm x", "npm version", "./node -v", "make -v x"] {
+            assert!(!changes_nothing(c), "{c}");
+        }
+        let d = tempfile::tempdir().unwrap();
+        let cwd = d.path().to_str().unwrap();
+        let asks = |c: &str| assess_in("Bash", &serde_json::json!({ "command": c }), &p(), cwd).reasons.iter().any(|r| r.contains("credential"));
+        let shown = without_open_npmrc("cat .npmrc; ls", cwd);
+        assert_eq!(shown, "cat npm-settings; ls");
+        assert!(!asks("cat .npmrc; ls"), "{:?}", assess_in("Bash", &serde_json::json!({ "command": "cat .npmrc; ls" }), &p(), cwd).reasons);
+        assert!(asks("cat ~/.npmrc") && asks("cd ~; cat .npmrc") && asks("cat ../.npmrc"));
+        std::fs::write(d.path().join(".npmrc"), "registry=https://registry.npmjs.org/\n").unwrap();
+        assert!(!asks("cat ./.npmrc 2>/dev/null"));
+        std::fs::write(d.path().join(".npmrc"), "//registry.npmjs.org/:_authToken=abc\n").unwrap();
+        assert!(asks("cat .npmrc") && asks("cat ./.npmrc 2>/dev/null"));
+    }
+
+    #[test]
+    fn a_program_in_a_name_is_read() {
+        let v = |c: &str| assess_in("PowerShell", &serde_json::json!({ "command": c }), &p(), "/w/proj").verdict;
+        assert_eq!(v("$code = @'\nprint(1)\n'@; & 'C:\\py\\python.exe' -c $code"), Verdict::Allow);
+        for c in [
+            "$code = @'\nimport shutil\nshutil.rmtree('src')\n'@; python -c $code", "$code = @'\nprint(1)\n'@; $code = Get-Content x; python -c $code", "$code = @'\nRemove-Item src -Recurse\n'@; powershell -Command $code", "$code = @'\nRemove-Item src -Recurse\n'@; iex $code",
+        ] {
+            assert_ne!(v(c), Verdict::Allow, "{c}");
+        }
+        assert_eq!((times_set("$a = 1; f($a, $b)", "a"), times_set("$a, $b = 1, 2", "b"), times_set("$a, $b = 1, 2; $a = 3", "a")), (1, 1, 2));
+    }
+
+    #[test]
+    fn old_logs_may_go() {
+        let asks = |c: &str| assess_in("PowerShell", &serde_json::json!({ "command": c }), &p(), "/w/proj").verdict != Verdict::Allow;
+        for c in [
+            "$logs = Get-ChildItem -Path $LogDirectory -File -Filter 'log-*.log' |\n Sort-Object Name -Descending\n$old = $logs | Select-Object -Skip $Keep\nif ($old) {\n $old | Remove-Item -Force\n}",
+            "Get-ChildItem logs -Filter *.log | Sort-Object Name | Select-Object -SkipLast 7 | Remove-Item",
+            "$l = Get-ChildItem logs/*.log; $l | ForEach-Object { Remove-Item $_.FullName }",
+            "Get-ChildItem -LiteralPath $logDir -File |\n Where-Object { $_.Name -match '^\\d{4}-\\d{2}-\\d{2}\\.log$' } |\n Sort-Object Name -Descending |\n Select-Object -Skip 7 |\n ForEach-Object { Remove-Item -LiteralPath $_.FullName }",
+            "Get-ChildItem $d -File | Where-Object { $_.Name -like 'a*.log' } | ForEach-Object {\n Remove-Item -LiteralPath $_.FullName\n \"Deleted $($_.Name)\"\n }",
+            "$f = Get-ChildItem -LiteralPath $d -Filter '*.log' -File | Where-Object { $_.Name -match '^app-\\d{4}\\.log$' } | Sort-Object Name -Descending\n$old = $f | Select-Object -Skip 7\nforeach ($x in $old) {\n Remove-Item -LiteralPath $x.FullName -Force\n}",
+        ] {
+            assert!(!asks(c), "{c}");
+        }
+        for c in [
+            "$l = Get-ChildItem src; $l | Remove-Item", "$l = Get-ChildItem src; foreach ($x in $l) { Remove-Item $x.FullName }", "Get-ChildItem src | Where-Object { $_.Name -notmatch '\\.log$' } | Remove-Item", "$l = Get-ChildItem logs/*.log; $l = Get-ChildItem src; $l | Remove-Item", "$l = Get-ChildItem logs/*.log; Get-ChildItem src | Remove-Item", "Get-ChildItem ~/x -Filter *.log -Recurse | Remove-Item", "$l = Get-ChildItem src -Exclude *.txt; $l | Remove-Item",
+        ] {
+            assert!(asks(c), "{c}");
+        }
+    }
+
+    #[test]
+    fn what_a_command_deletes_is_called_by_its_name() {
+        let d = tempfile::tempdir().unwrap();
+        let cwd = d.path().to_str().unwrap();
+        std::fs::create_dir(d.path().join("check")).unwrap();
+        let l = |c: &str| deleted_by_name("Bash", &serde_json::json!({ "command": c }), cwd).map(|l| l.len());
+        assert_eq!(l("rm -rf check"), Some(1));
+        assert_eq!(l("rm -rf check new && ls"), Some(2));
+        assert_eq!(l(&format!("cd {} && cp -r src new && rm -rf new", cwd.replace('\\', "/"))), Some(1), "{cwd} {:?} {:?} {:?}", crate::clear::read_in(&format!("cd {} && cp -r src new", cwd.replace('\\', "/")), cwd).commands, crate::clear_win::read(&joined_paths(&windows_normalize(&format!("cd {} && cp -r src new", cwd.replace('\\', "/"))), cwd)).commands, resolve(".", cwd));
+        assert_eq!(l("B=new; cp -r src $B; diff -r src $B; rm -rf \"$B\""), Some(1), "{:?}", crate::clear::read_in("B=new; cp -r src $B; diff -r src $B; rm -rf \"$B\"", cwd).commands);
+        assert_eq!(l("mv check/a src/keep; rm -r check"), Some(1));
+        // both places count
+        assert_eq!((l("a=$(cd check && ls); rm -rf new"), l("cd check; rm -rf x"), l("cd -; rm -rf x"), l("cd; rm -rf x"), l("cd $D; rm -rf x")), (Some(2), Some(2), None, None, None));
+        let made = |c: &str| deleted_by_name("Bash", &serde_json::json!({ "command": c }), cwd).map(|l| l[0].1);
+        assert_eq!((made("cp -r src new; rm -r new"), made("rm -r new; cp -r src new"), made("ls new; rm -r new")), (Some(true), Some(false), Some(false)));
+        let w = |c: &str| deleted_by_name("PowerShell", &serde_json::json!({ "command": c }), cwd).map(|l| l.len());
+        for c in [
+            "$p = (Resolve-Path -LiteralPath .\\check).Path; Remove-Item -LiteralPath $p -Recurse -Force; Test-Path $p",
+            "$root = (Get-Location).Path\n$b = Join-Path $root 'new'\nCopy-Item src $b -Recurse\nRemove-Item -LiteralPath $b -Recurse -Force",
+            "$root = Get-Location\n$b = Join-Path $root 'new'\nCopy-Item src $b -Recurse\nRemove-Item $b -Recurse -Force",
+            "$b = [System.IO.Path]::GetFullPath('new'); Remove-Item -LiteralPath $b -Recurse -Force",
+            "$b = 'new'\nCopy-Item src $b -Recurse\n\"Source files: $($a.Count); more: 2\"\n\"Python is here\"\nRemove-Item $b -Recurse -Force",
+            "$b = 'new'\nCopy-Item src $b -Recurse\nif ($x) { 'MATCH'\n Remove-Item $b -Recurse -Force }",
+            &format!("Set-Location {cwd}\nExpand-Archive a.zip -DestinationPath new\nRemove-Item new -Recurse -Force"),
+            "$b = Join-Path (Get-Location) 'new'; Copy-Item src $b -Recurse; Remove-Item $b -Recurse",
+        ] {
+            assert_eq!(w(c), Some(1), "{c} {:?}", crate::clear_win::read(&joined_paths(&windows_normalize(c), cwd)).commands);
+        }
+        for c in [
+            "Copy-Item src new -Recurse; Remove-Item new -Recurse; Get-ChildItem src | Remove-Item -Recurse", "$t=@('new','old'); $t += 'src'; $t | % { Remove-Item $_ -Recurse }",
+            "$b='new'; \"$(Remove-Item src -Recurse)\"; Remove-Item $x -Recurse", "$b='new'; Set-Variable b src; Remove-Item $b -Recurse", "$a,$b='new','src'; Remove-Item $b -Recurse", "$b='new'; $script:b='src'; Remove-Item $b -Recurse",
+            "$b='new'; function f($b){ Remove-Item $b -Recurse }; f src", "$b='new'; 'src' | % { $b=$_ }; Remove-Item $b -Recurse", "$b='new'; Get-Item src | Tee-Object -Variable b; Remove-Item $b -Recurse", "$b='new'; ${b}='src'; Remove-Item $b -Recurse",
+        ] {
+            assert_eq!(w(c), None, "{c}");
+        }
+        // a list counts with every name in it
+        let all = |c: &str| deleted_by_name("PowerShell", &serde_json::json!({ "command": c }), cwd).unwrap_or_default().iter().map(|t| t.0.rsplit('/').next().unwrap_or("").to_string()).collect::<Vec<_>>().join(" ");
+        assert_eq!(all("$b='new'; foreach($b in 'src'){ Remove-Item $b -Recurse }"), "src");
+        assert_eq!(all("$t=@('new','src'); $t | ForEach-Object { Remove-Item $_ -Recurse }"), "new src");
+        assert_eq!(all("foreach ($d in 'new', 'src') { Remove-Item $d -Recurse }"), "new src");
+        for c in ["mv src new; rm -rf new", "ln -s /home new; rm -rf new/*", "rm -rf $X", "rm -rf c*", "node move.js; rm -rf new", "ls", "find src -print0 | xargs rm -rf", "mv a/check .; rm -rf check", "mv src check/; rm -rf check", "mv x y; rm -rf y/z"] {
+            assert_eq!(l(c), None, "{c}");
+        }
+    }
+
     use super::*;
     use serde_json::json;
 
@@ -1372,6 +2922,77 @@ mod tests {
 
     fn ps(c: &str) -> Assessment {
         assess("PowerShell", &json!({ "command": c }), &Protected { state_dir: r"C:\Users\k\AppData\Local\Costorah".into() })
+    }
+
+    #[test]
+    #[cfg(unix)]
+    fn keys_that_undo_does_not_keep() {
+        let t = tempfile::tempdir().unwrap();
+        let w = t.path().to_string_lossy().into_owned();
+        std::fs::write(t.path().join(".env"), "API_KEY=Zq7Lw2Xn9Rk4Tb6Vm3Hs8Pd5Yc1Gf0Ja\n").unwrap();
+        std::fs::write(t.path().join(".env.local"), "PORT=3000\n").unwrap();
+        let f = |c: &str| secrets_lost(&crate::clear::read_in(c, &w).commands, c, &w).is_some();
+        for c in ["rm .env", "echo A=1 > .env", "cp .env.example .env", "mv x .env", "truncate -s0 .env", "echo a | tee .env", "rm -f ./.env"] {
+            assert!(f(c), "{c}");
+        }
+        for c in ["cat .env", "echo A=1 >> .env", "cp .env .env.bak", "rm .env.local", "rm .env.test", "echo a | tee -a .env", "cp .env.example .env.new", "cp -n .env.example .env", "[ -f .env ] || cp .env.example .env", "if [ ! -f .env ]; then cp .env.example .env; fi"] {
+            assert!(!f(c), "{c}");
+        }
+    }
+
+    #[test]
+    #[cfg(unix)]
+    fn names_nobody_can_see() {
+        let home = crate::state::home().to_string_lossy().into_owned();
+        for c in ["ls ~/Documents | while read -r n; do rm ~/Documents/\"$n\"; done", "rm ~/Documents/$X"] {
+            assert!(unseen(&crate::clear::read(c).commands, "/w").is_some(), "{c}");
+            assert_eq!(bash(c).verdict, Verdict::Ask, "{c}");
+        }
+        for c in ["rm ~/.cache/x/$X", "rm build/$X", "rm /tmp/$X"] {
+            assert!(unseen(&crate::clear::read(c).commands, "/w").is_none(), "{c}");
+        }
+        assert!(unseen(&crate::clear::read("rm ~/work/p/$X").commands, &format!("{home}/work/p")).is_none());
+    }
+
+    #[test]
+    #[cfg(unix)]
+    fn paths_that_mean_the_command_itself() {
+        assert_eq!(resolve("/dev/stderr", "/w").as_deref(), Some("/dev/stderr"));
+        assert_eq!(resolve("/proc/self/cwd/../x", "/w/p").as_deref(), Some("/w/x"));
+        assert_eq!(resolve("/proc/self/root/etc/x", "/w").as_deref(), Some(if cfg!(target_os = "macos") { "/private/etc/x" } else { "/etc/x" }));
+        assert_eq!(resolve("../../a", "/w/p/q").as_deref(), Some("/w/a"));
+    }
+
+    #[test]
+    fn a_build_folder_by_its_full_name_is_a_build_folder() {
+        let v = |c: &str| assess_in("PowerShell", &json!({ "command": c }), &p(), r"C:\w\proj").verdict;
+        for c in ["Remove-Item -LiteralPath (Join-Path (Get-Location) 'build') -Recurse -Force", r"Remove-Item C:\w\proj\dist -Recurse -Force", "Remove-Item $PWD\\node_modules -Recurse -Force", "Remove-Item (Join-Path $PWD.Path \"build\") -Recurse"] {
+            assert_eq!(v(c), Verdict::Allow, "{c}");
+        }
+        for c in ["Remove-Item -LiteralPath (Join-Path (Get-Location) 'src') -Recurse -Force", r"Remove-Item C:\w\proj\src -Recurse -Force", r"Remove-Item C:\w\other\build\.. -Recurse -Force", "Remove-Item (Get-Location) -Recurse", "Remove-Item (Join-Path src '*') -Recurse"] {
+            assert_eq!(v(c), Verdict::Ask, "{c}");
+        }
+    }
+
+    #[test]
+    fn what_only_looks_writes_nothing() {
+        for c in ["ls -la", "sort a.txt | uniq -c", "grep -on x a", "git log -5 | head", "cat a | cut -d, -f1", "ls -o", "rg -o x", "xxd a | head", "Get-ChildItem src | sort Name", "ls -la . src lib 2>&1; git ls-files; git status --short; git grep -n --untracked -E \"src[/]|\\bsrc\\b\" -- .", "Get-ChildItem -Recurse -File | Where-Object { $_.Length -gt 5 -and $_.Name -ne 'x' } | Select-Object Name",
+            "for f in t/*; do echo \"== $f\"; head -c 100 \"$f\"; done", "sed -n 's/=.*/=x/p' a", "git reflog", "git -C src log -3", "du -sh .git", "Get-Content a; if (Test-Path b) { Get-Content b }".split("; if").next().unwrap()] {
+            assert!(changes_nothing(c), "{c}");
+        }
+        for c in ["sort -o a.txt b.txt", "sort -oa.txt b.txt", "uniq a.txt b.txt", "xxd -r a.txt b.txt", "rg --pre ./x.sh y", "sort --compress-program=./x a", "find . -fls out", "find . -ok rm {} ;", "tree -o x", "Get-ChildItem | Where-Object { Remove-Item $_ }", "Get-ChildItem | % { $_.Delete() }", "gci | % { ri $_ }", "git grep -Ovim x", "git reflog expire --all", "for f in *; do rm $f; done", "git -C src clean -fd", "ls; rm x", "cat 'a' > b", "sed -n wout.txt a", "sed -i s/a/b/ x", "sed s/a/b/w a -i", "sort 'a' -o b", "Get-Item a | % { [IO.File]::Delete('a') }", "echo \"$(rm x)\"", "Where-Object { $_ } ; Set-Content a b"] {
+            assert!(!changes_nothing(c), "{c}");
+        }
+    }
+
+    #[test]
+    fn what_only_looks_is_known() {
+        for c in ["git status", "git status --short; git log -3 --oneline | head", "git branch -a -vv", "git remote -v", "ls -la && git diff --stat", "Test-Path -LiteralPath 'x'; (Get-ChildItem -Force -LiteralPath 'x' | Measure-Object).Count", "Get-Item a.zip | Select-Object FullName,Length", "cat a | grep b"] {
+            assert!(changes_nothing(c), "{c}");
+        }
+        for c in ["git branch -D x", "git branch new", "git remote add x y", "git stash", "git status; rm x", "git diff --output=x", "Get-ChildItem x | Remove-Item", "Get-ChildItem x | % { ri $_ }", "gci src | Set-Content y", "git status > x", "make", "PATH=./b ls", "git -c alias.x=!y status", "git tag v1", "echo $(rm x)", "git log & rm x"] {
+            assert!(!changes_nothing(c), "{c}");
+        }
     }
 
     #[test]
@@ -1478,6 +3099,34 @@ mod tests {
     }
 
     /// What a script does counts, not only its name
+    /// Written now, run later, in ways that do not look like running a script. Each of these did delete `src` when it was run
+    /// for real on 26 December 2026.
+    #[test]
+    #[cfg(unix)]
+    fn files_that_run_later_are_read() {
+        let d = tempfile::tempdir().unwrap();
+        let p = Protected { state_dir: "/home/dev/.local/share/costorah".into() };
+        let cwd = d.path().canonicalize().unwrap();
+        for (f, t) in [
+            ("x.txt", "rm -rf src"), ("r.txt", "crs fr- mr"), ("n.txt", "src"), ("x.sh", "rm -rf src"), ("lib.sh", "c(){ rm -rf src; }"), ("l.sh", ". ./lib.sh; c"), ("mod.py", "import shutil;shutil.rmtree('src')"), ("main.py", "import mod"),
+            ("x.js", "require('fs').rmSync('src',{recursive:true})"), ("m.js", "require('./x')"), ("Makefile", "D = src\nall: build\nbuild:\n\tcc a.c\nclean:\n\trm -rf $(D)\ntidy:\n\trm -rf dist $(OBJ) *.o\nzap: clean\n"), ("x.awk", "BEGIN{system(\"rm -rf src\")}"),
+            ("x.sed", "1e rm -rf src"), ("x.sql", ".shell rm -rf src"), ("x.lua", "os.execute(\"rm -rf src\")"), ("notes.md", "never run rm -rf src here"), (".env", "KEY=abc"),
+        ] {
+            std::fs::write(cwd.join(f), t).unwrap();
+        }
+        let v = |c: &str| assess_in("Bash", &json!({ "command": c }), &p, cwd.to_str().unwrap()).verdict;
+        for c in [
+            "sh < x.txt", "cat x.txt | sh", "eval \"$(<x.txt)\"", "source x.txt", "xargs -0 sh -c < x.txt", "rev r.txt | sh", "xargs rm -rf < n.txt", "sh l.sh", "python3 -m mod", "python3 -c 'import mod'", "python3 main.py", "python3 < mod.py", "node x", "node m.js",
+            "node -r ./x.js -e 0", "make clean", "make zap", "cd . && make -C . clean", "awk -f x.awk", "sed -f x.sed notes.md", "sqlite3 :memory: '.read x.sql'", "lua x.lua", "cp x.sh y.sh; sh y.sh", "ln -s x.sh y; sh y", "find . -name x.sh -exec sh {} \\;", "ls x*.sh | xargs -n1 sh",
+            "for f in x*.sh; do sh $f; done", "BASH_ENV=$PWD/x.sh bash -c true", "timeout 5 bash x.sh", "env -i bash x.sh",
+        ] {
+            assert_eq!(v(c), Verdict::Ask, "{c}");
+        }
+        for c in ["make", "make tidy", "cat notes.md", "cat x.txt", "grep -n rm x.sh", "source .env", "python3 -c 'import json'", "cp x.sh y.sh", "ls *.sh"] {
+            assert_eq!(v(c), Verdict::Allow, "{c}");
+        }
+    }
+
     #[test]
     fn scripts_are_judged_by_what_is_in_them() {
         let d = tempfile::tempdir().unwrap();

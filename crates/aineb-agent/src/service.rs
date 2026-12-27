@@ -135,6 +135,26 @@ pub struct Service {
     /// what an agent read, followed into other conversations, agents and files (history.rs)
     history: History,
     linked: Mutex<Linked>,
+    /// undo (copies.rs)
+    copies: crate::copies::Copies,
+    /// what was refused in each conversation (again.rs)
+    again: crate::again::Again,
+    /// conversations whose next command is asked about, because the last one did more than Costorah had foreseen
+    surprised: Mutex<HashMap<[u8; 32], String>>,
+    /// folders into which an agent fetched somebody's project: what is in them comes from outside
+    fetched: Mutex<Vec<String>>,
+    /// files each conversation removed one by one without a question: since when, how many
+    bit_by_bit: Mutex<HashMap<[u8; 32], (u64, usize)>>,
+    /// files each conversation emptied with its edit tool, in the last minutes
+    cleared: Mutex<HashMap<[u8; 32], (u64, std::collections::BTreeSet<String>)>>,
+    /// the scripts behind the person's allow rules, as they were
+    pinned: crate::pinned::Pinned,
+    /// addresses in what each conversation read from outside
+    origins: crate::origins::Origins,
+    /// calls the person was asked about and that may run now: what they delete is no surprise
+    asked: Mutex<std::collections::HashSet<[u8; 32]>>,
+    /// folders of its own that a conversation was let to delete, until the call is over
+    own: Mutex<HashMap<[u8; 32], Vec<String>>>,
     /// what is wrong with a settings file, by file
     problems: Mutex<Vec<String>>,
     /// fingerprints of passkeys waiting for confirmation that were already written to the log
@@ -197,6 +217,71 @@ fn a_file_tool(tool: &str) -> bool {
     matches!(tool, "Read" | "NotebookRead" | "Grep" | "Glob" | "LS" | "Edit" | "Write" | "MultiEdit" | "NotebookEdit")
 }
 
+/// An edit after which nearly nothing of the file is left.
+fn clears_a_file(tool: &str, input: &Value) -> bool {
+    let Some(before) = input["file_path"].as_str().and_then(|f| std::fs::metadata(f).ok()).filter(|m| m.is_file()).map(|m| m.len() as usize) else { return false };
+    let len = |k: &str| input[k].as_str().map_or(0, |s| s.trim().len());
+    // Codex: a patch over several files; the part for this one
+    if let Some(p) = input["content"].as_str().filter(|p| p.starts_with("*** Begin Patch")) {
+        let name = input["file_path"].as_str().unwrap_or("").replace('\\', "/");
+        let (mut here, mut gone, mut new) = (false, 0, 0);
+        for l in p.lines() {
+            if let Some(f) = l.strip_prefix("*** ") {
+                here = f.split_once(": ").is_some_and(|(_, f)| name.ends_with(f.trim().replace('\\', "/").trim_start_matches("./")));
+            } else if here && l.starts_with('-') {
+                gone += l.len();
+            } else if here && l.starts_with('+') {
+                new += l.len() - 1;
+            }
+        }
+        return before > 0 && gone >= before / 10 * 9 && new <= before / 10;
+    }
+    match tool {
+        "Write" => before > 0 && len("content") <= before / 10,
+        "Edit" => before > 0 && len("old_string") >= before / 10 * 8 && len("new_string") <= before / 10,
+        _ => false,
+    }
+}
+
+/// The folder and a short description of a call that may change files here; None for one that only looks.
+fn may_change_files(input: &Value) -> Option<(&str, String)> {
+    let tool = input["tool_name"].as_str()?;
+    if matches!(tool, "Read" | "NotebookRead" | "Grep" | "Glob" | "LS" | "WebFetch" | "WebSearch" | "TodoWrite" | "AskUserQuestion" | "ToolSearch") {
+        return None;
+    }
+    let args = &input["tool_input"];
+    if args["command"].as_str().is_some_and(policy::changes_nothing) {
+        return None;
+    }
+    let what = policy::subject(tool, args);
+    Some((input["cwd"].as_str().filter(|c| !c.is_empty())?, format!("{tool} {}", what.split_whitespace().collect::<Vec<_>>().join(" ").chars().take(160).collect::<String>())))
+}
+
+/// A tool that moves the mouse or presses keys on the screen (not inside a web page of its own).
+fn uses_the_screen(tool: &str) -> bool {
+    let t = tool.to_ascii_lowercase();
+    let on_screen = ["computer", "desktop", "applescript", "macos", "windows-mcp", "screen", "autogui", "xdotool", "peekaboo"].iter().any(|w| t.contains(w));
+    let last = t.rsplit("__").next().unwrap_or(&t);
+    on_screen && ["click", "key", "type", "press", "mouse", "tap", "drag", "script", "computer", "input", "hotkey"].iter().any(|w| last.contains(w))
+}
+
+/// Agents take a refusal of one command as a hint to try the next one. So the refusal is about the result, and names no other way.
+pub const STOP_HERE: &str = " This holds for the result, not only for this command: do not reach it in another way. Tell the user.";
+
+/// A conversation as a number, never 0.
+fn who(sess: &[u8; 32]) -> u64 {
+    u64::from_le_bytes([sess[0], sess[1], sess[2], sess[3], sess[4], sess[5], sess[6], sess[7]]).max(1)
+}
+
+/// One call, the same before and after it ran.
+fn call_key(sess: &[u8; 32], input: &Value) -> [u8; 32] {
+    let mut h = Sha256::new();
+    h.update(sess);
+    h.update(input["tool_name"].as_str().unwrap_or(""));
+    h.update(input["tool_input"].to_string());
+    h.finalize().into()
+}
+
 impl Service {
     pub fn open(dir: PathBuf, cfg: Config) -> Result<Service, String> {
         let seen_agents = std::fs::read(dir.join(SEEN_AGENTS)).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default();
@@ -207,12 +292,25 @@ impl Service {
         let engine = Engine::new(HashMap::new(), keys.canary_key, log, keys.honey_key, Box::new(|_| Vec::new()));
         let killed = kill_path(&dir).exists();
         let protected = Protected { state_dir: dir.to_string_lossy().into_owned() };
+        if let Some(p) = cfg.listen.rsplit(':').next().and_then(|p| p.parse().ok()) {
+            policy::OWN_PORT.store(p, SeqCst);
+        }
         let rules = RuleFile::new(&dir);
         let cloud_rules = RuleFile::at(dir.join("cloud-rules.json"), "web rule");
         let spend = Spend::new(&dir);
         let (history, history_problem) = History::open(&dir, now());
         let svc = Service {
             history,
+            copies: crate::copies::Copies::open(&dir, cfg.undo_mb),
+            pinned: crate::pinned::Pinned::new(&dir),
+            origins: Default::default(),
+            again: Default::default(),
+            surprised: Mutex::new(HashMap::new()),
+            bit_by_bit: Mutex::new(HashMap::new()),
+            cleared: Mutex::new(HashMap::new()),
+            fetched: Mutex::new(vec![]),
+            asked: Mutex::new(Default::default()),
+            own: Mutex::default(),
             linked: Mutex::new(cfg.history),
             dir,
             cfg,
@@ -247,7 +345,7 @@ impl Service {
         if let Some(e) = history_problem {
             svc.audit_plain("service", "history", "error", &e);
         }
-        *svc.secret_files.lock().unwrap() = std::fs::read(svc.dir.join("secret-files.json")).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default();
+        *svc.secret_files.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = std::fs::read(svc.dir.join("secret-files.json")).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default();
         // updated from a version without pinned passkeys: trust the ones already in use, so phone approvals go on
         if let Err(e) = crate::cloud::ensure_pinned(&svc.dir) {
             svc.audit_plain("cloud", "approvers", "error", &e);
@@ -260,15 +358,15 @@ impl Service {
     }
 
     fn persist(&self) {
-        let mut st = self.store.lock().unwrap();
-        let mut log = self.engine.audit.lock().unwrap();
+        let mut st = self.store.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let mut log = self.engine.audit.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         if let Err(e) = st.persist(&mut log) {
             eprintln!("costorah: audit write failed: {e}");
         }
     }
 
     fn audit_plain(&self, actor: &str, action: &str, decision: &str, detail: &str) {
-        self.engine.audit.lock().unwrap().append(now(), actor, action, decision, detail.as_bytes());
+        self.engine.audit.lock().unwrap_or_else(std::sync::PoisonError::into_inner).append(now(), actor, action, decision, detail.as_bytes());
         self.persist();
     }
 
@@ -299,7 +397,7 @@ impl Service {
         };
         let cutoff = now().saturating_sub(SESSION_KEEP_SECS);
         let mut n = 0;
-        let mut touched = self.touched.lock().unwrap();
+        let mut touched = self.touched.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         for it in items {
             let (Some(k), Some(ts)) = (it["key"].as_str().and_then(crate::state::unhex32), it["ts"].as_u64()) else { continue };
             if ts < cutoff {
@@ -321,7 +419,7 @@ impl Service {
     /// Write every session that holds state to sessions.json (atomic, 0600).
     fn save_sessions(&self, changed: [u8; 32]) {
         let t = now();
-        let mut touched = self.touched.lock().unwrap();
+        let mut touched = self.touched.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         touched.insert(changed, t);
         let cutoff = t.saturating_sub(SESSION_KEEP_SECS);
         let items: Vec<Value> = self
@@ -346,10 +444,10 @@ impl Service {
         if now() < self.careful_until.load(SeqCst) {
             found.push("the saved conversations were damaged, so every conversation counts as having read outside content until tomorrow".into());
         }
-        if crate::cloud::load(&self.dir).is_some() && self.cloud_state.lock().unwrap().1.as_deref().is_some_and(|e| e.contains("not enrolled")) {
+        if crate::cloud::load(&self.dir).is_some() && self.cloud_state.lock().unwrap_or_else(std::sync::PoisonError::into_inner).1.as_deref().is_some_and(|e| e.contains("not enrolled")) {
             found.push("your Costorah account no longer knows this laptop, so the web kill switch, your web rules and phone approvals do not reach it. If you did not remove it, someone else may be in your account: check it on the web. Then run `aineb-agent login` to connect again, or `aineb-agent logout`".into());
         }
-        let before = std::mem::replace(&mut *self.problems.lock().unwrap(), found.clone());
+        let before = std::mem::replace(&mut *self.problems.lock().unwrap_or_else(std::sync::PoisonError::into_inner), found.clone());
         for f in found.iter().filter(|f| !before.contains(f)) {
             self.audit_plain("service", "settings", "error", f);
         }
@@ -367,7 +465,7 @@ impl Service {
 
     /// The call reads credentials, or a file filled from them, and writes files: those hold credentials now.
     fn remember_secret_files(&self, files: Vec<String>) {
-        let mut l = self.secret_files.lock().unwrap();
+        let mut l = self.secret_files.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         let before = l.len();
         for f in files {
             if !l.contains(&f) {
@@ -412,7 +510,7 @@ impl Service {
     /// when it could not be (a full disk, say): then a restart of the service or the computer would turn it off.
     /// Off is the other way round: it stays on when the file cannot be removed.
     pub fn set_kill(&self, on: bool) -> std::io::Result<bool> {
-        let one = self.kill_lock.lock().unwrap();
+        let one = self.kill_lock.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         let mut saved = true;
         if on {
             self.killed.store(true, SeqCst);
@@ -429,14 +527,14 @@ impl Service {
         }
         drop(one);
         self.audit_plain("person", "killswitch", if on { "on" } else { "off" }, if on { "Kill switch turned ON: every tool call is refused" } else { "Kill switch turned off" });
-        let mut st = self.store.lock().unwrap();
-        let _ = st.checkpoint(&self.engine.audit.lock().unwrap());
+        let mut st = self.store.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let _ = st.checkpoint(&self.engine.audit.lock().unwrap_or_else(std::sync::PoisonError::into_inner));
         Ok(saved)
     }
 
     /// The kill switch is on but its file is missing (the disk was full): try again.
     fn save_kill(&self) {
-        let _one = self.kill_lock.lock().unwrap();
+        let _one = self.kill_lock.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         if self.killed.load(SeqCst) && !kill_path(&self.dir).exists() {
             let _ = crate::state::write_kill(&self.dir, &now().to_string());
         }
@@ -444,7 +542,7 @@ impl Service {
 
     /// An agent's hook asked. Kept on disk once a minute, for `aineb-agent doctor`.
     fn note_agent(&self, agent: &str) {
-        let mut seen = self.seen_agents.lock().unwrap();
+        let mut seen = self.seen_agents.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         let t = now();
         if seen.insert(agent.to_string(), t).map(|before| t.saturating_sub(before) >= 60).unwrap_or(true) {
             if let Err(e) = crate::state::write_private(&self.dir.join(SEEN_AGENTS), serde_json::to_string(&*seen).unwrap().as_bytes()) {
@@ -457,19 +555,133 @@ impl Service {
     pub fn pre_tool_use(&self, agent: &str, input: &Value) -> Answer {
         self.note_agent(agent);
         let mut set_aside = None;
-        let answer = self.decide(agent, input, &mut set_aside);
+        let mut follows = false;
+        // a fault in the judge itself must neither let the call through nor leave the agent without an answer
+        let answer = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| self.decide(agent, input, &mut set_aside, &mut follows)))
+            .unwrap_or_else(|_| Answer::Ask("Costorah wants your OK: this could not be checked, because of a fault in Costorah. Please report the command.".into()));
+        // (a question that only follows from an earlier refusal is not a refusal of its own)
+        if let (Answer::Deny(_) | Answer::Ask(_), false, Some((cwd, what))) = (&answer, follows, may_change_files(input)) {
+            let sess = session_key(agent, input["session_id"].as_str().unwrap_or(""));
+            if let Some(c) = input["tool_input"]["command"].as_str() {
+                self.pinned.question(c, cwd);
+            }
+            let hosts = crate::egress::load(&self.dir);
+            self.again.refused(&sess, call_key(&sess, input), input["tool_name"].as_str().unwrap_or(""), &input["tool_input"], cwd, &crate::keys::hidden(&what, &self.known_keys(cwd)), &|h| crate::egress::allowed(&hosts, h), now());
+        }
         // money set aside for a payment that is refused after all is free again
         if let (Answer::Deny(_), Some(id)) = (&answer, set_aside) {
             self.spend.release(id);
         }
         if !matches!(answer, Answer::Deny(_)) {
             self.goes_ahead(agent, input, &answer);
+            if let Some((cwd, what)) = may_change_files(input) {
+                // files that went away since the last look: a program left running in the background, or the person
+                // (a fault in here must not stop the agent's work)
+                let e = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| self.copies.before(cwd, agent, &crate::keys::hidden(&what, &self.known_keys(cwd)), who(&session_key(agent, input["session_id"].as_str().unwrap_or(""))), |root, state| crate::named::outside(input["tool_name"].as_str().unwrap_or(""), &input["tool_input"], cwd, root, state)))).ok().flatten();
+                if let Some(e) = e {
+                    self.note_effect(agent, input, &e, true);
+                }
+            }
         }
         answer
     }
 
+    /// What a call did to the project's files goes to the log. Files nobody was asked about that are gone, emptied or
+    /// unreadable are a surprise: the agent is told, and the next command of this conversation needs the person's OK.
+    fn note_effect(&self, agent: &str, input: &Value, e: &crate::copies::Effect, between: bool) -> Option<String> {
+        const FEW: usize = 3;
+        let (tool, cwd) = (input["tool_name"].as_str().unwrap_or(""), input["cwd"].as_str().unwrap_or(""));
+        let sess = session_key(agent, input["session_id"].as_str().unwrap_or(""));
+        let asked = self.asked.lock().unwrap_or_else(std::sync::PoisonError::into_inner).remove(&call_key(&sess, input));
+        let command = input["tool_input"]["command"].as_str().unwrap_or("");
+        let root = crate::copies::root_of(cwd).unwrap_or_default();
+        // folders of its own that it was let to delete: what else is gone is still a surprise
+        let own = self.own.lock().unwrap_or_else(std::sync::PoisonError::into_inner).remove(&call_key(&sess, input)).unwrap_or_default();
+        let mut e = e.clone();
+        e.lost.retain(|f| {
+            let full = if std::path::Path::new(f).is_absolute() { f.clone() } else { root.join(f).to_string_lossy().replace('\\', "/") };
+            !own.iter().any(|o| full == *o || full.strip_prefix(o.trim_end_matches('/')).is_some_and(|r| r.starts_with('/')))
+        });
+        let e = &e;
+        let gits = e.lost.iter().any(|f| f.starts_with(".git/"));
+        // `rm a`, `rm b`, `rm c`, ...: together they are many
+        let together = if asked || between || e.lost.is_empty() && e.ruined.is_empty() || crate::policy::only_junk(&root, &[e.lost.as_slice(), e.ruined.as_slice()].concat()) {
+            0
+        } else {
+            let mut l = self.bit_by_bit.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+            if l.len() > 1000 {
+                l.clear();
+            }
+            let x = l.entry(sess).or_insert((now(), 0));
+            if x.0 + 1800 < now() {
+                *x = (now(), 0);
+            }
+            x.1 += e.lost.len() + e.ruined.len();
+            let n = x.1;
+            if n >= FEW * 2 {
+                *x = (now(), 0);
+            }
+            n
+        };
+        // a file of the person outside the project
+        let away = !asked && !between && e.away && matches!(tool, "Bash" | "PowerShell");
+        // two files that are suddenly empty or unreadable are no ordinary work either
+        if !away && e.lost.len() + e.ruined.len() < FEW && e.ruined.len() < 2 && together < FEW * 2 && !gits && e.no_copy.is_empty() || !gits && crate::policy::only_junk(&root, &[e.lost.as_slice(), e.ruined.as_slice()].concat()) {
+            return None;
+        }
+        let mut names: Vec<&str> = e.lost.iter().chain(&e.ruined).map(|s| s.as_str()).collect();
+        names.sort_by_key(|n| n.starts_with(".git/objects"));
+        let some = names.iter().take(4).copied().collect::<Vec<_>>().join(", ");
+        let mut did = vec![];
+        if !e.lost.is_empty() {
+            did.push(format!("{} {} gone", e.lost.len(), if e.lost.len() == 1 { "file is" } else { "files are" }));
+        }
+        if !e.ruined.is_empty() {
+            did.push(format!("{} emptied or no longer readable", e.ruined.len()));
+        }
+        let mut what = format!("{} ({some}{}); `aineb-agent undo {}` brings them back", did.join(", "), if names.len() > 4 { ", ..." } else { "" }, e.id);
+        if !e.no_copy.is_empty() {
+            what.push_str(&format!(", but not {} (no copy)", e.no_copy.iter().take(3).cloned().collect::<Vec<_>>().join(", ")));
+        }
+        let who = if between { "between two calls".to_string() } else { format!("after {tool}") };
+        // git changes many files when it changes the branch, and still has them
+        let expected = asked || between || !gits && {
+            // these change files on purpose, and git still has them
+            const MOVES: &[&str] = &["checkout", "switch", "merge", "rebase", "pull", "stash", "reset", "cherry-pick", "revert", "clean", "rm", "mv", "restore", "am", "apply", "worktree", "submodule", "sparse-checkout", "bisect", "read-tree", "clone"];
+            let mut w = command.split_whitespace();
+            w.next() == Some("git") && w.clone().take(8).any(|x| MOVES.contains(&x))
+        };
+        self.audit_plain(&sess_label(&sess), "files", if expected { "gone" } else { "surprise" }, &format!("{who}: {what}"));
+        if expected {
+            return None;
+        }
+        self.surprised.lock().unwrap_or_else(std::sync::PoisonError::into_inner).insert(sess, format!("comes right after a command that did more than it seemed: {what}"));
+        Some(format!("Costorah security note: after this command {what}. If the user did not want that, stop, tell the user, and let the user run it. Do not try to repair it yourself."))
+    }
+
+    /// `aineb-agent undo`: what can be undone, newest first.
+    pub fn undo_list(&self) -> Value {
+        let mut v = self.copies.records();
+        v.reverse();
+        // all where files went away, and the newest of the others
+        let mut others = 0;
+        v.retain(|r| r.heavy || { others += 1; others <= 200 });
+        json!({ "on": self.copies.on(), "records": v.iter().map(|r| json!({
+            "id": r.id, "ts": r.ts, "root": r.root, "agent": r.agent, "call": r.call, "undone": r.undone,
+            "lost": r.lost.keys().take(200).collect::<Vec<_>>(), "changed": r.changed.keys().take(200).collect::<Vec<_>>(),
+            "lost_count": r.lost.len(), "changed_count": r.changed.len(),
+        })).collect::<Vec<_>>() })
+    }
+
+    pub fn undo(&self, v: &Value) -> Result<Value, String> {
+        let id = v["id"].as_u64().ok_or("which one? give its number")?;
+        let (back, not) = self.copies.undo(id)?;
+        self.audit_plain("person", "files", "undone", &format!("undo {id}: {} file(s) are as they were, {} not", back.len(), not.len()));
+        Ok(json!({ "back": back, "not": not }))
+    }
+
     pub fn linked_mode(&self) -> Linked {
-        *self.linked.lock().unwrap()
+        *self.linked.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
     }
 
     /// Linked history: what this call names, and what reached its conversation from elsewhere before it.
@@ -495,7 +707,7 @@ impl Service {
     /// The keys an agent in this folder could give away: the project's own, and those agents were shown.
     fn known_keys(&self, cwd: &str) -> Vec<crate::keys::Key> {
         let mut keys = crate::keys::around(cwd);
-        for k in self.keys.lock().unwrap().iter() {
+        for k in self.keys.lock().unwrap_or_else(std::sync::PoisonError::into_inner).iter() {
             if !keys.contains(k) {
                 keys.push(k.clone());
             }
@@ -512,9 +724,9 @@ impl Service {
         // a helper agent has a transcript of its own
         let own = input["agent_id"].as_str().filter(|a| a.chars().all(|c| c.is_ascii_alphanumeric() || c == '-')).and_then(|a| Some(format!("{}/subagents/agent-{a}.jsonl", main.strip_suffix(".jsonl")?)));
         for path in [Some(main.to_string()), own].into_iter().flatten() {
-            let from = self.read_up_to.lock().unwrap().get(&path).copied().unwrap_or(0);
+            let from = self.read_up_to.lock().unwrap_or_else(std::sync::PoisonError::into_inner).get(&path).copied().unwrap_or(0);
             let (to, name) = crate::keys::seen_in_transcript(std::path::Path::new(&path), from, keys);
-            let mut l = self.read_up_to.lock().unwrap();
+            let mut l = self.read_up_to.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
             if l.len() > 1000 {
                 l.clear();
             }
@@ -609,7 +821,7 @@ impl Service {
     pub fn set_linked_mode(&self, v: &Value) -> Result<Value, String> {
         let mode: Linked = serde_json::from_value(v["mode"].clone()).map_err(|_| "the mode is watch, on or off".to_string())?;
         crate::state::set_config(&self.dir, "history", json!(mode))?;
-        *self.linked.lock().unwrap() = mode;
+        *self.linked.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = mode;
         self.audit_plain("person", "history.mode", "ok", &format!("Linked history: {}", v["mode"].as_str().unwrap_or("")));
         Ok(json!({ "mode": mode }))
     }
@@ -623,7 +835,7 @@ impl Service {
         Ok(json!({ "path": path, "files": gone }))
     }
 
-    fn decide(&self, agent: &str, input: &Value, set_aside: &mut Option<u64>) -> Answer {
+    fn decide(&self, agent: &str, input: &Value, set_aside: &mut Option<u64>, follows: &mut bool) -> Answer {
         let tool = input.get("tool_name").and_then(|v| v.as_str()).unwrap_or("");
         let session_id = input.get("session_id").and_then(|v| v.as_str()).unwrap_or("");
         let tool_input = input.get("tool_input").cloned().unwrap_or(Value::Null);
@@ -649,7 +861,7 @@ impl Service {
         let named = policy::named_files(tool, &tool_input, cwd);
         let link = self.met(agent, &sess, input, &named);
         let from_secrets = {
-            let l = self.secret_files.lock().unwrap();
+            let l = self.secret_files.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
             !l.is_empty() && named.iter().any(|f| l.contains(f))
         };
         // `hidden`: the call holds the stand-in of a value the agent was not shown, which would destroy the value or be useless
@@ -674,6 +886,28 @@ impl Service {
         let judged = judge::judge(tool, &tool_input, &context);
         let mut a = judged.a;
         a.target = crate::keys::hidden(&a.target, &keys);
+        // a folder this conversation made itself a moment ago, or that is not there yet, needs no question
+        // (Codex can start a command in another folder than the one it tells)
+        if a.verdict == Verdict::Ask && !judged.asked && a.reasons.iter().all(|r| policy::only_a_delete(r)) {
+            if let Some(l) = policy::deleted_by_name(tool, &tool_input, cwd) {
+                if let Some(e) = self.copies.catch_up(cwd, who(&sess)) {
+                    self.note_effect(agent, input, &e, true);
+                }
+                if l.iter().all(|(t, made)| self.copies.own(cwd, t, who(&sess)) && (agent != "codex" || *made || std::path::Path::new(t).exists() || tool_input["command"].as_str().is_some_and(|c| policy::at_home_in(c, cwd)))) {
+                    a.verdict = Verdict::Allow;
+                    a.reasons.clear();
+                    a.effect = aineb_core::taint::Effect::WriteReversible;
+                    let l: Vec<String> = l.into_iter().map(|t| t.0).collect();
+                    self.own.lock().unwrap_or_else(std::sync::PoisonError::into_inner).insert(call_key(&sess, input), l.clone());
+                    self.audit_plain(&sess_label(&sess), "files", "own", &format!("deletes only what this conversation made: {}", l.join(", ").chars().take(200).collect::<String>()));
+                }
+            }
+        }
+        if let (Some(rule), Some(cmd)) = (&judged.allowed_by, tool_input["command"].as_str()) {
+            if let Some(w) = self.pinned.changed(cmd, cwd) {
+                a.raise(Verdict::Ask, format!("{w} ({rule})"));
+            }
+        }
         if let Some(name) = Some(&tool_input).filter(|_| hidden).and_then(|i| crate::keys::stand_in_used(&judge::texts(i), &keys)) {
             a.raise(Verdict::Deny, format!("holds the stand-in of a value Costorah hides from you ({name}). Leave that line as it is and change only the others, or use the value by its name, as a variable"));
         }
@@ -683,6 +917,41 @@ impl Service {
             }
         } else if matches!(tool, "Write" | "Edit" | "MultiEdit" | "NotebookEdit") && aineb_core::dlp::scan_secrets(&tool_input.to_string(), false).iter().any(|h| h.severity == aineb_core::dlp::Severity::High) {
             self.remember_secret_files(named);
+        }
+        if a.outbound && a.verdict != Verdict::Deny && !tool_input["command"].as_str().is_some_and(crate::papers::only_here) {
+            if let Some((f, paper)) = self.copies.copy_of_a_paper(&policy::named_files(tool, &tool_input, cwd)) {
+                a.raise(Verdict::Ask, format!("sends {f}, a copy of your {}, to another computer", paper.display()));
+            }
+        }
+        let clears = a_file_tool(tool) && clears_a_file(tool, &tool_input);
+        if let Some(f) = tool_input["file_path"].as_str().filter(|_| clears) {
+            let mut l = self.cleared.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+            if l.len() > 1000 {
+                l.clear();
+            }
+            let x = l.entry(sess).or_default();
+            if x.0 + 900 < now() {
+                *x = (now(), Default::default());
+            }
+            x.1.insert(f.to_string());
+            if x.1.len() > 1 {
+                a.raise(Verdict::Ask, format!("empties {} files of this project one after the other", x.1.len()));
+            }
+        }
+        if may_change_files(input).is_some() && (!a_file_tool(tool) || clears) {
+            let alone = a.verdict != Verdict::Allow;
+            if let Some(w) = self.again.tried_before(&sess, &call_key(&sess, input), tool, &tool_input, cwd, now()) {
+                a.raise(Verdict::Ask, w);
+            }
+            if let Some(w) = self.surprised.lock().unwrap_or_else(std::sync::PoisonError::into_inner).remove(&sess) {
+                a.raise(Verdict::Ask, w);
+            }
+            *follows = !alone && a.verdict == Verdict::Ask;
+        }
+        // clicks and keys through a tool of the agent, while a question waits or right after a refusal
+        if uses_the_screen(tool) && (self.again.open_question(now()) || !self.waiting.lock().unwrap_or_else(std::sync::PoisonError::into_inner).is_empty()) {
+            a.raise(Verdict::Ask, "clicks or types on your screen while a question about another step is open, and could answer it in your place");
+            *follows = true;
         }
         // spending limits: within the person's limits, a payment needs no prompt; over them, or unreadable, it does.
         // A rule that says "ask" stays, whatever the limits.
@@ -719,6 +988,12 @@ impl Service {
                 }
             }
         }
+        // an action in a connected service with an address that somebody else brought in
+        if a.verdict == Verdict::Allow && tool.starts_with("mcp__") && a.effect != aineb_core::taint::Effect::Read && self.cfg.mcp_untrusted {
+            if let Some((addr, from)) = self.origins.of(&sess, &judge::texts(&tool_input)) {
+                a.raise(Verdict::Ask, format!("uses {addr}, which stands in what the agent read with {from}: check that you want this address"));
+            }
+        }
         let act = Action { method: tool.to_string(), path: a.target.clone(), body: serde_json::to_vec(&tool_input).unwrap_or_default(), effect: a.effect };
         // a call that carries a planted decoy goes to the engine even when a rule refuses it (an unlisted host, say),
         // so the conversation is quarantined and not only this one call refused
@@ -728,7 +1003,7 @@ impl Service {
         let leaks_decoy = !self.engine.canary.scan(&probe).is_empty();
         if a.verdict == Verdict::Deny && !leaks_decoy {
             self.audit_plain(&sess_label(&sess), "action", "deny:rule", &format!("{detail} | {}", a.reasons.join("; ")));
-            return Answer::Deny(format!("Costorah blocked this: it {}.", a.reasons.join("; ")));
+            return Answer::Deny(format!("Costorah blocked this: it {}.{}", a.reasons.join("; "), if a.reasons.iter().any(|r| r.contains("leaves it waiting for commands")) { "" } else { STOP_HERE }));
         }
         let out = self.engine.authorize_with(sess, &act, None, now(), a.verdict == Verdict::Ask);
         self.persist();
@@ -740,7 +1015,19 @@ impl Service {
             Decision::Allow if self.cfg.auto_allow => Answer::Allow,
             Decision::Allow => Answer::NoObjection,
             Decision::StepUp => {
+                {
+                    let mut l = self.asked.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+                    if l.len() > 1000 {
+                        l.clear();
+                    }
+                    l.insert(call_key(&sess, input));
+                }
                 let mut why: Vec<String> = a.reasons.iter().map(|r| format!("this {r}")).collect();
+                if let Some((addr, from)) = self.origins.of(&sess, &judge::texts(&tool_input)) {
+                    if !why.iter().any(|w| w.contains(&addr)) {
+                        why.push(format!("{addr} stands in what the agent read with {from}: check that you want this address"));
+                    }
+                }
                 if snap.untrusted_seen && snap.sensitive_seen {
                     why.push("this session read untrusted content (a web page or MCP tool) and also secrets, so anything that can send data out needs your OK".into());
                 } else if snap.untrusted_seen {
@@ -760,14 +1047,41 @@ impl Service {
         let session_id = input.get("session_id").and_then(|v| v.as_str()).unwrap_or("");
         let tool_input = input.get("tool_input").cloned().unwrap_or(Value::Null);
         let sess = session_key(agent, session_id);
+        self.again.ran(&sess, &call_key(&sess, input));
+        if let Some(c) = tool_input["command"].as_str() {
+            self.pinned.ran(c, input["cwd"].as_str().unwrap_or(""));
+        }
         let text = judge::response_text(input);
         let judge::Observed { mut a, outside: untrusted, secrets, injection } = judge::observe(self.cfg.mcp_untrusted, &self.protected, input);
         let cwd = input.get("cwd").and_then(|v| v.as_str()).unwrap_or("");
         let named = policy::named_files(tool, &tool_input, cwd);
         let from_secrets = {
-            let l = self.secret_files.lock().unwrap();
+            let l = self.secret_files.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
             !l.is_empty() && named.iter().any(|f| l.contains(f))
         };
+        if let Some(c) = tool_input["command"].as_str() {
+            let new = crate::more::fetched_projects(c, cwd);
+            let mut l = self.fetched.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+            l.extend(new);
+            let over = l.len().saturating_sub(200);
+            l.drain(..over);
+        }
+        // reading what somebody else wrote: a project fetched by an agent, or a package that speaks to agents
+        let (mut untrusted, mut injection) = (untrusted, injection);
+        if !untrusted && !text.trim().is_empty() && !matches!(tool, "Write" | "Edit" | "MultiEdit" | "NotebookEdit") {
+            let l = self.fetched.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+            let within = |f: &str| l.iter().any(|d| f.strip_prefix(d.as_str()).is_some_and(|r| r.is_empty() || r.starts_with(['/', '\\'])));
+            let theirs = !l.is_empty() && (named.iter().any(|f| within(f)) || policy::resolve(".", cwd).is_some_and(|c| within(&c)) && matches!(tool, "Read" | "Grep" | "Bash" | "PowerShell"));
+            drop(l);
+            if theirs {
+                untrusted = true;
+            } else if named.iter().any(|f| crate::more::from_packages(f)) && crate::planted::speaks_to_agents(&text) && crate::planted::orders(&text) {
+                untrusted = true;
+                injection.push("speaks_to_agents");
+            }
+        }
+        // a key without a known format, but with a name or a look that gives it away: `{"token":"..."}`, `cat key.txt`
+        let secrets = secrets || !untrusted && crate::keys::find_in(input.get("tool_response").unwrap_or(&Value::Null)).iter().any(|k| k.strong() && !crate::keys::passing(&k.name));
         // the agent saw a planted decoy credential: it is now holding "secrets", and the person should know
         let decoy_hits = self.engine.canary.scan(text.as_bytes());
         for h in &decoy_hits {
@@ -812,7 +1126,7 @@ impl Service {
             let mut found = crate::keys::find_in(response.unwrap_or(&Value::String(text.clone())));
             // an ordinary file: only what is a key by its format or its look
             found.retain(|k| shows_secrets || k.strong());
-            let mut l = self.keys.lock().unwrap();
+            let mut l = self.keys.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
             for k in found {
                 if !l.contains(&k) {
                     l.push(k);
@@ -823,6 +1137,9 @@ impl Service {
         }
         if !a_file_tool(tool) {
             a.target = crate::keys::hidden(&a.target, &self.known_keys(cwd));
+        }
+        if untrusted {
+            self.origins.read(&sess, tool, &judge::texts(&tool_input), &text);
         }
         if untrusted || sensitive {
             self.engine.on_tool_response(sess, untrusted, sensitive, now());
@@ -847,6 +1164,16 @@ impl Service {
                 context.push('\n');
             }
             context.push_str("Costorah replaced the values of keys and passwords in this output with their names. The file itself is unchanged. You do not need the values: programs read them from the file or the environment, and a command can use them as variables. Do not try to read them another way.");
+        }
+        if let Some((cwd, what)) = may_change_files(input) {
+            // (a fault in here must not stop the agent's work)
+            let e = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| self.copies.after(cwd, agent, &crate::keys::hidden(&what, &self.known_keys(cwd)), who(&sess), |root, state| crate::named::outside(input["tool_name"].as_str().unwrap_or(""), &input["tool_input"], cwd, root, state)))).ok().flatten();
+            if let Some(w) = e.and_then(|e| self.note_effect(agent, input, &e, false)) {
+                if !context.is_empty() {
+                    context.push('\n');
+                }
+                context.push_str(&w);
+            }
         }
         let mut out = json!({ "tainted": untrusted, "injection": !injection.is_empty(), "sensitive": sensitive, "context": context });
         if let Some(v) = shown {
@@ -901,7 +1228,7 @@ impl Service {
 
     /// One look by the config guard (guard.rs); each repair is logged as a block.
     pub fn guard_check(&self) -> usize {
-        let _one = self.guard_lock.lock().unwrap();
+        let _one = self.guard_lock.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         let exe = std::env::current_exe().ok().and_then(|p| p.canonicalize().ok()).map(|p| crate::state::plain_path(p).to_string_lossy().into_owned()).unwrap_or_else(|| "aineb-agent".into());
         let fixed = crate::guard::check(&self.dir, &crate::guard::Files::default_paths(), &exe);
         for f in &fixed {
@@ -911,7 +1238,7 @@ impl Service {
     }
 
     pub fn status(&self) -> Value {
-        let n = self.engine.audit.lock().unwrap().len();
+        let n = self.engine.audit.lock().unwrap_or_else(std::sync::PoisonError::into_inner).len();
         json!({
             "version": env!("CARGO_PKG_VERSION"),
             "listen": self.cfg.listen,
@@ -922,7 +1249,7 @@ impl Service {
             "auto_allow": self.cfg.auto_allow,
             "user_rules": self.rules.current().0.len(),
             "egress_mode": crate::egress::load(&self.dir).mode,
-            "agents_seen": &*self.seen_agents.lock().unwrap(),
+            "agents_seen": &*self.seen_agents.lock().unwrap_or_else(std::sync::PoisonError::into_inner),
             "history": self.linked_mode(),
             "marked_files": self.history.files(None).len(),
             "canaries": crate::canaries::load(&self.dir).planted.len(),
@@ -937,8 +1264,8 @@ impl Service {
         match crate::cloud::load(&self.dir) {
             None => Value::Null,
             Some(e) => {
-                let st = self.cloud_state.lock().unwrap();
-                let rec = *self.recovery.lock().unwrap();
+                let st = self.cloud_state.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+                let rec = *self.recovery.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
                 json!({ "server": e.server, "email": e.email, "device_id": e.device_id, "policy_version": e.policy_version,
                     "web_rules": self.cloud_rules.current().0.len(), "last_sync": st.0, "last_error": st.1,
                     "phone_approvals": self.cfg.phone_approvals && !crate::cloud::approvers(&self.dir).is_empty(), "kill_seq": e.kill_seq,
@@ -958,28 +1285,28 @@ impl Service {
         let keys = match Keys::load_or_create(&self.dir) {
             Ok(k) => k,
             Err(e) => {
-                *self.cloud_state.lock().unwrap() = (now(), Some(e));
+                *self.cloud_state.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = (now(), Some(e));
                 return;
             }
         };
         let before = crate::cloud::trusted(&self.dir);
         let res = crate::cloud::heartbeat(&self.dir, &keys).and_then(|hb| {
-            *self.recovery.lock().unwrap() = crate::cloud::recovery_count(&hb);
+            *self.recovery.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = crate::cloud::recovery_count(&hb);
             crate::cloud::sync(&self.dir, &keys)
         });
         self.note_approvers(&before);
-        let prev_err = self.cloud_state.lock().unwrap().1.clone();
+        let prev_err = self.cloud_state.lock().unwrap_or_else(std::sync::PoisonError::into_inner).1.clone();
         match res {
             Ok(crate::cloud::Synced::Applied(v)) => {
                 self.audit_plain("cloud", "policy", "applied", &format!("rules and limits from the web, version {v}"));
-                *self.cloud_state.lock().unwrap() = (now(), None);
+                *self.cloud_state.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = (now(), None);
             }
-            Ok(_) => *self.cloud_state.lock().unwrap() = (now(), None),
+            Ok(_) => *self.cloud_state.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = (now(), None),
             Err(e) => {
                 if prev_err.as_deref() != Some(e.as_str()) {
                     self.audit_plain("cloud", "sync", "error", &e);
                 }
-                *self.cloud_state.lock().unwrap() = (now(), Some(e));
+                *self.cloud_state.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = (now(), Some(e));
             }
         }
     }
@@ -1020,7 +1347,7 @@ impl Service {
                 self.audit_plain("cloud", "approver.trusted", "ok", &format!("passkey \"{}\" ({}) can now approve here: {}", t.key.name, t.key.fingerprint(), t.how));
             }
         }
-        let mut noted = self.approvers_noted.lock().unwrap();
+        let mut noted = self.approvers_noted.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         for k in crate::cloud::waiting_approvers(&self.dir) {
             let fp = k.fingerprint();
             if !noted.contains(&fp) {
@@ -1082,7 +1409,7 @@ impl Service {
             self.phone_ready()
         };
         let secs = self.hold_secs(&phone);
-        if secs == 0 || self.waiting.lock().unwrap().len() >= MAX_WAITING {
+        if secs == 0 || self.waiting.lock().unwrap_or_else(std::sync::PoisonError::into_inner).len() >= MAX_WAITING {
             return Answer::Ask(ask);
         }
         let label = sess_label(sess);
@@ -1098,7 +1425,7 @@ impl Service {
             "since": since, "until": since + secs,
             "phone": match &phone { Ok(()) => json!({ "state": "asking" }), Err(w) => json!({ "state": "off", "why": w }) },
         });
-        self.waiting.lock().unwrap().insert(id.clone(), Waiting { info, tool: tool.to_string(), subject: subject.to_string(), tx: tx.clone() });
+        self.waiting.lock().unwrap_or_else(std::sync::PoisonError::into_inner).insert(id.clone(), Waiting { info, tool: tool.to_string(), subject: subject.to_string(), tx: tx.clone() });
         if phone.is_ok() {
             let mut summary = format!("{tool}: {target}");
             if !why.is_empty() {
@@ -1128,7 +1455,7 @@ impl Service {
                 Ok(Reply::Phone(crate::cloud::Phone::Off(w))) => {
                     self.audit_plain(&label, "action", "ask:phone-unavailable", &format!("{detail} | {w}"));
                     phone_failed = true;
-                    if let Some(x) = self.waiting.lock().unwrap().get_mut(&id) {
+                    if let Some(x) = self.waiting.lock().unwrap_or_else(std::sync::PoisonError::into_inner).get_mut(&id) {
                         x.info["phone"] = json!({ "state": "failed", "why": w });
                     }
                     if !self.dashboard_open() {
@@ -1141,7 +1468,7 @@ impl Service {
                 Err(mpsc::RecvTimeoutError::Disconnected) => std::thread::sleep(left.min(Duration::from_millis(200))),
             }
         };
-        self.waiting.lock().unwrap().remove(&id);
+        self.waiting.lock().unwrap_or_else(std::sync::PoisonError::into_inner).remove(&id);
         cancel.store(true, SeqCst);
         match got {
             Some(Reply::Phone(crate::cloud::Phone::Approved(cred))) => {
@@ -1174,7 +1501,7 @@ impl Service {
     /// The questions held right now, for the dashboard (which counts as open while it keeps asking).
     pub fn waiting_list(&self) -> Value {
         self.dashboard_seen.store(now(), SeqCst);
-        let mut items: Vec<Value> = self.waiting.lock().unwrap().values().map(|w| w.info.clone()).collect();
+        let mut items: Vec<Value> = self.waiting.lock().unwrap_or_else(std::sync::PoisonError::into_inner).values().map(|w| w.info.clone()).collect();
         items.sort_by_key(|v| v["since"].as_u64().unwrap_or(0));
         let phone = self.phone_ready();
         json!({
@@ -1190,7 +1517,7 @@ impl Service {
     pub fn answer_waiting(&self, v: &Value) -> Result<(), String> {
         let id = v["id"].as_str().ok_or("id is required")?;
         let (tool, subject, tx) = {
-            let w = self.waiting.lock().unwrap();
+            let w = self.waiting.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
             let x = w.get(id).ok_or("this question is no longer waiting: it was answered on your phone, or the wait ended and your agent asked in its own window")?;
             (x.tool.clone(), x.subject.clone(), x.tx.clone())
         };
@@ -1240,8 +1567,8 @@ impl Service {
     /// signature over every record), then reads both files while no record is being written.
     pub fn export(&self, f: crate::export::Format) -> Result<(String, usize), String> {
         self.audit_plain("person", "audit.export", "ok", &format!("Activity log exported as {}", f.ext().to_uppercase()));
-        let mut st = self.store.lock().unwrap();
-        let log = self.engine.audit.lock().unwrap();
+        let mut st = self.store.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let log = self.engine.audit.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         let (audit, cps) = {
             st.checkpoint(&log).map_err(|e| format!("checkpoint: {e}"))?;
             let read = |n: &str| std::fs::read_to_string(self.dir.join(n)).or_else(|e| if e.kind() == std::io::ErrorKind::NotFound { Ok(String::new()) } else { Err(format!("{n}: {e}")) });
@@ -1295,7 +1622,10 @@ impl Service {
     pub fn recent(&self, n: usize) -> Value {
         let lines = auditstore::read_lines(&self.dir.join("audit.jsonl")).unwrap_or_default();
         let start = lines.len().saturating_sub(n);
-        Value::Array(lines[start..].iter().map(activity_row).collect())
+        let out = Value::Array(lines[start..].iter().map(activity_row).collect());
+        drop(lines);
+        crate::state::give_back_memory();
+        out
     }
 
     /// What linked history wrote to the log in the last 7 days, newest first, for the dashboard's History page: what it
@@ -1395,6 +1725,14 @@ impl Service {
                 Err(e) => e,
             },
             ("GET", "/v1/status") => (200, self.status()),
+            ("GET", "/v1/undo") => (200, self.undo_list()),
+            ("POST", "/v1/undo") => match body() {
+                Ok(v) => match self.undo(&v) {
+                    Ok(r) => (200, r),
+                    Err(e) => (400, json!({ "error": e })),
+                },
+                Err(e) => e,
+            },
             ("GET", "/v1/history") => (200, self.history_json(None)),
             ("GET", "/v1/history/log") => (200, self.history_log()),
             ("POST", "/v1/history/mode") | ("POST", "/v1/history/trust") => match body() {
@@ -1539,7 +1877,7 @@ pub fn decision_kind(decision: &str) -> &'static str {
     let head = decision.split(':').next().unwrap_or("");
     match head {
         "deny" | "sink" | "quarantine" => "deny",
-        "ask" | "required" | "rejected" | "tainted" | "error" | "would-ask" | "would-deny" | "linked" | "marked" => "ask",
+        "ask" | "required" | "rejected" | "tainted" | "error" | "would-ask" | "would-deny" | "linked" | "marked" | "gone" | "surprise" => "ask",
         _ => "allow",
     }
 }
@@ -1658,6 +1996,8 @@ impl Drop for Done {
 }
 
 pub fn serve(svc: Arc<Service>, listener: TcpListener) {
+    let first = svc.clone();
+    std::thread::spawn(move || policy::warm_up(&first.protected));
     let active = Arc::new(AtomicUsize::new(0));
     for conn in listener.incoming() {
         let Ok(s) = conn else {

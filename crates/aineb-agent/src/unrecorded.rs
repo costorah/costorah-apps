@@ -14,7 +14,7 @@ fn file(dir: &Path, agent: &str, session: &str) -> PathBuf {
 
 /// `"session_id": "..."` in a message that is not readable as JSON.
 fn session_in(raw: &[u8]) -> Option<String> {
-    let r = regex::Regex::new(r#""(?:session_id|conversation_id|sessionId|sessionID)"\s*:\s*"([^"\\]+)""#).unwrap();
+    let r = crate::pattern(r#""(?:session_id|conversation_id|sessionId|sessionID)"\s*:\s*"([^"\\]+)""#).unwrap();
     r.captures(&String::from_utf8_lossy(raw)).map(|c| c[1].to_string())
 }
 

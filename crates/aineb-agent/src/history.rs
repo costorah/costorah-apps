@@ -318,7 +318,7 @@ impl History {
         d.talks.retain(|_, t| t.last >= cut);
         let h = History { path, inner: Mutex::new(Inner { d, ..Inner::default() }) };
         if lost {
-            h.save(&h.inner.lock().unwrap());
+            h.save(&h.inner.lock().unwrap_or_else(std::sync::PoisonError::into_inner));
         }
         (h, problem)
     }
@@ -335,8 +335,8 @@ impl History {
     pub fn meet(&self, k: &[u8; 32], agent: &str, cwd: &str, named: &[String], now: u64, past: impl FnOnce() -> Mark) -> Vec<Mark> {
         let id = hex(k);
         // a long record takes a moment to read, and other conversations need not wait for it
-        let past = if self.inner.lock().unwrap().d.talks.contains_key(&id) { Mark::default() } else { past() };
-        let mut i = self.inner.lock().unwrap();
+        let past = if self.inner.lock().unwrap_or_else(std::sync::PoisonError::into_inner).d.talks.contains_key(&id) { Mark::default() } else { past() };
+        let mut i = self.inner.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         let known = i.d.talks.contains_key(&id);
         let before = i.d.talks.get(&id).map(|t| t.last).unwrap_or(0);
         let mut found: Vec<(String, Mark)> = vec![];
@@ -377,7 +377,7 @@ impl History {
 
     /// What reached this conversation from elsewhere, and from outside reads that are still running.
     pub fn linked(&self, k: &[u8; 32], now: u64) -> Mark {
-        let i = self.inner.lock().unwrap();
+        let i = self.inner.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         let mut m = Mark::default();
         if let Some(t) = i.d.talks.get(&hex(k)) {
             let mut l: Vec<_> = t.links.iter().collect();
@@ -397,7 +397,7 @@ impl History {
 
     /// What this conversation read itself, in words; the first one stays.
     pub fn own(&self, k: &[u8; 32], from: &str) {
-        let mut i = self.inner.lock().unwrap();
+        let mut i = self.inner.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         let t = i.d.talks.entry(hex(k)).or_default();
         if t.own.is_none() {
             t.own = Some(from.into());
@@ -407,18 +407,18 @@ impl History {
 
     /// Why this conversation counts as having read outside content, in the words its files are marked with.
     pub fn reason(&self, k: &[u8; 32], now: u64) -> String {
-        let own = self.inner.lock().unwrap().d.talks.get(&hex(k)).and_then(|t| t.own.clone());
+        let own = self.inner.lock().unwrap_or_else(std::sync::PoisonError::into_inner).d.talks.get(&hex(k)).and_then(|t| t.own.clone());
         own.or_else(|| self.linked(k, now).outside).unwrap_or_else(|| "read content from outside this computer".into())
     }
 
     pub fn running(&self, k: &[u8; 32], from: String, now: u64) {
-        let mut i = self.inner.lock().unwrap();
+        let mut i = self.inner.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         let r = i.running.entry(*k).or_default();
         r.retain(|(ts, _)| now.saturating_sub(*ts) <= RUNNING_SECS);
         r.push((now, from));
     }
     pub fn came_back(&self, k: &[u8; 32], from: &str) {
-        let mut i = self.inner.lock().unwrap();
+        let mut i = self.inner.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         if let Some(r) = i.running.get_mut(k) {
             if let Some(n) = r.iter().position(|(_, f)| f == from) {
                 r.remove(n);
@@ -431,14 +431,14 @@ impl History {
 
     /// The person is about to be asked about this change, so if it happens they agreed to it.
     pub fn asked(&self, k: &[u8; 32], files: &[String]) {
-        let mut i = self.inner.lock().unwrap();
+        let mut i = self.inner.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         i.asked.extend(files.iter().map(|f| (*k, f.clone())));
     }
 
     /// This conversation wrote these files. `from`: the outside content it had read, or None when it is not exposed.
     /// `whole`: the call replaced the file. Returns the files that are newly marked.
     pub fn wrote(&self, k: &[u8; 32], files: &[String], from: Option<&str>, whole: bool, now: u64) -> Vec<String> {
-        let mut i = self.inner.lock().unwrap();
+        let mut i = self.inner.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         let (mut new, mut changed) = (vec![], false);
         // through several files the reason would grow without end: name where it began
         let from = from.map(|f| f.rsplit(" goes back to a conversation that ").next().unwrap_or(f));
@@ -469,7 +469,7 @@ impl History {
     /// This conversation read these files; `text` is what a search printed, with file names in it. Returns the link
     /// that is new.
     pub fn read(&self, k: &[u8; 32], files: &[String], search: Option<(&str, &str)>, now: u64) -> Option<Mark> {
-        let mut i = self.inner.lock().unwrap();
+        let mut i = self.inner.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         let mut hit = files.iter().find_map(|f| i.d.files.get(f).map(|m| (f.clone(), m.clone())));
         if let (None, Some((cwd, text))) = (&hit, search) {
             let text = &text[..text.floor_char_boundary(64 << 10)];
@@ -498,7 +498,7 @@ impl History {
         let moves = policy::shell_words(cmd).iter().any(|w| matches!(w.first().map(String::as_str), Some("cd" | "pushd"))) || cmd.contains("cd ");
         let words = |s: &Option<String>| s.as_ref().map(|s| format!("was started by one that {s}"));
         let mark = Mark { outside: words(&mark.outside), secrets: words(&mark.secrets) };
-        let mut i = self.inner.lock().unwrap();
+        let mut i = self.inner.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         i.d.started.retain(|s| now.saturating_sub(s.ts) <= START_SECS);
         for a in agents {
             i.d.started.push(Started { agent: a.into(), cwd: (!moves).then(|| cwd.to_string()), mark: mark.clone(), ts: now });
@@ -508,7 +508,7 @@ impl History {
 
     /// One server of an MCP-only app showed the app something.
     pub fn app_saw(&self, app: &str, m: &Mark, now: u64) {
-        let mut i = self.inner.lock().unwrap();
+        let mut i = self.inner.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         let a = i.apps.entry(app.into()).or_default();
         if let Some(s) = &m.outside {
             a.outside = Some((now, s.clone()));
@@ -520,7 +520,7 @@ impl History {
     /// What the app's other servers showed it while this one (running since `since`) was there. An app that is started
     /// again starts its servers again, so a mark ends with the run of the app it belongs to.
     pub fn app_seen(&self, app: &str, since: u64) -> Mark {
-        let i = self.inner.lock().unwrap();
+        let i = self.inner.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         let Some(a) = i.apps.get(app) else { return Mark::default() };
         let words = |x: &Option<(u64, String)>| x.as_ref().filter(|(ts, _)| since <= *ts).map(|(_, s)| format!("runs in an app that {s}"));
         Mark { outside: words(&a.outside), secrets: words(&a.secrets) }
@@ -528,7 +528,7 @@ impl History {
 
     /// The marked files, newest first, all or those under a folder.
     pub fn files(&self, under: Option<&str>) -> Vec<Value> {
-        let i = self.inner.lock().unwrap();
+        let i = self.inner.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         let mut v: Vec<_> = i.d.files.iter().filter(|(p, _)| under.is_none_or(|d| below(p, d))).collect();
         v.sort_by(|a, b| b.1.ts.cmp(&a.1.ts).then(a.0.cmp(b.0)));
         v.iter().map(|(p, f)| json!({ "path": p, "from": f.from, "by": f.by, "ts": f.ts, "instructions": is_instruction_file(p) })).collect()
@@ -537,7 +537,7 @@ impl History {
     /// The person looked at this file, or at everything in this folder. Conversations linked through those files are
     /// clear of them again; what a conversation read itself stays. Returns the files.
     pub fn trust(&self, path: &str) -> Vec<String> {
-        let mut i = self.inner.lock().unwrap();
+        let mut i = self.inner.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         let gone: Vec<String> = i.d.files.keys().filter(|p| below(p, path)).cloned().collect();
         i.d.files.retain(|p, _| !below(p, path));
         let mut links = 0;

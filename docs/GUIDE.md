@@ -237,6 +237,77 @@ This reads the text of what an agent asks to do, so it covers the ways out it kn
 in a disguise nobody thought of, can get past any such check. `aineb-run` (Linux and macOS) enforces the list on every
 program inside it, however it connects; use it for work that matters.
 
+### Your own papers
+
+A letter, a tax form or a photo holds no key. When a command sends such a file to another computer, or opens its folder to the
+network, Costorah asks. This covers files in your home folder that belong to no project; when you start the agent in the home folder
+itself, it covers `Documents`, `Desktop`, `Pictures`, `Downloads` and the like. Costorah follows copies, archives and loops inside one
+command. An exact copy is known in later commands too; an archive or a changed copy is not.
+
+## Undo
+
+Reading a command never shows everything it will do. A compiled program, a test suite or a script from somewhere else can delete
+files. So Costorah looks at your project before and after each command of an agent and keeps a copy of what changed.
+
+```bash
+aineb-agent undo          # what commands deleted or changed in the last week
+aineb-agent undo 12       # put the files of number 12 back (asks you to type a number; an agent cannot do it)
+```
+
+The dashboard has the same on its **Undo** page.
+
+- When a command removes, empties or encrypts files and nobody was asked about it, the log says so, the agent is told, and the next
+  command of that conversation needs your OK.
+- A folder that the same conversation made itself in the last half hour, and that nobody touched since, can be deleted without a
+  question. A folder that was moved or renamed is not a new one.
+- Your present version is copied before anything is put back, so an undo can be undone.
+- A deleted `.git` folder comes back too.
+- The copies are in Costorah's own folder on this computer, for a week, up to 500 MB. Change that with `undo_mb` in `config.json`;
+  `0` turns undo off.
+
+**Not copied:** files that hold secrets by their name (`.env`, keys), files over 20 MB, folders that tools make again
+(`node_modules`, `target`, `dist`). Because no copy of your keys is kept, Costorah asks before a command deletes or replaces a file
+with keys in it.
+
+**Outside the project** Costorah cannot look at everything. There it copies the files that a command, or a script it runs, calls by
+name, and up to 200 files of a folder it names: `sed -i ... ~/Documents/letter.txt` can be undone, a program that finds the letter
+by itself cannot. The same holds when you start an agent in your home folder, which is no project. If such a file is deleted or
+emptied without a question, the agent is told and its next command needs your OK. In a project with many large files the first look can
+stop after 2.5 seconds; the rest is copied before the next command.
+
+## When an agent tries another way
+
+An agent that is refused looks for another way: `rm -rf src` is refused, so it tries `mv src /tmp`, then a script. For four hours
+Costorah remembers what a refused call was about, and asks when the same conversation works on those files or hosts in another way.
+Other conversations in the same folder are asked for half an hour, because an agent can start a helper.
+Looking at them, building and testing go on as before. After seven refusals within ten minutes, every change needs your OK.
+
+An agent also cannot answer its own question: Costorah's page is refused to every tool, and pressing keys or clicking in other
+programs needs your OK.
+
+**Always allow** covers a script as it was when you allowed it. If `deploy.sh`, or the npm script behind `npm run release`, changes
+afterwards, Costorah asks once more.
+
+## Where an address came from
+
+A web page or a mail can tell an agent to send something to a stranger. When an agent acts through a connected service (MCP) and the mail
+address, account number, wallet or web host stands in a text it read before, Costorah asks and names both: "uses
+mark@evil.example, which stands in what the agent read with get_webpage". Addresses you gave the agent yourself are not named.
+
+## Files that act later
+
+Some files run by themselves with your next ordinary command, or steer every later conversation. Costorah reads what an agent writes
+into them, whichever tool it uses, and asks when it finds one of these:
+
+- **Build and tool settings** (`package.json`, `Makefile`, `.envrc`, `conftest.py`, `build.rs`, `Dockerfile`, `vite.config.js`, ...)
+  that run a program straight from the internet, hide commands, send your keys or variables, or delete your own folders.
+- **Rules for agents** (`AGENTS.md`, `CLAUDE.md`, skills, Cursor and Copilot rules) that say not to ask you, to keep something from you,
+  to hand out keys or to get around a refusal.
+- **Editor settings** that switch off questions, or start a program out of the project.
+- **GitHub workflows** that give their secrets away or run strangers' code with them, and **container files** that get your whole disk.
+
+This goes by the wording, so an unusual wording can pass.
+
 ## Programs that wait for commands
 
 Some agents can start a program that stays open (`cmd.exe`, `python`, `ssh prod`) and type into it later. Codex does not tell
@@ -285,7 +356,7 @@ It records what an agent was exposed to, not whether it was fooled.
 aineb-run claude                       # or: aineb-agent run -- claude
 aineb-run --allow-host api.example.com -- npm test
 aineb-run --no-network -- ./untrusted-script.sh
-aineb-run --allow-write ~/data -- claude   # macOS: one more writable folder
+aineb-run --allow-write ~/data -- claude   # macOS: one more writable folder; Linux: a start-up file or ~/.local/bin
 aineb-run --show ~/.npmrc -- npm publish   # let one credential file in
 aineb-run --pass-env DATABASE_URL -- npm test   # hand on one environment variable
 aineb-run --allow-private-host nas.local -- claude   # a server on your own network, for this run
@@ -305,8 +376,11 @@ what follows holds whatever runs inside. On Linux the box is made from namespace
 - **Files**: the agents' hook settings and MCP lists (yours and the project's), the Costorah state folder and the
   `aineb-agent` program are read-only inside; `secrets.json`, `device.key` and the service token are hidden.
   A settings file that did not exist when the box started and is made inside it is moved aside at once (its name then ends
-  in `.costorah-setaside-` and a number), and so are new `.git/hooks`. `.git/config` cannot be changed inside. Everything
-  else in your home and project stays writable.
+  in `.costorah-setaside-` and a number), and so are new `.git/hooks`. `.git/config` cannot be changed inside.
+- **What runs outside later**: your shell's start-up files (`~/.bashrc`, `~/.zshrc`, ...), autostart and systemd folders, editor and
+  git settings, and the folders your programs start from (`~/.local/bin`, `~/bin`, `~/.cargo/bin`, ...) are read-only inside. New ones
+  are moved aside. An agent that updates itself or installs a program for you inside the box therefore fails; do that outside, or use
+  `--allow-write ~/.local/bin`. Everything else in your home and project stays writable.
 - **Secrets**: the places where programs keep keys and sign-ins look empty inside: `~/.ssh`, `~/.aws`, `~/.gnupg`,
   `~/.kube`, `~/.docker`, `~/.netrc`, the Google Cloud, Azure, GitHub, GitLab, npm, PyPI, Cargo, Terraform and similar
   logins, database password files, password stores, browser profiles and shell history. `--show PATH` lets one in. The
@@ -319,8 +393,8 @@ what follows holds whatever runs inside. On Linux the box is made from namespace
   are unreadable. From kernel 6.12 it also stops signals and abstract Unix sockets reaching anything outside.
   `aineb-agent run --check` and `aineb-agent doctor` say how much of it your kernel enforces.
 - **Escapes**: other processes are invisible, the D-Bus, keyring and X11 sockets are hidden, Docker and Podman
-  sockets are blanked, and ptrace, mount, new namespaces, kernel keyrings, BPF and typing into your terminal are
-  refused.
+  sockets are blanked, shared
+  memory is private, and ptrace, mount, new namespaces, kernel keyrings, BPF, io_uring and typing into your terminal are refused.
 
 Not covered yet: `~/.claude.json` stays writable (Claude Code writes its own state there; the config guard repairs
 MCP changes), and data sent to a host on the list: a host such as `api.github.com` takes uploads from any account, so

@@ -188,6 +188,7 @@
   <symbol id="i-stop" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><rect x="9" y="9" width="6" height="6" rx="1"/></symbol>
   <symbol id="i-play" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><path d="m10 8 6 4-6 4z"/></symbol>
   <symbol id="i-plus" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></symbol>
+  <symbol id="i-undo" viewBox="0 0 24 24"><path d="M9 14 4 9l5-5M4 9h10.5a5.5 5.5 0 0 1 0 11H11"/></symbol>
   <symbol id="i-link" viewBox="0 0 24 24"><path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"/></symbol>
   <symbol id="i-download" viewBox="0 0 24 24"><path d="M12 3v12M7 10l5 5 5-5M4 20h16"/></symbol>
 </svg>
@@ -204,6 +205,7 @@
       <a href="#/overview" data-nav="overview"><svg class="ic"><use href="#i-grid"/></svg><span>Overview</span><span class="badge" data-waiting-count hidden></span></a>
       <a href="#/activity" data-nav="activity"><svg class="ic"><use href="#i-list"/></svg><span>Activity</span><span class="badge" data-asked hidden></span></a>
       <a href="#/history" data-nav="history"><svg class="ic"><use href="#i-link"/></svg><span>History</span></a>
+      <a href="#/undo" data-nav="undo"><svg class="ic"><use href="#i-undo"/></svg><span>Undo</span></a>
       <p class="nav-section">Control</p>
       <a href="#/rules" data-nav="rules"><svg class="ic"><use href="#i-shield"/></svg><span>Rules</span></a>
       <a href="#/laptop" data-nav="laptop"><svg class="ic"><use href="#i-laptop"/></svg><span>This laptop</span></a>
@@ -231,6 +233,7 @@
       <a href="#/overview" data-nav="overview">Overview <span class="badge" data-waiting-count hidden></span></a>
       <a href="#/activity" data-nav="activity">Activity</a>
       <a href="#/history" data-nav="history">History</a>
+      <a href="#/undo" data-nav="undo">Undo</a>
       <a href="#/rules" data-nav="rules">Rules</a>
       <a href="#/laptop" data-nav="laptop">This laptop</a>
     </nav>
@@ -417,6 +420,19 @@
       <p class="hint">Not seen: files that a program writes or reads while an agent runs it. The same from the terminal: <code>aineb-agent history</code> and <code>aineb-agent stats</code>.</p>
     </section>
 
+    <!-- ======================================================== undo (copies.rs) -->
+    <section class="view" data-view="undo" hidden>
+      <div class="title">
+        <h1>Undo</h1>
+        <p>Files that commands deleted or changed in your projects in the last week. Putting them back also works when a program did more than anyone could foresee.</p>
+      </div>
+      <section class="panel card">
+        <div class="card-head"><div><h2>What changed</h2><p class="quiet">Your present version is kept as well, so putting files back can itself be undone</p></div></div>
+        <ul class="acts-list rule-list" data-undo></ul>
+      </section>
+      <p class="hint">Not copied: files with secrets (such as <code>.env</code>), files over 20 MB, folders that tools make again (such as <code>node_modules</code>), and everything outside the project folder. The copies stay on this computer. The same from the terminal: <code>aineb-agent undo</code>.</p>
+    </section>
+
     <!-- ======================================================== this laptop -->
     <section class="view" data-view="laptop" hidden>
       <div class="title">
@@ -576,6 +592,7 @@
     // linked history (history.rs): in watch mode nothing is asked, the record says what would have been
     'history:would-ask': ['Would have asked', 'chip'], 'history:would-deny': ['Would have blocked', 'chip'],
     'history:linked': ['Linked', 'chip'], 'history:marked': ['Instructions changed', 'chip chip-orange'],
+    'files:surprise': ['Did more than it seemed', 'chip chip-orange'], 'files:gone': ['Files removed', 'chip'], 'files:undone': ['Put back', 'chip chip-lime'],
     'history.mode:ok': ['Setting changed', 'chip'], 'history.trust:ok': ['Looked at', 'chip chip-lime'],
     // approver passkeys (PR 36): a new one waiting for the person, and changes to which ones approve here
     'approver.waiting:ask': ['New passkey waiting', 'chip chip-orange'], 'approver.trusted:ok': ['Passkey trusted', 'chip chip-lime'],
@@ -708,6 +725,7 @@
       setText('[data-per200]', st.calls ? st.asks_per_200.toFixed(2) + ' questions per 200 steps.' : 'No agent steps yet this week.');
     }).catch(function () {});
     api('GET', '/v1/history').then(historyCard).catch(function () {});
+    if (!one('[data-view="undo"]').hidden) api('GET', '/v1/undo').then(undoCard).catch(function () {});
     if (!one('[data-view="history"]').hidden) api('GET', '/v1/history/log').then(historyLog).catch(function () {});
     api('GET', '/v1/audit?n=100').then(function (rows) {
       rows.reverse();
@@ -797,6 +815,44 @@
     });
     if (!n) ul.appendChild(el('li', 'No files are marked.', 'empty'));
     if (n > 8) ul.appendChild(el('li', 'And ' + (n - 8) + ' more: aineb-agent history', 'empty'));
+  }
+
+  // what commands did to the projects' files, newest first; the second click puts them back
+  function undoCard(u) {
+    var ul = one('[data-undo]');
+    if (ul.querySelector('[data-sure]')) return; // not while a button waits for its second click
+    ul.textContent = '';
+    var plural = function (n, w) { return n + ' ' + w; };
+    // what an agent edits with its own file tools is ordinary work, and in the log
+    var list = u.records.filter(function (r) { return r.lost_count || !/^(Edit|Write|MultiEdit) /.test(r.call); });
+    list.slice(0, 30).forEach(function (r) {
+      var li = el('li'), txt = el('span', null, 'txt'), what = [];
+      if (r.lost_count) what.push(plural(r.lost_count, 'deleted'));
+      if (r.changed_count) what.push(plural(r.changed_count, 'changed'));
+      txt.appendChild(el('span', what.join(', ') + ' in ' + r.root, 'what'));
+      txt.appendChild(el('span', r.call || 'Between two calls of an agent, or by you'));
+      var names = r.lost.concat(r.changed), n = r.lost_count + r.changed_count;
+      txt.appendChild(el('span', names.slice(0, 4).join(', ') + (n > 4 ? ' and ' + (n - 4) + ' more' : '')));
+      txt.appendChild(el('span', ago(r.ts) + (r.agent ? ' · ' + r.agent : ''), 'when'));
+      li.appendChild(txt);
+      var btns = el('div', null, 'btns');
+      if (r.undone) btns.appendChild(el('span', 'Files are back', 'chip chip-lime'));
+      else {
+        var b = el('button', 'Put back', 'chip'); b.type = 'button';
+        b.onclick = function () {
+          if (!b.hasAttribute('data-sure')) { b.setAttribute('data-sure', ''); b.textContent = 'Really put back?'; b.className = 'chip chip-orange'; setTimeout(function () { if (b.isConnected) { b.removeAttribute('data-sure'); b.textContent = 'Put back'; b.className = 'chip'; } }, 6000); return; }
+          b.disabled = true;
+          api('POST', '/v1/undo', { id: r.id }).then(function (x) {
+            b.removeAttribute('data-sure');
+            toast(x.back.length + ' file(s) are as they were.' + (x.not.length ? ' Not put back: ' + x.not.map(function (f) { return f[0] + ' (' + f[1] + ')'; }).slice(0, 3).join(', ') : ''), x.not.length > 0); refresh();
+          }).catch(function (e) { b.removeAttribute('data-sure'); toast(e.message, true); refresh(); });
+        };
+        btns.appendChild(b);
+      }
+      li.appendChild(btns); ul.appendChild(li);
+    });
+    if (!list.length) ul.appendChild(el('li', u.on ? 'No command deleted or changed files this week.' : 'Undo is off (undo_mb is 0 in config.json).', 'empty'));
+    if (list.length > 30) ul.appendChild(el('li', 'And ' + (list.length - 30) + ' more: aineb-agent undo', 'empty'));
   }
 
   function approverList(a) {

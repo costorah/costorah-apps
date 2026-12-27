@@ -13,8 +13,9 @@
 //!     its usual address, so the hooks and the MCP proxy keep working inside.
 //!   * Files: the agents' hook settings and MCP lists, the Costorah state folder and the aineb-agent program are
 //!     mounted read-only; `secrets.json`, `device.key` and `token` are hidden (the hooks inside use `box-token`,
-//!     which cannot answer approvals, change rules or turn the kill switch off). The rest of the home folder stays
-//!     writable.
+//!     which cannot answer approvals, change rules or turn the kill switch off). Linux: what runs outside the box later
+//!     (shell start-up files, autostart, `~/.local/bin`, ...; `STARTUP_HOME_PATHS`) is read-only too. The rest of the home
+//!     folder stays writable.
 //!   * Escapes: a private /proc (other processes are invisible), the per-user runtime folder (D-Bus, keyring and
 //!     agent sockets) and the X11 socket folder are hidden, Docker and Podman sockets are blanked, every capability is
 //!     dropped, no_new_privs is set, and a seccomp filter refuses ptrace, mount, new namespaces, kernel keyrings, BPF,
@@ -79,7 +80,7 @@ pub const PROXY_PORT: u16 = 7470;
 pub struct Options {
     /// extra hosts allowed for this run only
     pub allow_hosts: Vec<String>,
-    /// macOS: extra folders the command may write to (on Linux the home folder is writable already)
+    /// macOS: extra folders the command may write to. Linux: start-up files or program folders it may change
     pub allow_write: Vec<String>,
     /// hosts allowed for this run that may be on a private network
     pub private_hosts: Vec<String>,
@@ -479,9 +480,39 @@ pub fn audit(listen: &str, decision: &str, detail: &str) {
     let _ = crate::hook::http(listen, "POST", "/v1/run/event", &tok, body.as_bytes(), Duration::from_secs(3));
 }
 
+/// Linux: files and folders in the home folder that run something outside the box later: a line in `~/.bashrc` runs in the next
+/// terminal, a program in `~/.local/bin` takes the place of the real one. (The macOS box lets the command write only to a few
+/// folders, so it needs no such list.) `--allow-write PATH` lets one be changed.
+pub const STARTUP_HOME_PATHS: &[&str] = &[
+    // shells and sessions
+    ".bashrc", ".bash_profile", ".bash_login", ".bash_logout", ".bash_aliases", ".profile", ".zshrc", ".zprofile", ".zshenv", ".zlogin", ".zlogout", ".kshrc", ".cshrc", ".tcshrc", ".login", ".inputrc",
+    ".xinitrc", ".xsession", ".xsessionrc", ".xprofile", ".pam_environment", ".oh-my-zsh", ".config/zsh", ".config/fish", ".config/environment.d", ".config/plasma-workspace", ".config/powershell",
+    // started by the desktop or systemd
+    ".config/autostart", ".config/systemd/user", ".local/share/systemd/user", ".local/share/applications",
+    // programs that run what their settings say
+    ".gitconfig", ".config/git", ".vimrc", ".vim", ".config/nvim", ".emacs", ".emacs.d", ".tmux.conf", ".config/tmux", ".screenrc", ".gdbinit", ".pythonrc.py", ".irbrc", ".Rprofile", ".curlrc", ".wgetrc", ".cargo/config.toml", ".cargo/config",
+    ".npmrc", ".yarnrc", ".yarnrc.yml", ".config/pip", ".pip", ".config/opencode/plugins", ".config/opencode/plugin",
+    // folders programs are started from
+    ".local/bin", "bin", ".cargo/bin", "go/bin", ".npm-global/bin",
+];
+
+/// The start-up paths that stay closed for this run.
+fn startup_paths(home: &Path, allow: &[String]) -> Vec<PathBuf> {
+    if !cfg!(target_os = "linux") {
+        return vec![];
+    }
+    let full = |a: &String| a.strip_prefix("~/").map(|r| home.join(r)).unwrap_or_else(|| PathBuf::from(a));
+    let open: Vec<PathBuf> = allow.iter().map(full).map(|p| p.canonicalize().unwrap_or(p)).collect();
+    let mut v: Vec<PathBuf> = STARTUP_HOME_PATHS.iter().map(|r| home.join(r)).collect();
+    // Python reads `*.pth` files from here at every start
+    v.extend(std::fs::read_dir(home.join(".local/lib")).into_iter().flatten().flatten().filter(|e| e.file_name().to_string_lossy().starts_with("python")).map(|e| e.path()));
+    v.retain(|p| !open.iter().any(|o| p.canonicalize().unwrap_or(p.clone()).starts_with(o)));
+    v
+}
+
 /// Files and folders mounted read-only inside the box (only those that exist), and files hidden.
-pub fn protected_paths(home: &Path, cwd: &Path, state: &Path) -> (Vec<PathBuf>, Vec<PathBuf>) {
-    let mut ro = vec![];
+pub fn protected_paths(home: &Path, cwd: &Path, state: &Path, allow: &[String]) -> (Vec<PathBuf>, Vec<PathBuf>) {
+    let mut ro = startup_paths(home, allow);
     // the same lists as the macOS box: settings, MCP lists, and git files that run programs outside the box later
     ro.extend(crate::seatbelt::PROTECTED_HOME_FILES.iter().map(|r| home.join(r)));
     ro.extend(crate::seatbelt::PROTECTED_PROJECT_FILES.iter().map(|r| cwd.join(r)));
@@ -497,7 +528,8 @@ pub fn protected_paths(home: &Path, cwd: &Path, state: &Path) -> (Vec<PathBuf>, 
     }
     let hide = vec![state.join("secrets.json"), state.join("device.key"), state.join("token")];
     let keep = |v: Vec<PathBuf>| {
-        let mut out: Vec<PathBuf> = v.into_iter().filter_map(|p| p.canonicalize().ok()).collect();
+        // the project itself stays writable, also when a link leads there
+        let mut out: Vec<PathBuf> = v.into_iter().filter_map(|p| p.canonicalize().ok()).filter(|p| !cwd.starts_with(p) || p == state).collect();
         out.sort();
         out.dedup();
         out
@@ -541,7 +573,12 @@ fn from_home(home: &Path, p: &str) -> PathBuf {
 pub fn hidden_paths(home: &Path, show: &[String]) -> Vec<PathBuf> {
     let real = |p: PathBuf| p.canonicalize().unwrap_or(p);
     let show: Vec<PathBuf> = show.iter().map(|s| real(from_home(home, s))).collect();
-    SECRET_HOME_PATHS.iter().map(|r| home.join(r)).filter(|p| !show.contains(&real(p.clone()))).collect()
+    // the undo copies hold files of every project; made now if missing, so that it cannot appear uncovered later
+    let copies = crate::state::state_dir().join("copies");
+    if !copies.exists() && copies.parent().is_some_and(Path::exists) {
+        let _ = crate::state::ensure_dir(&copies);
+    }
+    SECRET_HOME_PATHS.iter().map(|r| home.join(r)).filter(|p| !show.contains(&real(p.clone()))).chain([copies]).collect()
 }
 
 /// Credential folders covered by an empty read-only folder in the Linux box, and credential files covered by an empty
@@ -611,11 +648,12 @@ pub fn say_env(left_out: &[String]) {
 pub struct Missing(Vec<(PathBuf, PathBuf)>);
 
 impl Missing {
-    pub fn now(home: &Path, project: &Path) -> Missing {
+    pub fn now(home: &Path, project: &Path, allow: &[String]) -> Missing {
         use crate::seatbelt::{PROTECTED_HOME_FILES, PROTECTED_PROJECT_FILES};
         let git = project.join(".git").is_dir();
         let all = PROTECTED_HOME_FILES.iter().map(|r| (home, *r)).chain(PROTECTED_PROJECT_FILES.iter().filter(|r| git || !r.starts_with(".git/")).map(|r| (project, *r)));
-        Missing(all.map(|(base, r)| (base.to_path_buf(), base.join(r))).filter(|(_, p)| p.symlink_metadata().is_err()).collect())
+        let startup = startup_paths(home, allow).into_iter().filter(|p| !project.starts_with(p)).map(|p| (home.to_path_buf(), p));
+        Missing(all.map(|(base, r)| (base.to_path_buf(), base.join(r))).chain(startup).filter(|(_, p)| p.symlink_metadata().is_err()).collect())
     }
 
     /// Move the files that have appeared aside. Returns what was done, in words.
@@ -967,6 +1005,10 @@ mod linux {
             libc::SYS_open_tree,
             libc::SYS_mount_setattr,
             libc::SYS_userfaultfd,
+            // a second way to the kernel's file and network functions that seccomp cannot look into; programs do without it
+            libc::SYS_io_uring_setup,
+            libc::SYS_io_uring_enter,
+            libc::SYS_io_uring_register,
             libc::SYS_quotactl,
             libc::SYS_swapon,
             libc::SYS_swapoff,
@@ -1086,6 +1128,27 @@ mod linux {
         argv: Vec<CString>,
     }
 
+    /// The kernel shows the environment a program was started with in /proc/PID/environ, whatever it removed since. The box's first
+    /// process is this program, so without this the command could read there what was kept from it.
+    fn forget_first_env() {
+        let kept: Vec<_> = std::env::vars_os().collect();
+        // fields 50 and 51 of /proc/self/stat, counted after the name in brackets: where that text begins and ends
+        let stat = std::fs::read_to_string("/proc/self/stat").unwrap_or_default();
+        let f: Vec<usize> = stat.rsplit(')').next().unwrap_or("").split_whitespace().map(|x| x.parse().unwrap_or(0)).collect();
+        // SAFETY: clearenv takes nothing; aineb-agent has only this thread here, and std reads the variables afresh every time.
+        unsafe { libc::clearenv() };
+        if let (Some(&from), Some(&to)) = (f.get(47), f.get(48)) {
+            if from != 0 && to > from && to - from < 1 << 22 {
+                // SAFETY: the kernel says this range holds the strings this process was started with; it is on its own writable
+                // stack, and after clearenv nothing points into it any more.
+                unsafe { std::ptr::write_bytes(from as *mut u8, 0, to - from) };
+            }
+        }
+        for (k, v) in kept {
+            std::env::set_var(k, v);
+        }
+    }
+
     fn private_tmp() -> io::Result<PathBuf> {
         use std::os::unix::fs::DirBuilderExt;
         let mut r = [0u8; 8];
@@ -1105,7 +1168,7 @@ mod linux {
         }
         let home = crate::state::home();
         let cwd = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
-        let (ro, hide) = protected_paths(&home, &cwd, &dir);
+        let (ro, hide) = protected_paths(&home, &cwd, &dir, &o.allow_write);
         // SAFETY: getuid and getgid take nothing and cannot fail.
         let (uid, gid) = unsafe { (libc::getuid(), libc::getgid()) };
         let mut tmpfs = vec![];
@@ -1149,6 +1212,7 @@ mod linux {
                 std::env::remove_var(k);
             }
         }
+        forget_first_env();
         std::env::set_var("COSTORAH_SANDBOX", "1");
         if o.network {
             for (k, v) in proxy_env(&format!("http://127.0.0.1:{PROXY_PORT}")) {
@@ -1170,7 +1234,7 @@ mod linux {
             network: o.network,
             argv: o.cmd.iter().map(|a| CString::new(a.as_bytes()).unwrap_or_default()).collect(),
         };
-        let missing = Missing::now(&home, &cwd);
+        let missing = Missing::now(&home, &cwd, &o.allow_write);
         let parent = std::process::id() as libc::pid_t;
         // SAFETY: aineb-agent runs this on its only thread (no thread is started before it), so the child has no lock held by a thread that is gone.
         let pid = unsafe { libc::fork() };
@@ -1295,6 +1359,10 @@ mod linux {
                 eprintln!("aineb-run: could not hide {}: {e}", p.to_string_lossy());
                 return 125;
             }
+        }
+        // shared memory of the programs outside
+        if let Err(e) = mount(Some(&c("tmpfs")), &c("/dev/shm"), Some(&c("tmpfs")), libc::MS_NOSUID | libc::MS_NODEV, Some(&c("mode=1777"))) {
+            eprintln!("aineb-run: warning: could not make /dev/shm private: {e}");
         }
         for p in &plan.secret_dirs {
             if let Err(e) = mount(Some(&c("tmpfs")), p, Some(&c("tmpfs")), libc::MS_NOSUID | libc::MS_NODEV | libc::MS_NOEXEC | libc::MS_RDONLY, Some(&c("mode=0500,size=4k"))) {
@@ -1555,14 +1623,14 @@ mod tests {
         std::fs::write(s.join("token"), "t").unwrap();
         std::fs::create_dir_all(w.path().join(".cursor")).unwrap();
         std::fs::write(w.path().join(".cursor/hooks.json"), "{}").unwrap();
-        let (ro, hide) = protected_paths(h.path(), w.path(), &s);
+        let (ro, hide) = protected_paths(h.path(), w.path(), &s, &[]);
         let c = |p: PathBuf| p.canonicalize().unwrap();
         assert!(ro.contains(&c(h.path().join(".claude/settings.json"))));
         assert!(ro.contains(&c(w.path().join(".cursor/hooks.json"))));
         assert!(ro.contains(&c(s.clone())));
         assert!(!ro.iter().any(|p| p.ends_with(".mcp.json")), "missing files are skipped");
         // CP-26: a missing one that appears is moved aside; one that was there is left alone
-        let m = Missing::now(h.path(), w.path());
+        let m = Missing::now(h.path(), w.path(), &[]);
         assert!(m.set_aside().is_empty());
         std::fs::write(w.path().join(".mcp.json"), "{}").unwrap();
         std::fs::create_dir_all(w.path().join(".claude")).unwrap();
@@ -1580,6 +1648,26 @@ mod tests {
             assert!(other.path().join("settings.json").exists() && w.path().join(".gemini").symlink_metadata().is_err());
         }
         assert_eq!(hide, vec![c(s.join("secrets.json")), c(s.join("token"))]);
+    }
+
+    /// A line in `~/.bashrc` runs in the next terminal, outside the box.
+    #[test]
+    #[cfg(target_os = "linux")]
+    fn what_runs_outside_later_cannot_be_changed_inside() {
+        let (h, w) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+        let h_ = h.path().canonicalize().unwrap();
+        std::fs::write(h_.join(".bashrc"), "").unwrap();
+        std::fs::create_dir_all(h_.join(".local/bin")).unwrap();
+        let (ro, _) = protected_paths(&h_, w.path(), &h_.join("state"), &[]);
+        assert!(ro.contains(&h_.join(".bashrc")) && ro.contains(&h_.join(".local/bin")), "{ro:?}");
+        let (ro, _) = protected_paths(&h_, w.path(), &h_.join("state"), &["~/.local/bin".into()]);
+        assert!(ro.contains(&h_.join(".bashrc")) && !ro.contains(&h_.join(".local/bin")), "--allow-write opens one: {ro:?}");
+        // one that is not there yet is moved aside when it appears
+        let m = Missing::now(&h_, w.path(), &[]);
+        std::fs::create_dir_all(h_.join(".config/autostart")).unwrap();
+        std::fs::write(h_.join(".zshenv"), "x").unwrap();
+        assert_eq!(m.set_aside().len(), 2);
+        assert!(!h_.join(".zshenv").exists() && !h_.join(".config/autostart").exists() && h_.join(".config").exists());
     }
 
     #[cfg(target_os = "linux")]

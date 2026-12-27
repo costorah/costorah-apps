@@ -178,6 +178,15 @@ pub fn write_private(p: &Path, data: &[u8]) -> std::io::Result<()> {
     fs::rename(&tmp, p)
 }
 
+/// Give memory that a large read needed back to the system; glibc keeps it otherwise.
+pub fn give_back_memory() {
+    #[cfg(all(target_os = "linux", target_env = "gnu"))]
+    // SAFETY: malloc_trim only releases free memory and may be called at any time
+    unsafe {
+        libc::malloc_trim(0);
+    }
+}
+
 /// A settings file as it stands, with the last good copy (`lastgood/`) behind it.
 pub enum Kept {
     Missing,
@@ -380,11 +389,13 @@ pub struct Config {
     pub auto_update: bool,
     /// where to look (default: the latest GitHub release)
     pub update_url: String,
+    /// undo: keep copies of a project's files before each command, up to this many MB for all of them (0 turns it off)
+    pub undo_mb: u64,
 }
 
 impl Default for Config {
     fn default() -> Self {
-        Config { listen: DEFAULT_LISTEN.into(), fail_mode: FailMode::Ask, auto_allow: false, mcp_untrusted: true, hide_keys: true, history: Default::default(), mcp_ask: "auto".into(), cloud_sync_secs: 60, phone_approvals: true, phone_risky_calls: true, phone_wait_secs: 60, dashboard_wait_secs: 60, update_check: true, auto_update: false, update_url: crate::update::DEFAULT_URL.into() }
+        Config { listen: DEFAULT_LISTEN.into(), fail_mode: FailMode::Ask, auto_allow: false, mcp_untrusted: true, hide_keys: true, history: Default::default(), mcp_ask: "auto".into(), cloud_sync_secs: 60, phone_approvals: true, phone_risky_calls: true, phone_wait_secs: 60, dashboard_wait_secs: 60, update_check: true, auto_update: false, update_url: crate::update::DEFAULT_URL.into(), undo_mb: 500 }
     }
 }
 
