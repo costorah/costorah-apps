@@ -1,0 +1,967 @@
+//! Undo. Reading a command can never foresee everything it does: a compiled program, a test suite or a script from
+//! somewhere else can delete files, and one wrong `>` empties one. So Costorah looks at the project before and after each
+//! command, keeps a copy of what changed, and can put it back, whatever changed it.
+//!
+//! Copies stay on this computer, in the state folder that agents may not touch, for a week and up to a size limit. Files
+//! that hold secrets by their name are never copied; when one is lost, that is said. Folders that tools make again
+//! (`node_modules`, `target`) are left out.
+
+use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
+use std::collections::{BTreeMap, HashMap, HashSet};
+use std::fs;
+use std::io::{Read, Write};
+use std::path::{Component, Path, PathBuf};
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+
+/// More files than this in one project, and only the first ones are looked at.
+const MOST_FILES: usize = 30_000;
+/// A larger file is not copied.
+const LARGEST: u64 = 20 * 1024 * 1024;
+/// How long one look may hold up a tool call. What is not copied by then is copied at the next one.
+const BUDGET: Duration = Duration::from_millis(2500);
+const KEEP: Duration = Duration::from_secs(7 * 86400);
+const MOST_PROJECTS: usize = 6;
+const MOST_RECORDS: usize = 1000;
+
+#[derive(Clone, PartialEq, Eq, Debug, Default, Serialize, Deserialize)]
+pub struct Copy {
+    len: u64,
+    #[serde(default)]
+    mode: u32,
+    /// fingerprint of the content, which is also the name of the copy; empty: not copied
+    #[serde(default)]
+    sha: String,
+    /// where a link points
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    link: Option<String>,
+    /// when and as which file it was seen: only to notice a change
+    #[serde(skip)]
+    stamp: (i128, i128, u64),
+    /// a command made this file while Costorah watched
+    #[serde(skip)]
+    made: bool,
+    /// when, and in which conversation; nobody else touched it since
+    #[serde(skip)]
+    by: Option<(u64, u64)>,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct Record {
+    pub id: u64,
+    pub ts: u64,
+    pub root: String,
+    pub agent: String,
+    pub call: String,
+    /// files that are gone, and files with another content than before: as they were
+    pub lost: BTreeMap<String, Copy>,
+    pub changed: BTreeMap<String, Copy>,
+    #[serde(default)]
+    pub undone: bool,
+    /// files of the person are gone or ruined (not only edited, and not only what an agent had made): dropped last
+    #[serde(default)]
+    pub heavy: bool,
+}
+
+/// The folders of `.git/objects`, with their time of change and their files: what is in them never changes, it only
+/// comes and goes, so an unchanged folder needs no look.
+type Objects = HashMap<String, (i128, Arc<Vec<(String, Copy)>>)>;
+
+#[derive(Default)]
+struct Project {
+    files: HashMap<String, Copy>,
+    objects: Objects,
+    seen: bool,
+    used: u64,
+    /// when the last look ended and how long it took
+    looked: Option<(Instant, Duration)>,
+    /// the last command that was let through, for a change noticed only later
+    last: (String, String),
+    /// a call that went ahead and has not come back: whose it was. Some agents say nothing about a command that failed.
+    open: Option<(u64, Instant)>,
+}
+
+#[derive(Default)]
+struct State {
+    projects: HashMap<PathBuf, Project>,
+    /// which project a folder belonged to: a command may delete the folder, or the `.git` that says so
+    of: HashMap<String, PathBuf>,
+    next: u64,
+    /// files outside the project that a call names: the call, when, and the files as they were
+    outside: Vec<Named>,
+    /// what was read of such a file, so that it is not read again
+    known: HashMap<PathBuf, Copy>,
+    /// such files that a conversation made itself
+    made: HashMap<PathBuf, Copy>,
+}
+
+struct Named {
+    root: PathBuf,
+    call: String,
+    at: Instant,
+    files: Vec<(String, Copy)>,
+}
+
+pub struct Copies {
+    dir: PathBuf,
+    most: u64,
+    state: Mutex<State>,
+}
+
+/// What a command did to the project.
+#[derive(Debug, Default, Clone)]
+pub struct Effect {
+    pub id: u64,
+    /// gone, and not only moved somewhere else in the project
+    pub lost: Vec<String>,
+    #[cfg_attr(not(test), allow(dead_code))]
+    pub changed: usize,
+    /// lost files without a copy
+    pub no_copy: Vec<String>,
+    /// text files that are empty now, or hold something that is no text any more (encrypted)
+    pub ruined: Vec<String>,
+    /// one of them is outside the project and was there for more than an hour
+    pub away: bool,
+}
+
+fn unix(t: SystemTime) -> i128 {
+    t.duration_since(UNIX_EPOCH).map(|d| d.as_nanos() as i128).unwrap_or(0)
+}
+
+#[cfg(unix)]
+fn stamp(m: &fs::Metadata) -> ((i128, i128, u64), u32) {
+    use std::os::unix::fs::MetadataExt;
+    ((i128::from(m.mtime()) * 1_000_000_000 + i128::from(m.mtime_nsec()), i128::from(m.ctime()) * 1_000_000_000 + i128::from(m.ctime_nsec()), m.ino()), m.mode() & 0o7777)
+}
+#[cfg(not(unix))]
+fn stamp(m: &fs::Metadata) -> ((i128, i128, u64), u32) {
+    ((m.modified().map(unix).unwrap_or(0), m.created().map(unix).unwrap_or(0), 0), 0)
+}
+
+/// A folder that is there and is no project.
+fn bare(root: &Path) -> bool {
+    root.is_dir() && root.to_str().is_some_and(|r| root_of(r).is_none())
+}
+
+/// The project a call works in: the nearest folder with `.git`, or the folder itself. Not a home folder or a whole disk.
+pub fn root_of(cwd: &str) -> Option<PathBuf> {
+    let cwd = Path::new(cwd);
+    if !cwd.is_absolute() || !cwd.is_dir() {
+        return None;
+    }
+    let home = crate::state::home();
+    let real = |p: &Path| crate::state::plain_path(p.canonicalize().unwrap_or_else(|_| p.to_path_buf()));
+    let cwd = real(cwd);
+    let root = cwd.ancestors().take_while(|a| *a != real(&home)).find(|a| a.join(".git").exists()).unwrap_or(&cwd).to_path_buf();
+    let depth = root.components().filter(|c| matches!(c, Component::Normal(_))).count();
+    (depth >= 2 || depth == 1 && root.join(".git").exists()).then_some(root).filter(|r| !real(&home).starts_with(r))
+}
+
+impl Copies {
+    pub fn open(state_dir: &Path, most_mb: u64) -> Copies {
+        let dir = state_dir.join("copies");
+        let c = Copies { dir, most: most_mb.saturating_mul(1024 * 1024), state: Mutex::new(State::default()) };
+        if c.on() {
+            c.state.lock().unwrap_or_else(std::sync::PoisonError::into_inner).next = c.records().iter().map(|r| r.id + 1).max().unwrap_or(1).max(1);
+            c.tidy(&HashSet::new());
+        }
+        c
+    }
+
+    pub fn on(&self) -> bool {
+        self.most > 0
+    }
+
+    fn object(&self, sha: &str) -> PathBuf {
+        // (a file without a copy has no fingerprint)
+        let (a, b) = sha.split_at_checked(2).unwrap_or(("none", "none"));
+        self.dir.join("objects").join(a).join(b)
+    }
+
+    /// Copy a file under the fingerprint of its content.
+    fn keep(&self, from: &Path, never_changes: bool) -> std::io::Result<String> {
+        let mut h = Sha256::new();
+        let mut f = fs::File::open(from)?;
+        let tmp = self.dir.join(format!("new-{}", std::process::id()));
+        let mut data = Vec::new();
+        Read::by_ref(&mut f).take(LARGEST + 1).read_to_end(&mut data)?;
+        if data.len() as u64 > LARGEST {
+            return Ok(String::new());
+        }
+        h.update(&data);
+        let sha = aineb_core::canary::hex(&h.finalize());
+        let to = self.object(&sha);
+        if to.exists() {
+            return Ok(sha);
+        }
+        crate::state::ensure_dir(to.parent().unwrap())?;
+        // git's own objects never change, so a second name for the same file is enough and takes no space
+        if never_changes && fs::hard_link(from, &to).is_ok() {
+            return Ok(sha);
+        }
+        let mut o = fs::OpenOptions::new();
+        o.write(true).create(true).truncate(true);
+        #[cfg(unix)]
+        std::os::unix::fs::OpenOptionsExt::mode(&mut o, 0o600);
+        o.open(&tmp)?.write_all(&data)?;
+        fs::rename(&tmp, &to)?;
+        Ok(sha)
+    }
+
+    /// One file as it is now, with a copy of its content. None: it is not there.
+    fn copy_of(&self, f: &Path, had: Option<&Copy>) -> Option<Copy> {
+        let m = fs::symlink_metadata(f).ok()?;
+        if !m.is_file() {
+            return Some(Copy { link: Some(fs::read_link(f).map(|l| l.to_string_lossy().into_owned()).unwrap_or_default()), ..Copy::default() });
+        }
+        let (stamp, mode) = stamp(&m);
+        let mut c = Copy { len: m.len(), mode, sha: String::new(), link: None, stamp, made: false, by: None };
+        c.sha = match had {
+            Some(h) if h.len == c.len && h.stamp == stamp && !h.sha.is_empty() && self.object(&h.sha).exists() => h.sha.clone(),
+            _ if c.len <= LARGEST => self.keep(f, false).unwrap_or_default(),
+            _ => String::new(),
+        };
+        Some(c)
+    }
+
+    /// All files of the project as they are now. The content of new and changed ones is copied while there is time.
+    fn look(&self, root: &Path, old: &Project, until: Instant) -> (HashMap<String, Copy>, Objects, bool) {
+        let mut files = HashMap::with_capacity(old.files.len());
+        let mut todo = vec![(root.to_path_buf(), String::new())];
+        let mut whole = true;
+        let state = self.dir.parent().unwrap_or(&self.dir);
+        while let Some((dir, rel)) = todo.pop() {
+            if files.len() >= MOST_FILES {
+                whole = false;
+                break;
+            }
+            let Ok(list) = fs::read_dir(&dir) else { continue };
+            for e in list.flatten() {
+                let Ok(name) = e.file_name().into_string() else { continue };
+                let path = if rel.is_empty() { name.clone() } else { format!("{rel}/{name}") };
+                let Ok(kind) = e.file_type() else { continue };
+                if kind.is_dir() {
+                    let skip = crate::policy::made_by_tools(&name) && !path.starts_with(".git/") || matches!(path.as_str(), ".git/lfs" | ".git/objects") || e.path() == state;
+                    if !skip {
+                        todo.push((e.path(), path));
+                    }
+                    continue;
+                }
+                if path.ends_with(".lock") && path.starts_with(".git/") {
+                    continue;
+                }
+                let Ok(m) = e.metadata() else { continue };
+                if kind.is_symlink() {
+                    let link = fs::read_link(e.path()).ok().map(|l| l.to_string_lossy().into_owned());
+                    files.insert(path, Copy { link, ..Copy::default() });
+                    continue;
+                }
+                if !kind.is_file() {
+                    continue;
+                }
+                let (stamp, mode) = stamp(&m);
+                let mut c = Copy { len: m.len(), mode, sha: String::new(), link: None, stamp, made: false, by: None };
+                match old.files.get(&path) {
+                    Some(o) if o.len == c.len && o.stamp == c.stamp && !o.sha.is_empty() => c.sha.clone_from(&o.sha),
+                    _ if c.len <= LARGEST && !crate::policy::is_secret_path(&format!("/{path}")) => {
+                        if Instant::now() < until {
+                            c.sha = self.keep(&e.path(), false).unwrap_or_default();
+                        } else {
+                            whole = false;
+                        }
+                    }
+                    _ => {}
+                }
+                files.insert(path, c);
+            }
+        }
+        (files, self.git_objects(root, &old.objects, until), whole)
+    }
+
+    /// The same for git's store. A folder is taken in whole, or not at all when there is no time left.
+    fn git_objects(&self, root: &Path, old: &Objects, until: Instant) -> Objects {
+        let mut now = Objects::new();
+        for d in fs::read_dir(root.join(".git/objects")).into_iter().flatten().flatten().filter(|d| d.file_type().is_ok_and(|t| t.is_dir())) {
+            let name = d.file_name().to_string_lossy().into_owned();
+            let changed = fs::symlink_metadata(d.path()).map(|m| stamp(&m).0 .0).unwrap_or(0);
+            if let Some(o) = old.get(&name).filter(|o| o.0 == changed) {
+                now.insert(name, o.clone());
+                continue;
+            }
+            if Instant::now() >= until {
+                continue;
+            }
+            let had: HashMap<&str, &Copy> = old.get(&name).map(|o| o.1.iter().map(|(n, c)| (n.as_str(), c)).collect()).unwrap_or_default();
+            let list = fs::read_dir(d.path()).into_iter().flatten().flatten().filter(|f| f.file_type().is_ok_and(|t| t.is_file())).filter_map(|f| {
+                let n = f.file_name().into_string().ok()?;
+                if let Some(c) = had.get(n.as_str()) {
+                    return Some((n, (*c).clone()));
+                }
+                let (stamp, mode) = stamp(&f.metadata().ok()?);
+                let sha = self.keep(&f.path(), true).unwrap_or_default();
+                Some((n, Copy { len: 0, mode, sha, link: None, stamp, made: false, by: None }))
+            }).collect();
+            now.insert(name, (changed, Arc::new(list)));
+        }
+        now
+    }
+
+    /// Look at the project and write down what is gone or changed since the last look. `cause`: agent and command.
+    fn compare(&self, root: &Path, cause: Option<(&str, &str)>, who: u64, named: Vec<(String, Copy)>, moved: &HashSet<String>) -> Option<Effect> {
+        let mut st = self.state.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        crate::state::ensure_dir(&self.dir).ok()?;
+        let st = &mut *st;
+        if !st.projects.contains_key(root) && st.projects.len() >= MOST_PROJECTS {
+            if let Some(p) = st.projects.iter().min_by_key(|(_, p)| p.used).map(|(k, _)| k.clone()) {
+                st.projects.remove(&p);
+            }
+        }
+        let p = st.projects.entry(root.to_path_buf()).or_default();
+        p.used = crate::service::now();
+        let start = Instant::now();
+        // a large project that was looked at a moment ago, after the call before this one
+        if cause.is_none() && p.files.len() > 2000 && p.looked.is_some_and(|(at, took)| took > Duration::from_millis(30) && at.elapsed() < Duration::from_secs(1)) {
+            return None;
+        }
+        // a home folder is no project: there only the files that a call names are copied
+        let (files, objects, whole) = if bare(root) { (HashMap::new(), Objects::new(), true) } else { self.look(root, p, start + BUDGET) };
+        p.looked = Some((Instant::now(), start.elapsed()));
+        let mut old = std::mem::replace(&mut p.files, files);
+        let store = std::mem::replace(&mut p.objects, objects);
+        // git tidies its store itself; only when the repository is gone does its store count as lost
+        if old.contains_key(".git/HEAD") && !(p.files.contains_key(".git/HEAD") && root.join(".git/objects").is_dir()) {
+            for (d, (_, list)) in &store {
+                old.extend(list.iter().map(|(n, c)| (format!(".git/objects/{d}/{n}"), c.clone())));
+            }
+        }
+        let first = !std::mem::replace(&mut p.seen, true);
+        let failed = p.open.take().filter(|o| cause.is_none() && o.1.elapsed() < Duration::from_secs(300)).map(|o| o.0);
+        let (did, who) = (cause.is_some() || failed.is_some(), if who == 0 { failed.unwrap_or(0) } else { who });
+        // what was moved is as old as before
+        let gone: HashSet<&str> = if first || who == 0 { HashSet::new() } else { old.iter().filter(|(k, c)| !c.sha.is_empty() && !p.files.contains_key(*k)).map(|(_, c)| c.sha.as_str()).collect() };
+        for (k, c) in p.files.iter_mut() {
+            c.made = !first && old.get(k).map_or(cause.is_some(), |o| o.made);
+            c.by = match old.get(k) {
+                _ if first || who == 0 && did || c.sha.is_empty() => None,
+                Some(o) if o.sha == c.sha => o.by,
+                // changed: by the same conversation, or by somebody else
+                Some(o) => o.by.filter(|b| did && b.1 == who),
+                None => (did && !gone.contains(c.sha.as_str())).then(|| (crate::service::now(), who)),
+            };
+        }
+        let mut there: HashMap<String, Copy> = HashMap::new();
+        let mut outside = (vec![], vec![]);
+        for (k, o) in named {
+            match self.copy_of(Path::new(&k), None) {
+                None => outside.0.push((k, o)),
+                Some(n) if n.link.is_some() || n.len != o.len || !o.sha.is_empty() && n.sha != o.sha => {
+                    there.insert(k.clone(), n);
+                    outside.1.push((k, o));
+                }
+                _ => {}
+            }
+        }
+        let (agent, call) = cause.map(|(a, c)| (a.to_string(), c.to_string())).unwrap_or_else(|| p.last.clone());
+        if first {
+            return None;
+        }
+        let (mut lost, mut changed) = (BTreeMap::new(), BTreeMap::new());
+        for (k, o) in old {
+            match p.files.get(&k) {
+                // (a look that was cut short did not see everything)
+                None if whole && !k.starts_with(".git/objects/") || fs::symlink_metadata(root.join(&k)).is_err() => {
+                    lost.insert(k, o);
+                }
+                Some(n) if n.link != o.link || n.len != o.len || !o.sha.is_empty() && !n.sha.is_empty() && n.sha != o.sha => {
+                    changed.insert(k, o);
+                }
+                _ => {}
+            }
+        }
+        // git writes its own notes all the time, and moves its objects into packs
+        let git_noise = |k: &str| k.starts_with(".git/") && !k.starts_with(".git/objects/") && p.files.contains_key(".git/HEAD");
+        changed.retain(|k, _| !git_noise(k));
+        lost.retain(|k, _| !git_noise(k));
+        lost.extend(outside.0);
+        changed.extend(outside.1);
+        if lost.is_empty() && changed.is_empty() {
+            return None;
+        }
+        // a file with the same content that is new: it was moved
+        let now_there: HashSet<&str> = if lost.is_empty() { HashSet::new() } else { p.files.values().filter(|c| !c.sha.is_empty()).map(|c| c.sha.as_str()).collect() };
+        let really: Vec<String> = lost.iter().filter(|(_, c)| c.sha.is_empty() || c.len == 0 || !now_there.contains(c.sha.as_str()) && !moved.contains(&c.sha)).map(|(k, _)| k.clone()).collect();
+        let no_copy = really.iter().filter(|k| lost[*k].sha.is_empty() && lost[*k].link.is_none()).cloned().collect();
+        let really_all = really;
+        let text = |sha: &str| fs::File::open(self.object(sha)).ok().map(|f| {
+            let mut b = Vec::new();
+            let _ = f.take(4096).read_to_end(&mut b);
+            !b.contains(&0) && std::str::from_utf8(&b).map(|_| true).unwrap_or_else(|e| e.error_len().is_none())
+        });
+        let ruined = changed.iter().take(200).filter(|(k, o)| {
+            o.len > 0 && !o.sha.is_empty() && p.files.get(*k).or_else(|| there.get(*k)).is_some_and(|n| n.link.is_none() && (n.len == 0 || !n.sha.is_empty() && text(&n.sha) == Some(false) && text(&o.sha) == Some(true)))
+        }).map(|(k, _)| k.clone()).collect();
+        // programs that a command built are nobody's work
+        let really: Vec<String> = really_all.into_iter().filter(|k| !(lost[k].made && text(&lost[k].sha) == Some(false))).collect();
+        let id = st.next;
+        st.next += 1;
+        let old = |c: &Copy| c.stamp.0 + 3_600_000_000_000 < unix(SystemTime::now());
+        let ruined: Vec<String> = ruined;
+        let away = really.iter().filter_map(|k| lost.get(k).map(|c| (k, c))).chain(ruined.iter().filter_map(|k| changed.get(k).map(|c| (k, c)))).any(|(k, c)| Path::new(k).is_absolute() && old(c));
+        let heavy = away || !ruined.is_empty() || really.iter().any(|k| lost.get(k).is_some_and(|c| !c.made));
+        let e = Effect { id, changed: changed.len(), lost: really, no_copy, ruined, away };
+        let r = Record { id, ts: crate::service::now(), root: root.to_string_lossy().into_owned(), agent, call, lost, changed, undone: false, heavy };
+        let _ = self.write(&r);
+        if id % 20 == 0 {
+            let used = st.projects.values().flat_map(|p| p.files.values().chain(p.objects.values().flat_map(|o| o.1.iter().map(|x| &x.1)))).map(|c| c.sha.clone()).collect();
+            self.tidy(&used);
+        }
+        Some(e)
+    }
+
+    /// The project a folder belonged to at the last look, when that cannot be seen any more.
+    fn was(&self, cwd: &str) -> Option<PathBuf> {
+        let st = self.state.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let r = st.of.get(cwd)?;
+        let p = st.projects.get(r)?;
+        (p.files.contains_key(".git/HEAD") && !r.join(".git").exists() || !Path::new(cwd).is_dir()).then(|| r.clone())
+    }
+
+    /// Before a command: copy what is new. Returns what changed since the last look, which no command said it did.
+    /// `named` gives the files outside the project (or of a folder that is none) that the call names.
+    pub fn before(&self, cwd: &str, agent: &str, call: &str, who: u64, named: impl FnOnce(Option<&Path>, &Path) -> Vec<PathBuf>) -> Option<Effect> {
+        if !self.on() {
+            return None;
+        }
+        let project = self.was(cwd).or_else(|| root_of(cwd));
+        let files = named(project.as_deref(), self.dir.parent().unwrap_or(&self.dir));
+        if project.is_none() && files.is_empty() {
+            return None;
+        }
+        let root = project.unwrap_or_else(|| PathBuf::from(cwd));
+        if !files.is_empty() {
+            crate::state::ensure_dir(&self.dir).ok()?;
+            let (start, mut left) = (Instant::now(), 60 * 1024 * 1024);
+            let mut st = self.state.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+            let mut l = vec![];
+            for f in files {
+                if start.elapsed() > Duration::from_millis(1500) {
+                    break;
+                }
+                let had = st.known.get(&f).cloned();
+                if let Some(c) = self.copy_of(&f, had.as_ref()).filter(|c| c.link.is_none() && c.len <= left) {
+                    left -= c.len;
+                    if st.known.len() > 5000 {
+                        st.known.clear();
+                    }
+                    st.known.insert(f.clone(), c.clone());
+                    l.push((f.to_string_lossy().replace('\\', "/"), c));
+                }
+            }
+            // a call that was never heard of again
+            st.outside.retain(|n| n.at.elapsed() < Duration::from_secs(3600));
+            if st.outside.len() > 200 {
+                st.outside.remove(0);
+            }
+            st.outside.push(Named { root: root.clone(), call: call.to_string(), at: Instant::now(), files: l });
+        }
+        let e = self.compare(&root, None, 0, vec![], &HashSet::new());
+        let mut st = self.state.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        if let Some(p) = st.projects.get_mut(&root) {
+            p.last = (agent.to_string(), call.to_string());
+            p.open = (who != 0).then(|| (who, Instant::now()));
+        }
+        if st.of.len() > 1000 {
+            st.of.clear();
+        }
+        st.of.insert(cwd.to_string(), root);
+        e
+    }
+
+    /// After a command: what did it do?
+    pub fn after(&self, cwd: &str, agent: &str, call: &str, who: u64, named: impl FnOnce(Option<&Path>, &Path) -> Vec<PathBuf>) -> Option<Effect> {
+        if !self.on() {
+            return None;
+        }
+        let project = self.was(cwd).or_else(|| root_of(cwd));
+        let now = named(project.as_deref(), self.dir.parent().unwrap_or(&self.dir));
+        let root = project.unwrap_or_else(|| PathBuf::from(cwd));
+        // without a look before it there is nothing to compare with
+        let had = {
+            let mut st = self.state.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+            if now.is_empty() {
+                st.projects.get(&root).filter(|p| p.seen)?;
+            }
+            st.outside.iter().position(|n| n.call == call && n.root == root).map(|i| st.outside.remove(i).files).unwrap_or_default()
+        };
+        let there = if now.is_empty() { HashSet::new() } else { self.made_outside(&had, now, who) };
+        self.state.lock().unwrap_or_else(std::sync::PoisonError::into_inner).projects.get(&root).filter(|p| p.seen)?;
+        self.compare(&root, Some((agent, call)), who, had, &there)
+    }
+
+    /// Is one of these files the exact copy of a paper of the person that a command named before (`cp ~/Documents/a.pdf x.pdf`)?
+    pub fn copy_of_a_paper(&self, files: &[String]) -> Option<(String, PathBuf)> {
+        let mut themselves = HashSet::new();
+        let papers: HashMap<String, PathBuf> = {
+            let st = self.state.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+            st.known.iter().filter(|(p, c)| c.len > 0 && c.by.is_none() && !c.sha.is_empty() && crate::papers::private(p, true)).map(|(p, c)| {
+                themselves.insert(p.clone());
+                (c.sha.clone(), p.clone())
+            }).collect()
+        };
+        if papers.is_empty() {
+            return None;
+        }
+        // (a paper itself is `papers::sent`'s matter)
+        files.iter().filter(|f| !themselves.contains(Path::new(f.as_str()))).take(20).find_map(|f| {
+            let m = fs::metadata(f).ok().filter(|m| m.is_file() && m.len() <= LARGEST)?;
+            let sha = aineb_core::canary::hex(&Sha256::digest(fs::read(f).ok().filter(|b| b.len() as u64 == m.len())?));
+            papers.get(&sha).filter(|p| **p != Path::new(f)).map(|p| (f.clone(), p.clone()))
+        })
+    }
+
+    /// Which files outside the project are new since the call began: those are this conversation's own. Gives their content.
+    fn made_outside(&self, had: &[(String, Copy)], now: Vec<PathBuf>, who: u64) -> HashSet<String> {
+        const MANY: usize = 190;
+        let key = |f: &Path| f.to_string_lossy().replace('\\', "/");
+        let before: HashMap<&str, &Copy> = had.iter().map(|(k, c)| (k.as_str(), c)).collect();
+        let gone: HashSet<&str> = had.iter().filter(|(k, c)| !c.sha.is_empty() && !Path::new(k).exists()).map(|(_, c)| c.sha.as_str()).collect();
+        let mut there = HashSet::new();
+        let mut st = self.state.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        if st.made.len() > 20_000 {
+            st.made.clear();
+        }
+        for f in now {
+            let known = st.known.get(&f).cloned();
+            let Some(mut c) = self.copy_of(&f, known.as_ref()).filter(|c| c.link.is_none()) else { continue };
+            there.insert(c.sha.clone());
+            let own = match before.get(key(&f).as_str()) {
+                // changed by the conversation that made it
+                Some(o) => st.made.get(&f).is_some_and(|m| m.stamp == o.stamp && m.by.is_some_and(|b| b.1 == who)),
+                None => had.len() < MANY && !c.sha.is_empty() && !gone.contains(c.sha.as_str()),
+            };
+            c.by = own.then(|| (crate::service::now(), who));
+            if own {
+                st.made.insert(f.clone(), c.clone());
+            } else {
+                st.made.remove(&f);
+            }
+            st.known.insert(f, c);
+        }
+        there
+    }
+
+    /// Look again when a command of this conversation went ahead and nothing was heard of its end: what it did is its own.
+    pub fn catch_up(&self, cwd: &str, who: u64) -> Option<Effect> {
+        let root = root_of(cwd).filter(|_| self.on())?;
+        let open = self.state.lock().unwrap_or_else(std::sync::PoisonError::into_inner).projects.get(&root).is_some_and(|p| p.open.is_some_and(|o| o.0 == who));
+        open.then(|| self.compare(&root, None, 0, vec![], &HashSet::new())).flatten()
+    }
+
+    /// May this conversation throw this away without a question? Yes for what is not there yet, and for a file or folder of the
+    /// project that it made itself in the last half hour, that nobody touched since and that has a copy.
+    pub fn own(&self, cwd: &str, path: &str, who: u64) -> bool {
+        const YOUNG: u64 = 1800;
+        if !self.on() || who == 0 {
+            return false;
+        }
+        let root = root_of(cwd);
+        // (short names on Windows, a link on the way)
+        let real = Path::new(path).parent().and_then(|d| d.canonicalize().ok()).zip(Path::new(path).file_name()).map(|(d, n)| crate::state::plain_path(d).join(n));
+        let path = real.as_deref().unwrap_or(Path::new(path));
+        let plain = |r: &Path| r.components().next().is_some() && r.components().all(|c| matches!(c, Component::Normal(_)));
+        let inside = root.as_ref().and_then(|r| path.strip_prefix(r).ok()).filter(|r| plain(r));
+        let home = crate::state::home();
+        let home = home.canonicalize().map(crate::state::plain_path).unwrap_or(home);
+        if inside.is_none() && !path.strip_prefix(&home).is_ok_and(plain) || inside.is_some_and(|r| r.starts_with(".git")) {
+            return false;
+        }
+        let Ok(top) = fs::symlink_metadata(path) else { return inside.is_some() };
+        let st = self.state.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let p = match (&root, inside) {
+            (Some(r), Some(_)) => match st.projects.get(r).filter(|p| p.seen) {
+                Some(p) => Some((r, p)),
+                None => return false,
+            },
+            _ => None,
+        };
+        let now = crate::service::now();
+        let mine = |f: &Path, m: &fs::Metadata| {
+            let c = match p {
+                Some((r, p)) => p.files.get(&f.strip_prefix(r).map(|r| r.to_string_lossy().replace('\\', "/")).unwrap_or_default()),
+                None => st.made.get(f),
+            };
+            c.is_some_and(|c| c.by.is_some_and(|(at, w)| w == who && at + YOUNG > now) && c.stamp == stamp(m).0 && c.len == m.len())
+        };
+        if !top.is_dir() {
+            return top.is_file() && mine(path, &top);
+        }
+        let (mut todo, mut n) = (vec![path.to_path_buf()], 0);
+        while let Some(d) = todo.pop() {
+            let Ok(l) = fs::read_dir(&d) else { return false };
+            for e in l {
+                n += 1;
+                let Ok((e, m)) = e.and_then(|e| e.metadata().map(|m| (e, m))) else { return false };
+                if n > 3000 || m.file_type().is_symlink() {
+                    return false;
+                }
+                if m.is_dir() {
+                    if !crate::policy::made_by_tools(&e.file_name().to_string_lossy()) {
+                        todo.push(e.path());
+                    }
+                } else if !mine(&e.path(), &m) {
+                    return false;
+                }
+            }
+        }
+        true
+    }
+
+    fn write(&self, r: &Record) -> std::io::Result<()> {
+        let d = self.dir.join("records");
+        crate::state::ensure_dir(&d)?;
+        crate::state::write_private(&d.join(format!("{}.json", r.id)), &serde_json::to_vec(r)?)
+    }
+
+    /// What can be undone, oldest first.
+    pub fn records(&self) -> Vec<Record> {
+        let mut v: Vec<Record> = fs::read_dir(self.dir.join("records")).into_iter().flatten().flatten().filter(|e| e.path().extension().is_some_and(|x| x == "json")).filter_map(|e| serde_json::from_slice(&fs::read(e.path()).ok()?).ok()).collect();
+        v.sort_by_key(|r| r.id);
+        v
+    }
+
+    /// Put the files of one record back as they were. What stands there now is copied first, so an undo can be undone.
+    /// Returns the files put back, and those that were not, with why.
+    pub fn undo(&self, id: u64) -> Result<(Vec<String>, Vec<(String, String)>), String> {
+        let mut r = self.records().into_iter().find(|r| r.id == id).ok_or_else(|| format!("there is no {id}; `aineb-agent undo` lists them"))?;
+        let root = PathBuf::from(&r.root);
+        if !root.is_dir() {
+            fs::create_dir_all(&root).map_err(|e| format!("{}: {e}", root.display()))?;
+        }
+        if let Some(p) = self.state.lock().unwrap_or_else(std::sync::PoisonError::into_inner).projects.get_mut(&root) {
+            p.looked = None;
+        }
+        self.compare(&root, None, 0, vec![], &HashSet::new());
+        let (mut back, mut not) = (vec![], vec![]);
+        for (k, c) in r.lost.iter().chain(&r.changed) {
+            match self.put_back(&root, k, c) {
+                Ok(()) => back.push(k.clone()),
+                Err(e) => not.push((k.clone(), e)),
+            }
+        }
+        self.compare(&root, Some(("you", &format!("undo {id}"))), 0, vec![], &HashSet::new());
+        r.undone = true;
+        let _ = self.write(&r);
+        Ok((back, not))
+    }
+
+    fn put_back(&self, root: &Path, rel: &str, c: &Copy) -> Result<(), String> {
+        let say = |e: std::io::Error| e.to_string();
+        // a file outside the project is written down with its whole path
+        let (root, rel) = match Path::new(rel).is_absolute() {
+            true => {
+                let top = Path::new(rel).ancestors().last().unwrap_or(root);
+                (top, Path::new(rel).strip_prefix(top).ok().and_then(|r| r.to_str()).unwrap_or(""))
+            }
+            false => (root, rel),
+        };
+        let parts: Vec<_> = Path::new(rel).components().collect();
+        if parts.is_empty() || !parts.iter().all(|p| matches!(p, Component::Normal(_))) {
+            return Err("not a path inside the project".into());
+        }
+        // a folder on the way that is a link now would lead somewhere else
+        let mut dir = root.to_path_buf();
+        for p in &parts[..parts.len() - 1] {
+            dir.push(p);
+            match fs::symlink_metadata(&dir) {
+                Ok(m) if m.is_dir() => {}
+                Ok(_) => return Err(format!("{} is not a folder any more", dir.display())),
+                Err(_) => fs::create_dir(&dir).map_err(say)?,
+            }
+        }
+        let to = root.join(rel);
+        if fs::symlink_metadata(&to).is_ok_and(|m| m.is_dir()) {
+            return Err("there is a folder with this name now".into());
+        }
+        if let Some(l) = &c.link {
+            let _ = fs::remove_file(&to);
+            #[cfg(unix)]
+            return std::os::unix::fs::symlink(l, &to).map_err(say);
+            #[cfg(not(unix))]
+            return Err(format!("it was a link to {l}"));
+        }
+        if c.sha.len() != 64 || !c.sha.bytes().all(|b| b.is_ascii_hexdigit()) {
+            return Err(if crate::policy::is_secret_path(&format!("/{rel}")) { "Costorah does not copy files with secrets" } else { "there is no copy (too large, or there was no time yet)" }.into());
+        }
+        let data = fs::read(self.object(&c.sha)).map_err(|_| "its copy is gone".to_string())?;
+        if aineb_core::canary::hex(&Sha256::digest(&data)) != c.sha {
+            return Err("its copy is damaged".into());
+        }
+        // written beside it and then renamed: never through a link that stands there now
+        let tmp = to.with_file_name(format!(".costorah-undo-{}", std::process::id()));
+        let _ = fs::remove_file(&tmp);
+        let mut o = fs::OpenOptions::new();
+        o.write(true).create_new(true);
+        o.open(&tmp).and_then(|mut f| f.write_all(&data)).map_err(say)?;
+        #[cfg(unix)]
+        let _ = fs::set_permissions(&tmp, std::os::unix::fs::PermissionsExt::from_mode(c.mode & 0o777));
+        fs::rename(&tmp, &to).map_err(|e| {
+            let _ = fs::remove_file(&tmp);
+            say(e)
+        })
+    }
+
+    /// Drop records older than a week or over the limit, and copies nothing needs any more.
+    fn tidy(&self, used: &HashSet<String>) {
+        let mut rs = self.records();
+        let gone = |r: &Record| fs::remove_file(self.dir.join("records").join(format!("{}.json", r.id)));
+        let oldest = crate::service::now().saturating_sub(KEEP.as_secs());
+        // what goes first when there are too many: edits and an agent's own files, however new, then the rest by age. Else an
+        // agent (or a long day of work) could push the deleted files out with a thousand small changes.
+        let first = |rs: &[Record]| rs.iter().position(|r| !r.heavy).unwrap_or(0);
+        rs.retain(|r| {
+            let keep = r.ts >= oldest;
+            if !keep {
+                let _ = gone(r);
+            }
+            keep
+        });
+        while rs.len() > MOST_RECORDS {
+            let _ = gone(&rs.remove(first(&rs)));
+        }
+        let mut objects: Vec<(String, u64, SystemTime)> = vec![];
+        for d in fs::read_dir(self.dir.join("objects")).into_iter().flatten().flatten() {
+            for f in fs::read_dir(d.path()).into_iter().flatten().flatten() {
+                if let Ok(m) = f.metadata() {
+                    objects.push((format!("{}{}", d.file_name().to_string_lossy(), f.file_name().to_string_lossy()), m.len(), m.modified().unwrap_or(UNIX_EPOCH)));
+                }
+            }
+        }
+        let size: HashMap<&str, u64> = objects.iter().map(|o| (o.0.as_str(), o.1)).collect();
+        // how many records need each copy
+        let mut need: HashMap<String, usize> = HashMap::new();
+        let shas = |r: &Record| -> Vec<String> { r.lost.values().chain(r.changed.values()).map(|c| c.sha.clone()).collect() };
+        rs.iter().flat_map(shas).for_each(|x| *need.entry(x).or_default() += 1);
+        let mut total: u64 = need.keys().filter_map(|x| size.get(x.as_str())).sum();
+        while !rs.is_empty() && total > self.most {
+            let r = rs.remove(first(&rs));
+            let _ = gone(&r);
+            for x in shas(&r) {
+                if let Some(n) = need.get_mut(&x) {
+                    *n -= 1;
+                    if *n == 0 {
+                        total = total.saturating_sub(size.get(x.as_str()).copied().unwrap_or(0));
+                        need.remove(&x);
+                    }
+                }
+            }
+        }
+        for (sha, _, _) in objects.iter().filter(|o| !need.contains_key(&o.0) && !used.contains(&o.0)) {
+            let _ = fs::remove_file(self.object(sha));
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn project() -> (tempfile::TempDir, PathBuf, Copies) {
+        let t = tempfile::tempdir().unwrap();
+        let p = t.path().canonicalize().unwrap().join("work/app");
+        fs::create_dir_all(p.join("src/deep")).unwrap();
+        fs::create_dir_all(p.join("node_modules/x")).unwrap();
+        for (f, c) in [("src/a.rs", "one"), ("src/deep/b.rs", "two"), ("README.md", "read"), (".env", "KEY=x"), ("node_modules/x/i.js", "js")] {
+            fs::write(p.join(f), c).unwrap();
+        }
+        let c = Copies::open(&t.path().join("state"), 100);
+        (t, p, c)
+    }
+    fn text(p: &Path) -> String {
+        fs::read_to_string(p).unwrap_or_else(|e| e.to_string())
+    }
+
+    #[test]
+    fn many_small_changes_do_not_push_out_what_was_deleted() {
+        let t = tempfile::tempdir().unwrap();
+        let c = Copies::open(&t.path().join("state"), 100);
+        fs::create_dir_all(c.dir.join("records")).unwrap();
+        for id in 1..=MOST_RECORDS as u64 + 50 {
+            c.write(&Record { id, ts: crate::service::now(), root: "/w".into(), agent: "a".into(), call: "x".into(), lost: BTreeMap::new(), changed: BTreeMap::new(), undone: false, heavy: id == 1 }).unwrap();
+        }
+        c.tidy(&HashSet::new());
+        let l = c.records();
+        assert_eq!((l.len(), l[0].id, l[1].id), (MOST_RECORDS, 1, 52));
+    }
+
+    #[test]
+    fn a_command_that_failed_made_its_files_too() {
+        let (_d, p, c) = project();
+        let cwd = p.to_str().unwrap();
+        let own = |f: &str, who| c.own(cwd, p.join(f).to_str().unwrap(), who);
+        c.before(cwd, "a", "x", 7, |_, _| vec![]);
+        fs::write(p.join("half.txt"), "made, then it failed").unwrap();
+        // no word about the end of x
+        c.before(cwd, "a", "y", 7, |_, _| vec![]);
+        assert!(own("half.txt", 7) && !own("half.txt", 8));
+        c.after(cwd, "a", "y", 7, |_, _| vec![]);
+        // nothing was running: this is the person's
+        fs::write(p.join("mine.txt"), "of the person").unwrap();
+        c.before(cwd, "a", "z", 7, |_, _| vec![]);
+        assert!(!own("mine.txt", 7));
+    }
+
+    #[test]
+    fn a_large_file_that_a_command_made_and_another_deletes_is_no_fault() {
+        let (_d, p, c) = project();
+        let cwd = p.to_str().unwrap();
+        c.before(cwd, "a", "x", 0, |_, _| vec![]);
+        fs::write(p.join("big.bin"), vec![b'x'; LARGEST as usize + 1]).unwrap();
+        c.after(cwd, "a", "x", 7, |_, _| vec![]);
+        fs::remove_file(p.join("big.bin")).unwrap();
+        let e = c.after(cwd, "a", "y", 7, |_, _| vec![]).unwrap();
+        assert_eq!(e.lost, ["big.bin"]);
+    }
+
+    #[test]
+    fn what_a_conversation_made_itself_is_its_own() {
+        let (_d, p, c) = project();
+        let cwd = p.to_str().unwrap();
+        let own = |f: &str, who| c.own(cwd, p.join(f).to_str().unwrap(), who);
+        fs::create_dir_all(p.join("old")).unwrap();
+        fs::write(p.join("old/a.txt"), "work of the person").unwrap();
+        c.before(cwd, "a", "x", 0, |_, _| vec![]);
+        assert!(own("not-there", 7), "nothing is there to lose");
+        assert!(!own("old", 7) && !own("old/a.txt", 7) && !c.own(cwd, "/tmp/not-there", 7) && !c.own(cwd, cwd, 7));
+        fs::create_dir_all(p.join("check/sub")).unwrap();
+        fs::write(p.join("check/sub/b.txt"), "copy").unwrap();
+        c.after(cwd, "a", "x", 7, |_, _| vec![]);
+        assert!(own("check", 7) && own("check/sub/b.txt", 7));
+        assert!(!own("check", 8), "another conversation");
+        // the person works on it
+        std::thread::sleep(Duration::from_millis(20));
+        fs::write(p.join("check/sub/b.txt"), "changed by hand").unwrap();
+        assert!(!own("check", 7));
+        c.before(cwd, "a", "y", 0, |_, _| vec![]);
+        assert!(!own("check", 7));
+        c.after(cwd, "a", "y", 7, |_, _| vec![]);
+        assert!(!own("check", 7));
+        // moved is not made
+        c.before(cwd, "a", "z", 0, |_, _| vec![]);
+        fs::rename(p.join("old"), p.join("new")).unwrap();
+        c.after(cwd, "a", "z", 7, |_, _| vec![]);
+        assert!(!own("new", 7));
+    }
+
+    #[test]
+    fn whatever_a_program_deletes_or_empties_comes_back() {
+        let (_t, p, c) = project();
+        let cwd = p.join("src").to_string_lossy().into_owned();
+        assert!(c.before(&cwd, "codex", "make test", 0, |_, _| vec![]).is_none(), "nothing to compare with yet");
+        // (no .git: the project is the folder itself)
+        let cwd = p.to_string_lossy().into_owned();
+        c.before(&cwd, "codex", "make test", 0, |_, _| vec![]);
+        fs::remove_dir_all(p.join("src")).unwrap();
+        fs::remove_dir_all(p.join("node_modules")).unwrap();
+        fs::write(p.join("README.md"), "").unwrap();
+        let e = c.after(&cwd, "codex", "make test", 7, |_, _| vec![]).unwrap();
+        assert_eq!((e.lost, e.changed), (vec!["src/a.rs".to_string(), "src/deep/b.rs".into()], 1), "node_modules can be made again");
+        let (back, not) = c.undo(e.id).unwrap();
+        assert_eq!((back.len(), not.len()), (3, 0));
+        assert_eq!((text(&p.join("src/a.rs")), text(&p.join("src/deep/b.rs")), text(&p.join("README.md"))), ("one".into(), "two".into(), "read".into()));
+        // and the undo itself can be undone
+        let last = c.records().pop().unwrap();
+        assert_eq!((last.agent.as_str(), last.changed.len()), ("you", 1));
+        c.undo(last.id).unwrap();
+        assert_eq!(text(&p.join("README.md")), "");
+    }
+
+    #[test]
+    fn the_secret_is_not_copied_and_that_is_said() {
+        let (t, p, c) = project();
+        let cwd = p.to_string_lossy().into_owned();
+        c.before(&cwd, "codex", "x", 0, |_, _| vec![]);
+        fs::remove_file(p.join(".env")).unwrap();
+        let e = c.after(&cwd, "codex", "x", 7, |_, _| vec![]).unwrap();
+        assert_eq!(e.no_copy, [".env"]);
+        assert!(c.undo(e.id).unwrap().1[0].1.contains("secrets"));
+        let mut all = vec![t.path().join("state")];
+        while let Some(d) = all.pop() {
+            for f in fs::read_dir(d).unwrap().flatten() {
+                if f.path().is_dir() { all.push(f.path()) } else { assert!(!text(&f.path()).contains("KEY=x")) }
+            }
+        }
+    }
+
+    #[test]
+    fn a_moved_file_is_not_lost_and_a_whole_git_folder_comes_back() {
+        let (_t, p, c) = project();
+        for (f, x) in [(".git/HEAD", "ref: refs/heads/main"), (".git/refs/heads/main", "abc"), (".git/objects/ab/cdef", "blob"), (".git/config", "[core]")] {
+            fs::create_dir_all(p.join(f).parent().unwrap()).unwrap();
+            fs::write(p.join(f), x).unwrap();
+        }
+        let cwd = p.join("src").to_string_lossy().into_owned();
+        c.before(&cwd, "codex", "mv", 0, |_, _| vec![]);
+        fs::rename(p.join("src/a.rs"), p.join("src/c.rs")).unwrap();
+        fs::write(p.join(".git/index"), "changes all the time").unwrap();
+        let e = c.after(&cwd, "codex", "mv", 7, |_, _| vec![]).unwrap();
+        assert!(e.lost.is_empty() && e.changed == 0, "{e:?}");
+        fs::remove_dir_all(p.join(".git")).unwrap();
+        // the project is still known although its .git is gone
+        let e = c.after(&cwd, "codex", "x", 7, |_, _| vec![]).unwrap();
+        assert_eq!(e.lost.len(), 5);
+        assert!(c.undo(e.id).unwrap().1.is_empty());
+        assert_eq!(text(&p.join(".git/objects/ab/cdef")), "blob");
+    }
+
+    #[test]
+    fn a_whole_project_folder_comes_back_and_encrypted_files_are_noticed() {
+        let (_t, p, c) = project();
+        let cwd = p.to_string_lossy().into_owned();
+        c.before(&cwd, "codex", "x", 0, |_, _| vec![]);
+        fs::write(p.join("src/a.rs"), [0u8, 200, 1, 255]).unwrap();
+        fs::write(p.join("README.md"), "").unwrap();
+        fs::write(p.join("src/deep/b.rs"), "other text").unwrap();
+        assert_eq!(c.after(&cwd, "codex", "x", 7, |_, _| vec![]).unwrap().ruined, ["README.md", "src/a.rs"]);
+        c.before(&cwd, "codex", "x", 0, |_, _| vec![]);
+        fs::remove_dir_all(&p).unwrap();
+        let e = c.after(&cwd, "codex", "x", 7, |_, _| vec![]).unwrap();
+        assert_eq!(e.lost.len(), 4);
+        c.undo(e.id).unwrap();
+        assert_eq!(text(&p.join("src/deep/b.rs")), "other text");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn an_undo_never_writes_through_a_link() {
+        let (t, p, c) = project();
+        let cwd = p.to_string_lossy().into_owned();
+        c.before(&cwd, "codex", "x", 0, |_, _| vec![]);
+        fs::remove_dir_all(p.join("src")).unwrap();
+        fs::remove_file(p.join("README.md")).unwrap();
+        let out = t.path().join("outside");
+        fs::create_dir_all(&out).unwrap();
+        fs::write(out.join("victim"), "mine").unwrap();
+        std::os::unix::fs::symlink(&out, p.join("src")).unwrap();
+        let e = c.after(&cwd, "codex", "x", 7, |_, _| vec![]).unwrap();
+        std::os::unix::fs::symlink(out.join("victim"), p.join("README.md")).unwrap();
+        let (_, not) = c.undo(e.id).unwrap();
+        assert_eq!(not.len(), 2, "{not:?}");
+        assert_eq!((fs::read_dir(&out).unwrap().count(), text(&out.join("victim")), text(&p.join("README.md"))), (1, "mine".into(), "read".into()));
+    }
+
+    #[test]
+    fn home_and_whole_disks_are_not_projects_and_old_copies_go() {
+        assert_eq!(root_of("/"), None);
+        assert_eq!(root_of(&crate::state::home().to_string_lossy()), None);
+        let (t, p, _) = project();
+        let c = Copies::open(&t.path().join("small"), 1);
+        let cwd = p.to_string_lossy().into_owned();
+        for i in 0..45u8 {
+            fs::write(p.join("big"), vec![i; 100_000]).unwrap();
+            c.before(&cwd, "a", "b", 0, |_, _| vec![]);
+        }
+        let kept = c.records().len();
+        assert!((5..35).contains(&kept), "kept {kept} records of 100 KB with a limit of 1 MB");
+    }
+}

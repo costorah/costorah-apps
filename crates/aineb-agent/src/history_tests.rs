@@ -374,5 +374,7 @@ fn the_history_page_shows_the_step_and_the_reason() {
     let page = crate::service::DASHBOARD;
     assert!(page.contains("/v1/history/log") && page.matches("data-nav=\"history\"").count() == 2 && page.contains("data-view=\"history\""));
     // from inside the hard lock an agent cannot read it
+    assert!(page.contains("'/v1/undo'") && page.matches("data-nav=\"undo\"").count() == 2 && page.contains("data-view=\"undo\""));
+    assert!(!crate::service::box_route_allowed("GET", "/v1/undo") && !crate::service::box_route_allowed("POST", "/v1/undo"), "not from inside aineb-run");
     assert!(!crate::service::box_route_allowed("GET", "/v1/history/log"));
 }

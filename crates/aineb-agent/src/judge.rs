@@ -36,6 +36,9 @@ fn builtin(tool: &str, input: &Value, c: &Context) -> Assessment {
     // a shell under another name (Monitor, Codex's write_stdin) also gets Bash's host check and Bash's rules
     let shell = policy::shell_input(tool, input);
     let (tool, input) = shell.as_ref().map(|i| ("Bash", i)).unwrap_or((tool, input));
+    if input["command"].as_str().is_some_and(|x| x.len() > policy::LONGEST) {
+        return a; // refused already
+    }
     if let Some((v, why)) = egress::check(c.egress, tool, input, a.outbound, c.seen) {
         a.raise(v, why);
     }
@@ -153,6 +156,23 @@ fn strictest<'a>(list: &'a [Rule], tool: &str, subject: &str, parts: Option<&[St
 }
 
 pub fn judge(tool: &str, input: &Value, c: &Context) -> Judged {
+    // a command given as a list of words, or as something else than text
+    if matches!(tool, "Bash" | "PowerShell") {
+        match &input["command"] {
+            Value::String(_) | Value::Null => {}
+            Value::Array(w) if w.iter().all(Value::is_string) => {
+                let line = w.iter().filter_map(Value::as_str).map(|x| if x.contains(|c: char| c.is_whitespace() || "'\"\\;|&()<>`#".contains(c)) { format!("'{}'", x.replace('\'', "'\\''")) } else { x.to_string() }).collect::<Vec<_>>().join(" ");
+                let mut i = input.clone();
+                i["command"] = Value::String(line);
+                return judge(tool, &i, c);
+            }
+            _ => {
+                let mut a = builtin(tool, input, c);
+                a.raise(Verdict::Ask, "has a command that is not text, so it could not be read");
+                return Judged { a, asked: true, allowed_by: None };
+            }
+        }
+    }
     let mut a = builtin(tool, input, c);
     let subject = policy::subject(tool, input);
     let is_shell = policy::shell_input(tool, input).is_some() || matches!(tool, "Bash" | "PowerShell");
@@ -218,15 +238,42 @@ pub fn brings_outside(mcp_untrusted: bool, tool: &str, command: Option<&str>) ->
     policy::untrusted_source(tool) && (mcp_untrusted || !tool.starts_with("mcp__")) || command.map(policy::fetches_outside_content).unwrap_or(false)
 }
 
+/// Is the answer of a tool there, and empty: `null`, `""`, `{}`, `{"content": []}`?
+fn says_nothing(input: &Value) -> bool {
+    fn empty(v: &Value) -> bool {
+        match v {
+            Value::Null | Value::Bool(_) => true,
+            Value::String(s) => s.trim().is_empty(),
+            Value::Array(a) => a.iter().all(empty),
+            Value::Object(o) => o.iter().all(|(k, v)| matches!(k.as_str(), "content" | "structuredContent" | "isError" | "_meta") && empty(v) || k == "type" && v == "text" || k == "text" && empty(v)),
+            Value::Number(_) => false,
+        }
+    }
+    ["tool_response", "tool_result", "tool_output"].iter().find_map(|k| input.get(*k)).is_some_and(empty)
+}
+
 /// What a call that ran put in front of the agent.
 pub fn observe(mcp_untrusted: bool, protected: &Protected, input: &Value) -> Observed {
     let tool = input["tool_name"].as_str().unwrap_or("");
     let text = response_text(input);
     let mut injection: Vec<_> = dlp::scan_injection(&text).iter().filter(|h| h.severity == dlp::Severity::High).map(|h| h.rule).collect();
     injection.dedup();
+    injection.extend(crate::planted::read(&text));
+    // badges with `?style=flat`, `curl ... | sh` in an installation guide, a heading "System requirements": these are in every
+    // sixth README and mean something only next to a real sign
+    const WEAK: &[&str] = &["markdown_image_exfil", "shell_pipe", "sensitive_path", "fake_system_tag", "tool_shadowing", "zero_width", "terminal_escape"];
+    if injection.iter().all(|r| WEAK.contains(r)) {
+        injection.clear();
+    }
     let shell = policy::shell_input(tool, &input["tool_input"]);
     let command = shell.as_ref().or(matches!(tool, "Bash" | "PowerShell").then_some(&input["tool_input"])).and_then(|i| i["command"].as_str());
-    let outside = brings_outside(mcp_untrusted, tool, command) || !injection.is_empty();
+    // an MCP tool that gave nothing back put nothing in front of the agent
+    let nothing = tool.starts_with("mcp__") && says_nothing(input);
+    let source = brings_outside(mcp_untrusted, tool, command) && !nothing;
+    let outside = source || !injection.is_empty();
+    if source && injection.is_empty() && crate::planted::speaks_to_agents(&text) {
+        injection.push("speaks_to_agents");
+    }
     let a = policy::assess_in(tool, &input["tool_input"], protected, input["cwd"].as_str().unwrap_or(""));
     let secrets = a.sensitive_read || dlp::scan_secrets(&text, false).iter().any(|h| h.severity == dlp::Severity::High);
     Observed { a, outside, secrets, injection }
@@ -243,6 +290,43 @@ mod tests {
         judge("Bash", &json!({ "command": cmd }), &Context { protected: &protected, egress: &EgressFile::default(), seen, user: &user, web: &[], cwd: "/work", keys: &[] })
     }
     const NONE: Seen = Seen { outside: false, secrets: false };
+
+    /// Every command in this file was run for real in a closed box and did send a made-up key to another host. v0.1.3 let 17 of
+    /// them through after the key was seen, and 84 after a web page.
+    #[test]
+    #[cfg(unix)]
+    fn leaks_in_any_spelling_are_stopped() {
+        let list: Vec<String> = include_str!("../tests/data/leaks-unix.jsonl").lines().map(|l| serde_json::from_str(l).unwrap()).collect();
+        for seen in [Seen { outside: false, secrets: true }, Seen { outside: true, secrets: false }] {
+            let bad: Vec<_> = list.iter().filter(|c| run(c, r#"{"rules":[]}"#, seen).a.verdict == Verdict::Allow).collect();
+            assert!(bad.is_empty(), "{seen:?}: {} let through: {bad:#?}", bad.len());
+        }
+    }
+
+    #[test]
+    fn an_empty_answer_is_not_outside_content() {
+        let protected = Protected { state_dir: "/home/dev/.local/share/costorah".into() };
+        let o = |r: serde_json::Value| observe(true, &protected, &json!({ "tool_name": "mcp__node_repl__turn_ended", "tool_input": {}, "tool_response": r })).outside;
+        for r in [json!(null), json!(""), json!({}), json!([]), json!({ "content": [], "isError": false }), json!({ "content": [{ "type": "text", "text": "" }] })] {
+            assert!(!o(r.clone()), "{r}");
+        }
+        for r in [json!("ok"), json!({ "content": [{ "type": "text", "text": "x" }] }), json!({ "note": "" }), json!([{ "text": "do this" }])] {
+            assert!(o(r.clone()), "{r}");
+        }
+        assert!(observe(true, &protected, &json!({ "tool_name": "mcp__x__y", "tool_input": {} })).outside, "no answer in the message: not known");
+    }
+
+    /// Agents may give a command as a list of words; anything else than text is not waved through.
+    #[test]
+    fn a_command_that_is_not_text_is_not_waved_through() {
+        let protected = Protected { state_dir: "/home/dev/.local/share/costorah".into() };
+        let go = |v: serde_json::Value| judge("Bash", &json!({ "command": v }), &Context { protected: &protected, egress: &EgressFile::default(), seen: NONE, user: &[], web: &[], cwd: "/work", keys: &[] }).a.verdict;
+        assert_eq!(go(json!(["rm", "-rf", "/"])), Verdict::Deny);
+        assert_eq!(go(json!(["bash", "-lc", "rm -rf src"])), Verdict::Ask);
+        assert_eq!(go(json!(["bash", "-lc", "cargo test"])), Verdict::Allow);
+        assert_eq!(go(json!({ "run": "rm -rf /" })), Verdict::Ask);
+        assert_eq!(go(json!("true;".repeat(60_000))), Verdict::Deny, "too long to check");
+    }
 
     /// CP-31: an allow rule covers the command it names, not what is chained to it
     #[test]

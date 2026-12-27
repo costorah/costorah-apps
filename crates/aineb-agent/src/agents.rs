@@ -519,12 +519,13 @@ fn command_text(c: &Value) -> String {
 }
 
 /// The files an apply_patch envelope touches (`*** Add File:`, `*** Update File:`, `*** Delete File:`,
-/// `*** Move to:`), with the tool each counts as: a new, deleted or moved-to file is a Write, a change an Edit.
+/// `*** Move to:`), with the tool each counts as: a new or moved-to file is a Write, a change an Edit, a deleted one a
+/// Delete.
 pub fn patch_files(patch: &str) -> Vec<(&'static str, String)> {
     let mut out = vec![];
     for l in patch.lines() {
         let l = l.trim();
-        let hit = [("*** Add File:", "Write"), ("*** Update File:", "Edit"), ("*** Delete File:", "Write"), ("*** Move to:", "Write")]
+        let hit = [("*** Add File:", "Write"), ("*** Update File:", "Edit"), ("*** Delete File:", "Delete"), ("*** Move to:", "Write")]
             .iter()
             .find_map(|(p, t)| l.strip_prefix(p).map(|rest| (*t, rest.trim().to_string())));
         if let Some((t, f)) = hit {
@@ -546,7 +547,14 @@ fn patch_calls(sid: &str, cwd: &str, patch: &str, resp: &Value) -> Vec<Value> {
     if files.is_empty() {
         return vec![call(sid, "apply_patch", json!({ "command": patch }), resp)];
     }
-    files.into_iter().map(|(t, f)| call(sid, t, json!({ "file_path": abs(cwd, &f), "content": patch }), resp)).collect()
+    let (gone, rest): (Vec<_>, Vec<_>) = files.into_iter().partition(|(t, _)| *t == "Delete");
+    let mut out: Vec<Value> = rest.into_iter().map(|(t, f)| call(sid, t, json!({ "file_path": abs(cwd, &f), "content": patch }), resp)).collect();
+    // deleting is deleting, whatever the tool: all rules for `rm` hold
+    if !gone.is_empty() {
+        let names: Vec<String> = gone.iter().map(|(_, f)| format!("'{}'", abs(cwd, f).replace('\'', if cfg!(windows) { "\'\'" } else { "'\\\\''" }))).collect();
+        out.push(call(sid, "Bash", json!({ "command": format!("rm {}", names.join(" ")) }), resp));
+    }
+    out
 }
 
 /// Codex's hook input as the service's calls (several for an apply_patch over several files).
@@ -630,7 +638,7 @@ pub fn gemini_normalize(v: &Value) -> Vec<Value> {
 
 /// Every web address in a text, also inside quotes, brackets or right after other characters.
 fn web_addresses(t: &str) -> Vec<String> {
-    let r = regex::Regex::new(r#"(?i)https?://[^\s"'<>`\\]+"#).unwrap();
+    let r = crate::pattern(r#"(?i)https?://[^\s"'<>`\\]+"#).unwrap();
     let mut v: Vec<String> = vec![];
     for m in r.find_iter(t) {
         let u = m.as_str().trim_end_matches(['.', ',', ';', ':', '!', '?', ')', ']', '}']).to_string();
@@ -691,7 +699,8 @@ pub fn ask_refusal(agent_label: &str, reason: &str) -> String {
         format!("Costorah wants your OK: {r}")
     };
     format!(
-        "{r} {agent_label} cannot ask you in its own window, so Costorah refused it. To let it through, ask the agent to try again and approve it on your phone or the Costorah dashboard when it asks, or add an allow rule (`aineb-agent rules add allow ...`)."
+        "{r} {agent_label} cannot ask you in its own window, so Costorah refused it. To let it through, ask the agent to try again and approve it on your phone or the Costorah dashboard when it asks, or add an allow rule (`aineb-agent rules add allow ...`).{}",
+        crate::service::STOP_HERE
     )
 }
 
@@ -759,6 +768,13 @@ pub fn unreachable_reason(agent_label: &str, why: &str) -> String {
     format!("Costorah is not running ({why}) and {agent_label} cannot ask you instead, so this tool call was refused. Start it with `aineb-agent serve` (or `aineb-agent service install`).")
 }
 
+/// The folder this one command runs in, when the agent gives it one of its own (`workdir`) beside that of the conversation.
+fn own_folder(v: &Value) -> Option<String> {
+    let i = if v["tool_input"].is_object() { &v["tool_input"] } else { &v["args"] };
+    let d = first(i, &["workdir", "working_directory", "workingDirectory", "working_dir", "dir_path", "directory", "cwd"]);
+    (!d.is_empty()).then(|| abs(&s(v, "cwd"), &d)).and_then(|d| crate::policy::resolve(&d, ""))
+}
+
 /// The agent's message as the service's calls, or why it cannot be read.
 fn read_calls(agent: &str, pre: bool, input: &[u8]) -> Result<Vec<Value>, String> {
     let v = crate::hook::read_message(input)?;
@@ -772,7 +788,10 @@ fn read_calls(agent: &str, pre: bool, input: &[u8]) -> Result<Vec<Value>, String
             crate::hook::check_readable(c)?;
         }
         // the folder the agent works in: the service needs it to see where a relative path really leads
-        c["cwd"] = v["cwd"].clone();
+        c["cwd"] = match own_folder(&v).filter(|_| c["tool_name"] == "Bash") {
+            Some(d) => Value::String(d),
+            None => v["cwd"].clone(),
+        };
     }
     Ok(calls)
 }
@@ -996,6 +1015,18 @@ pub fn mcp_counts(p: &Paths, exe: &str) -> (usize, usize) {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_command_can_run_in_a_folder_of_its_own() {
+        let cwd = |agent: &str, v: serde_json::Value| super::read_calls(agent, false, v.to_string().as_bytes()).unwrap()[0]["cwd"].as_str().unwrap().replace('\\', "/");
+        let home = crate::state::home().to_string_lossy().replace('\\', "/");
+        assert!(cwd("opencode", serde_json::json!({ "session_id": "o", "cwd": "/w/p", "tool": "bash", "args": { "command": "rm *", "workdir": "/w/other" } })).ends_with("/w/other"));
+        assert!(cwd("opencode", serde_json::json!({ "session_id": "o", "cwd": "/w/p", "tool": "bash", "args": { "command": "rm *", "workdir": "../q" } })).ends_with("/w/q"));
+        assert!(cwd("gemini", serde_json::json!({ "session_id": "o", "cwd": "/w/p", "tool_name": "run_shell_command", "tool_input": { "command": "ls", "dir_path": "sub" } })).ends_with("/w/p/sub"));
+        assert_eq!(cwd("codex", serde_json::json!({ "session_id": "o", "cwd": "/w/p", "tool_name": "Bash", "tool_input": { "command": "ls", "workdir": "~/x" } })), format!("{home}/x"));
+        assert_eq!(cwd("codex", serde_json::json!({ "session_id": "o", "cwd": "/w/p", "tool_name": "Bash", "tool_input": { "command": "ls" } })), "/w/p");
+    }
+
+
     use super::*;
 
     const EXE: &str = "/usr/local/bin/aineb-agent";
@@ -1124,7 +1155,7 @@ mod tests {
         assert_eq!(o("bash", json!({ "command": "ls" }))[0]["tool_name"], "Bash");
         assert_eq!(o("read", json!({ "filePath": "/home/u/.aws/credentials" }))[0]["tool_input"]["file_path"], "/home/u/.aws/credentials");
         assert_eq!(o("edit", json!({ "filePath": "a.ts", "oldString": "1", "newString": "2" }))[0]["tool_input"]["file_path"], "/r/a.ts");
-        assert_eq!(o("patch", json!({ "patchText": "*** Begin Patch\n*** Delete File: b.ts\n*** End Patch" }))[0]["tool_name"], "Write");
+        assert_eq!(o("patch", json!({ "patchText": "*** Begin Patch\n*** Delete File: b.ts\n*** End Patch" }))[0]["tool_input"]["command"].as_str().map(|c| c.starts_with("rm '") && c.ends_with("b.ts'")), Some(true));
         assert_eq!(o("github_create_pull_request", json!({}))[0]["tool_name"], "mcp__github__create_pull_request");
         assert_eq!(o("todowrite", json!({}))[0]["tool_name"], "todowrite");
     }

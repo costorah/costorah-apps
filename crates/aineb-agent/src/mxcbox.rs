@@ -317,7 +317,7 @@ mod win {
             return 2;
         }
         let i = inputs(&o);
-        let missing = crate::hardlock::Missing::now(&i.home, &i.project);
+        let missing = crate::hardlock::Missing::now(&i.home, &i.project, &[]);
         let mut opts = SpawnExtendedOptions::default();
         opts.stdio = SpawnStdio::Inherit;
         let mut child = match v1::spawn_with_extended_options(r, opts) {
