@@ -158,7 +158,7 @@
           <thead><tr><th scope="col">The worry</th><th scope="col" class="hl">What Costorah does</th></tr></thead>
           <tbody>
             <tr><th scope="row">The agent runs something destructive (<code>rm -rf ~</code>, a force push, dropping a database)</th><td class="hl">Blocks the worst outright and asks you about the rest</td></tr>
-            <tr><th scope="row">A script or program deletes files that nobody was asked about</th><td class="hl">Keeps copies of your project's files, tells you what is gone, and <code>aineb-agent undo</code> brings it back</td></tr>
+            <tr><th scope="row">A script or program deletes files that nobody was asked about</th><td class="hl">Keeps copies of your project's files, tells you what is gone, and brings it back from the dashboard, your phone or the terminal</td></tr>
             <tr><th scope="row">You said no, and it tries another way</th><td class="hl">Asks you again when the agent reaches for the same files or site differently</td></tr>
             <tr><th scope="row">It sends your documents or photos away</th><td class="hl">Asks before files from folders such as <code>Documents</code> leave your computer</td></tr>
             <tr><th scope="row">It leaks secrets (<code>.env</code>, SSH keys, API keys) to a web site</th><td class="hl">Blocks known key formats and credential files in web requests, uploads, name lookups, raw connections and mail</td></tr>
@@ -192,6 +192,7 @@
         <li>Your account: e-mail and passkey public keys</li>
         <li>Your laptops' names and public keys</li>
         <li>Approval requests: a one-line summary with known key and password forms removed, a hash of the action and your answer, for 30 days</li>
+        <li>The names of deleted files you can put back from your phone, never what is in them, for 8 days</li>
         <li>Kill switch signals, and the rules and limits you set on the web</li>
         <li>Your phones' push notification addresses, if you turn on notifications</li>
         <li>If you buy a plan: the plan and Stripe customer and subscription ids (your card details go to Stripe, never to us)</li>

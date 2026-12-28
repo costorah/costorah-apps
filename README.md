@@ -55,6 +55,8 @@ away. The decision is made **on your own laptop**, and Costorah never uploads yo
 - 🚀 **Grok Build** in the terminal (`grok`) is supported. Grok shows Costorah's questions in its own window.
 - 🖱️ **Cursor is checked more completely.** Its own tools for writing, deleting, searching and opening web pages are now checked before they run,
   not only its shell commands.
+- ↩️ **Deleted files, with a card like an approval.** Put them back or keep them deleted, one by one or all together, on the dashboard or on
+  your phone with your passkey.
 - 🗑️ **Deletes in small steps.** Costorah asks when an agent deletes one file after the other, or empties many files with one command.
 - 🪟 **The Windows start-up folder** is recognised when a command does not name its path.
 - 🤫 **Fewer needless questions**, for example when an agent looks at the same web page again.
@@ -135,6 +137,8 @@ Phone approvals are **optional** and need an account at [app.costorah.com](https
 beta, sign-up may ask for an invite code). You sign in with a **passkey**, so there is no password to leak.
 
 - 🔔 **Instant alerts.** When an agent needs your OK, your phone gets a notification.
+- ↩️ **Bring files back.** Files that agents deleted show up on your phone too. Your laptop puts them back after your passkey; only their names
+  go through your account.
 - 🔏 **Signed answers.** Approving asks for your passkey. Your laptop checks that signature itself, and it only trusts
   passkeys you have confirmed on that laptop, so a broken-into cloud cannot sign for you. It could still show you a
   different action from the one you sign, so approve the riskiest steps on the laptop.
@@ -213,6 +217,7 @@ The [full guide](docs/GUIDE.md#install-a-release) covers every installer option.
 ```sh
 aineb-agent log 20            # what did my agents do?
 aineb-agent undo              # what did commands delete or change? `undo 12` puts the files of number 12 back
+                              # (or use Put back on the dashboard or your phone)
 aineb-agent kill              # stop every agent tool call right now
 aineb-agent kill --off        # ...and let them run again (only you, in your own terminal)
 aineb-agent dashboard         # open the local dashboard (this computer only)
