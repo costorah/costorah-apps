@@ -19,7 +19,7 @@ cloud server that testers sign in to (`app.costorah.com`, which runs `costorah-c
 | `site/_headers` | Security and cache headers that Cloudflare Pages adds to every response (CSP allows only the site's own files) |
 | `site/_redirects` | Short install addresses: `/install.sh` and `/install.ps1` redirect (302) to the latest GitHub release's installers |
 | `site/logo.svg` | Logo and favicon |
-| `site/img/` | Screenshots of the real dashboard and phone page |
+| `site/img/` | Screenshots of the real dashboard (Undo, Activity) and the phone page |
 | `site/fonts/` | Instrument Sans and Geist Mono, self-hosted (SIL Open Font License, `OFL.txt`) |
 
 The pages, their order in the header and the footer follow costorah.com (Home, How it works, Technology, Follow a
@@ -34,8 +34,9 @@ the page. Only the logo and lime come from costorah.com. Keep to these:
 - Lime `#CFF26A` is for the logo, small marks and the closing band on Home. Main buttons are white.
 - Green, amber and red mean allowed, asked and blocked, and nothing else.
 - Instrument Sans for all text, Geist Mono for commands. No capital labels above headings.
-- Show the product, not drawings of it. The first picture on Home settles once and the others rise a little with the
-  scroll; visitors who ask for reduced motion see them still.
+- Home opens with one drawing: three calls fall towards a laptop, and Costorah's layer lets one through, holds one and
+  stops one. It is an inline SVG in `index.html`, moved by CSS (the `.g-` classes and the 9 s keyframes). It has a Pause
+  switch, and visitors who ask for reduced motion see the finished picture. Everywhere else, show the real product.
 
 The pictures in `site/img/` are screenshots of the real v0.1.4 dashboard (`aineb-agent dashboard`) and the web app's
 Approvals page, run locally with a made-up user ("sam") and project ("webshop"), light theme. Those ending in `-phone`

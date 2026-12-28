@@ -1,5 +1,5 @@
 /* Costorah Personal website. Plain CSS, no build step, shared by every page.
-   One dark, neutral look: the product's own screens (light) are the brightest thing on the page. Lime is the
+   One dark, neutral look: the opening drawing and the product screens are the brightest things on the page. Lime is the
    brand colour and is used for the logo, small marks and one closing band only. See docs/WEBSITE.md. */
 
 @font-face {
@@ -223,16 +223,47 @@ tbody tr:last-child > * { border-bottom: 0; padding-bottom: 0; }
 .cta-row .btn { flex: none; }
 
 /* ---- home ---- */
-.hero { padding: clamp(4rem, 8.5vw, 7rem) 0 0; }
-.hero h1 { max-width: 11.5em; }
+.hero { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.12fr); gap: 1rem clamp(1.5rem, 3vw, 3rem); align-items: center; padding: clamp(2rem, 3vw, 2.75rem) 0 0; }
+.hero h1 { max-width: 9em; }
+/* the drawing at the top: three calls fall towards the laptop, Costorah's layer lets one through, holds one, stops one */
+.scene { position: relative; }
+.scene svg { display: block; width: 100%; height: auto; overflow: visible; }
+.scene input { position: absolute; opacity: 0; pointer-events: none; }
+.scene label { position: absolute; right: 0; bottom: .5rem; z-index: 1; padding: .35rem .8rem; border-radius: 8px; color: var(--muted); font-size: .88rem; cursor: pointer; }
+.scene label:hover { color: var(--ink); background: var(--raised); }
+.scene input:focus-visible + label { outline: 2px solid var(--lime); outline-offset: 2px; }
+.scene .off, .scene input:checked + label .on { display: none; }
+.scene input:checked + label .off { display: inline; }
+.g-floor { fill: none; stroke: #1d2023; }
+.g-shadow { fill: #0a0b0c; opacity: .75; }
+.g-lap-t { fill: #3b4046; } .g-lap-l { fill: #24282c; } .g-lap-r { fill: #1b1e21; }
+.g-key { fill: #17191c; } .g-pad { fill: #33383d; stroke: #4a5057; }
+.g-lid-t { fill: #596067; } .g-lid-l { fill: #2c3035; } .g-lid-r { fill: #1f2326; }
+.g-scr { fill: #0c0d0e; } .g-bar { fill: #1a1d20; } .g-code { fill: #6c747c; } .g-dim { fill: #3a4046; }
+.g-under { fill: #000; opacity: .34; }
+.g-plate-t { fill: #e9ebe4; } .g-plate-l { fill: #b9beb1; } .g-plate-r { fill: #8e9487; }
+.g-cell { fill: #e0e3da; }
+.g-name { font: 600 16px var(--font); letter-spacing: -.015em; fill: #16180f; }
+.g-gate { fill: #c3c8ba; } .g-gate-in { fill: #1a1c1f; }
+.g-gate.ok { fill: #59b87a; } .g-gate.ask { fill: #eba53a; } .g-gate.no { fill: #ea6a55; }
+.g-land { fill: none; stroke: var(--ok); stroke-width: 1.5; }
+.g-line { fill: none; stroke-width: 1.5; stroke: #596067; stroke-dasharray: 2 5; }
+.g-agent-t { fill: #2b2f34; } .g-agent-l { fill: #1f2326; } .g-agent-r { fill: #17191c; }
+.g-agent-in { fill: #3d434a; }
+.g-who { font: 500 16px var(--font); fill: var(--ink); text-anchor: middle; }
+.g-call .g-cube-t, .g-low .g-cube-t { fill: #a5e6bb; } .g-call .g-cube-l, .g-low .g-cube-l { fill: #59b87a; } .g-call .g-cube-r, .g-low .g-cube-r { fill: #3c8f5a; }
+.g-call.ask .g-cube-t { fill: #ffd68f; } .g-call.ask .g-cube-l { fill: #eba53a; } .g-call.ask .g-cube-r { fill: #b87c22; }
+.g-call.no .g-cube-t { fill: #ffb3a6; } .g-call.no .g-cube-l { fill: #ea6a55; } .g-call.no .g-cube-r { fill: #b34535; }
+.g-call.ok { opacity: 0; } /* it has gone through; seen only while it falls */
+.g-chip { text-anchor: middle; }
+.g-chip rect { fill: #0c0d0e; stroke: #3a3f45; }
+.g-cmd { font: 500 13px var(--mono); fill: var(--ink); }
+.g-ans { font: 550 13px var(--font); fill: var(--ok); }
+.g-chip.ask .g-ans { fill: var(--ask); } .g-chip.no .g-ans { fill: var(--block); }
+
 .hero-actions { display: flex; flex-wrap: wrap; align-items: center; gap: .7rem; margin-top: 2rem; }
 .hero-actions .btn { min-height: 50px; padding-inline: 1.45rem; }
 .hero-note { margin: 1.1rem 0 0; color: var(--muted); font-size: .97rem; }
-.shot { margin: 0; }
-.shot img { width: 100%; border-radius: 12px; box-shadow: 0 0 0 1px rgb(255 255 255 / .1); }
-.hero .shot { margin-top: clamp(2.75rem, 5.5vw, 4.5rem); }
-.hero .shot img { box-shadow: 0 0 0 1px rgb(255 255 255 / .12), 0 40px 90px -30px #000; }
-figcaption { margin-top: .9rem; color: var(--muted); font-size: .92rem; }
 .works { display: grid; grid-template-columns: 1fr 3fr; gap: 1rem 3rem; padding-block: clamp(3rem, 6vw, 4.5rem); }
 .works > p { margin: 0; color: var(--muted); }
 .names { list-style: none; margin: 0; padding: 0; display: flex; flex-wrap: wrap; gap: .5rem 2.1rem; font-size: 1.2rem; font-weight: 550; letter-spacing: -.015em; }
@@ -303,21 +334,43 @@ footer { margin-top: var(--gap); border-top: 1px solid var(--line); }
 .foot div:not(.foot-brand) a:hover { color: var(--ink); }
 .copy { grid-column: 1 / -1; margin: 1rem 0 0; }
 
-/* motion: the first screen settles in once; product pictures rise a little while they scroll into view */
+/* motion: the drawing at the top repeats and can be paused; product pictures rise a little while they scroll into view */
 @media (prefers-reduced-motion: no-preference) {
-  .hero .shot { animation: settle .9s cubic-bezier(.2, .7, .2, 1) both; }
+  .g-call, .g-low, .g-gate, .g-land, .g-ans { animation: 9s infinite both; }
+  .g-call.ok { animation-name: pass; }
+  .g-low { animation-name: land; }
+  .g-land { animation-name: landed; }
+  .g-call.ask { animation-name: fall-2; }
+  .g-call.no { animation-name: fall-3; }
+  .g-gate.ok, .ok .g-ans { animation-name: gate-1; }
+  .g-gate.ask, .ask .g-ans { animation-name: gate-2; }
+  .g-gate.no, .no .g-ans { animation-name: gate-3; }
+  .g-ans { --rest: #0c0d0e; --hit: var(--ok); }
+  .ask .g-ans { --hit: var(--ask); }
+  .no .g-ans { --hit: var(--block); }
+  .scene:has(input:checked) :is(.g-call, .g-low, .g-gate, .g-land, .g-ans) { animation-play-state: paused; }
   @supports (animation-timeline: view()) {
     .stage img { animation: rise linear both; animation-timeline: view(); animation-range: entry 0% cover 38%; }
   }
   .term > div { animation: show .3s ease-out; }
 }
-@media (prefers-reduced-motion: reduce) { html { scroll-behavior: auto; } }
-@keyframes settle { from { transform: translateY(36px); opacity: 0; } }
+@media (prefers-reduced-motion: reduce) { html { scroll-behavior: auto; } .scene label { display: none; } }
+/* 9 s: the first call passes, the second waits, the third is stopped, and the result stands for a while */
+@keyframes pass { 0% { transform: translateY(-200px); opacity: 0; } 3% { opacity: 1; } 13% { transform: translateY(0); opacity: 1; } 16%, 100% { transform: translateY(16px); opacity: 0; } }
+@keyframes land { 0%, 15% { transform: translateY(-215px); opacity: 0; } 17% { opacity: 1; } 27%, 95% { transform: none; opacity: 1; } 100% { opacity: 0; } }
+@keyframes landed { 0%, 26% { opacity: 0; } 29%, 95% { opacity: 1; } 100% { opacity: 0; } }
+@keyframes fall-2 { 0%, 28% { transform: translateY(-200px); opacity: 0; } 31% { opacity: 1; } 41%, 95% { transform: none; opacity: 1; } 100% { opacity: 0; } }
+@keyframes fall-3 { 0%, 45% { transform: translateY(-200px); opacity: 0; } 48% { opacity: 1; } 58%, 95% { transform: none; opacity: 1; } 100% { opacity: 0; } }
+@keyframes gate-1 { 0%, 12% { fill: var(--rest, #c3c8ba); } 15%, 95% { fill: var(--hit, #59b87a); } 100% { fill: var(--rest, #c3c8ba); } }
+@keyframes gate-2 { 0%, 40% { fill: var(--rest, #c3c8ba); } 43%, 95% { fill: var(--hit, #eba53a); } 100% { fill: var(--rest, #c3c8ba); } }
+@keyframes gate-3 { 0%, 57% { fill: var(--rest, #c3c8ba); } 60%, 95% { fill: var(--hit, #ea6a55); } 100% { fill: var(--rest, #c3c8ba); } }
 @keyframes rise { from { transform: translateY(44px); } }
 @keyframes show { from { opacity: 0; } }
 
 /* smaller screens */
 @media (max-width: 1080px) {
+  .g-chip { transform-box: fill-box; transform-origin: center; transform: scale(1.4); }
+  .g-who { font-size: 22px; }
   .bar { flex-wrap: wrap; gap: 0 1rem; }
   .menu { display: block; }
   .menu summary { display: flex; align-items: center; min-height: 44px; padding: 0 .75rem; border-radius: 9px; cursor: pointer; list-style: none; box-shadow: inset 0 0 0 1px #3a3f45; }
@@ -327,7 +380,10 @@ footer { margin-top: var(--gap); border-top: 1px solid var(--line); }
   nav a { padding: .7rem .75rem; font-size: 1.08rem; }
 }
 @media (max-width: 900px) {
-  .g3, .g-wide, .diagram, .tour, .intro, .split, .split.flip, .try, .closing .wrap { grid-template-columns: minmax(0, 1fr); }
+  .hero { padding-top: 3.5rem; }
+  .hero h1 { max-width: 11.5em; }
+  .scene { width: min(620px, 100%); margin: 1.5rem auto 0; }
+  .hero, .g3, .g-wide, .diagram, .tour, .intro, .split, .split.flip, .try, .closing .wrap { grid-template-columns: minmax(0, 1fr); }
   .g3 > :last-child:nth-child(n) { grid-column: auto; }
   .split.flip > .stage { order: 2; }
   .tour-list-card, .tour-panels { grid-column: auto; grid-row: auto; }
