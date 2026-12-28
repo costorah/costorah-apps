@@ -38,6 +38,9 @@ the page. Only the logo and lime come from costorah.com. Keep to these:
   and stops one. It is an inline SVG in `index.html`, moved by CSS (the `.g-` classes and the 9 s keyframes). It has a Pause
   switch, and visitors who ask for reduced motion see the finished picture. Everywhere else, show the real product.
 
+The agents' logos on Home are inline SVGs, unchanged in shape and color, with a line saying they belong to their owners.
+Anthropic, OpenAI and Google ask for permission before their logos are used, so remove a logo at once if its owner asks.
+
 The pictures in `site/img/` are screenshots of the real v0.1.4 dashboard (`aineb-agent dashboard`) and the web app's
 Approvals page, run locally with a made-up user ("sam") and project ("webshop"), light theme. Those ending in `-phone`
 are shown on small screens. When the dashboard's look or wording changes, take them again the same way, and never use a

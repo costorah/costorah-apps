@@ -11,4 +11,6 @@ Strict terms do not change what those licences allow for those parts.
 - Outfit typeface (crates/aineb-agent/src/OUTFIT-OFL.txt, crates/costorah-cloud/src/web/OUTFIT-OFL.txt), Instrument
   Sans and Geist Mono (site/fonts/OFL.txt): SIL Open Font License 1.1.
 - Icons drawn after Lucide: ISC License.
+- Logos of the agents on the website's home page: trademarks of their owners, shown to say what Costorah works with. The
+  drawings come from @lobehub/icons-static-svg, MIT License, by LobeHub.
 - Rust crates and other dependencies fetched at build time: each under its own licence (see Cargo.lock for the list).
