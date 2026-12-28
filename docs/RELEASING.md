@@ -88,7 +88,8 @@ Agents older than the first version with a recovery key only know the old releas
 
 `manifest.json` carries a signed `expires_at`, 90 days after the release by default (`MANIFEST_DAYS` changes it).
 Agents and `install.sh` refuse a manifest past it, so an old signed manifest served again cannot hold a laptop on an
-old version unnoticed. If no new release is due before then, run the Release workflow again for the latest tag so
+old version unnoticed. If no new release is due before then, run the Release workflow again for the latest tag (under
+"Use workflow from" choose the tag, not `main`: only tags may use the signing key) so
 its manifest is signed with a fresh expiry; otherwise built-in updates and new installs stop with "expired".
 
 ## Done by hand, not by the workflow
