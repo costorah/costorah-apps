@@ -153,7 +153,7 @@ impl Files {
     }
     fn watched(&self) -> Vec<&PathBuf> {
         let a = &self.agents;
-        let mut v = vec![&self.claude_settings, &self.cursor_hooks, &a.codex_hooks, &a.codex_config, &a.gemini_settings, &a.opencode_plugin, &a.opencode_plugin_v2, &a.opencode_config];
+        let mut v = vec![&self.claude_settings, &self.cursor_hooks, &a.codex_hooks, &a.codex_config, &a.gemini_settings, &a.opencode_plugin, &a.opencode_plugin_v2, &a.opencode_config, &a.grok_hooks, &a.grok_config];
         v.extend(self.mcp.iter());
         v
     }
@@ -484,6 +484,7 @@ pub fn describe(e: &Expect) -> BTreeMap<&'static str, Value> {
     m.insert("codex_hooks", Value::Bool(e.agents.contains("codex")));
     m.insert("gemini_hooks", Value::Bool(e.agents.contains("gemini")));
     m.insert("opencode_plugin", Value::Bool(e.agents.contains("opencode")));
+    m.insert("grok_hooks", Value::Bool(e.agents.contains("grok")));
     m.insert("agent_mcp", Value::Bool(e.agent_mcp));
     m.insert("mcp_files", Value::Array(e.mcp_files.iter().map(|f| Value::String(f.clone())).collect()));
     m
@@ -587,11 +588,11 @@ mod tests {
     fn codex_gemini_and_opencode_hooks_are_put_back() {
         let (_h, dir, f) = setup();
         let a = &f.agents;
-        for agent in ["codex", "gemini", "opencode"] {
+        for agent in ["codex", "gemini", "opencode", "grok"] {
             crate::agents::install(agent, a, EXE).unwrap();
         }
         let e = adopt(&dir, &f);
-        assert_eq!(e.agents.iter().map(|s| s.as_str()).collect::<Vec<_>>(), vec!["codex", "gemini", "opencode"]);
+        assert_eq!(e.agents.iter().map(|s| s.as_str()).collect::<Vec<_>>(), vec!["codex", "gemini", "grok", "opencode"]);
         assert!(check(&dir, &f, EXE).is_empty(), "all in place");
         // an agent takes Costorah out of each file
         std::fs::write(&a.codex_hooks, "{}").unwrap();
@@ -702,16 +703,16 @@ mod tests {
         let fake = h.path().join("fake").join(name);
         std::fs::create_dir_all(fake.parent().unwrap()).unwrap();
         std::fs::write(&fake, "y").unwrap();
-        save(&dir, &Expect { claude_code: true, cursor: true, agents: ["codex", "gemini", "opencode"].map(String::from).into(), mcp_files: [files.mcp[1].to_string_lossy().into_owned()].into(), ..Expect::default() }).unwrap();
+        save(&dir, &Expect { claude_code: true, cursor: true, agents: ["codex", "gemini", "opencode", "grok"].map(String::from).into(), mcp_files: [files.mcp[1].to_string_lossy().into_owned()].into(), ..Expect::default() }).unwrap();
         crate::install::install_claude_code(&files.claude_settings, &exe).unwrap();
         crate::install::install_cursor(&files.cursor_hooks, &exe).unwrap();
-        for a in ["codex", "gemini", "opencode"] {
+        for a in ["codex", "gemini", "opencode", "grok"] {
             crate::agents::install(a, &files.agents, &exe).unwrap();
         }
         std::fs::write(&files.mcp[1], json!({ "mcpServers": { "a": { "command": "npx", "args": ["srv"] } } }).to_string()).unwrap();
         crate::mcpproxy::rewrite_file(&files.mcp[1], &exe, true).unwrap();
         assert!(check(&dir, &files, &exe).is_empty(), "all in place");
-        let watched = [&files.claude_settings, &files.cursor_hooks, &files.agents.codex_hooks, &files.agents.gemini_settings, &files.agents.opencode_plugin, &files.mcp[1]];
+        let watched = [&files.claude_settings, &files.cursor_hooks, &files.agents.codex_hooks, &files.agents.gemini_settings, &files.agents.opencode_plugin, &files.agents.grok_hooks, &files.mcp[1]];
         for f in watched {
             let good = std::fs::read_to_string(f).unwrap();
             // in the files a Windows path has its backslashes doubled

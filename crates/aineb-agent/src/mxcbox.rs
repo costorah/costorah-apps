@@ -51,6 +51,8 @@ pub const AGENT_WRITABLE: &[&str] = &[
     ".codex/sessions",
     ".codex/log",
     ".gemini/tmp",
+    ".grok/sessions",
+    ".grok/logs",
     ".cache",
     ".npm",
     ".cargo/registry",
@@ -58,7 +60,7 @@ pub const AGENT_WRITABLE: &[&str] = &[
 ];
 
 /// The agents' settings folders: readable, not writable (their hook settings live there).
-pub const AGENT_SETTINGS: &[&str] = &[".claude", ".codex", ".gemini", ".cursor", ".config/opencode"];
+pub const AGENT_SETTINGS: &[&str] = &[".claude", ".codex", ".gemini", ".cursor", ".config/opencode", ".grok"];
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Inputs {

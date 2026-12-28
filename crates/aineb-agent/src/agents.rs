@@ -24,7 +24,16 @@
 //!   throws on a refusal. Tool names are OpenCode's own (`bash`, `read`, `write`, `edit`, `patch`, ...); MCP tools
 //!   are `<server>_<tool>` (GUESS: from OpenCode's source, not its docs).
 //!
-//! None of the three can show "needs your OK" in its own window the way Claude Code can, so for all three a call
+//! * Grok Build's terminal program, `grok` (https://docs.grok.com/build/features/hooks, and its public source; checked
+//!   with grok 1.0.116 on 2026-12-28, the engine of 2.0.25): every `*.json` in `~/.grok/hooks/` (`$GROK_HOME/hooks/`),
+//!   in Claude Code's shape. `timeout` is in seconds (default 5); with `failClosed: true` a hook that crashes, hangs or
+//!   is missing refuses the call. Input: `sessionId`, `cwd`, `permissionMode`, `toolName` (`run_terminal_command`,
+//!   `read_file`, `search_replace`, `write`, ..., `<server>__<tool>` for MCP), `toolInput`, `toolInputTruncated` (more
+//!   than 128 KB: cut off, so refused), and `toolResult` after the call. Output: `{"decision": "allow"|"deny"|"ask",
+//!   "reason"}`. `ask` opens Grok's own question, except when Grok runs in always-approve mode: there it is a refusal.
+//!   Grok also runs the hooks in Claude Code's settings, with its own tool names: see `grok_shaped`.
+//!
+//! None of the first three can show "needs your OK" in its own window the way Claude Code can, so for all three a call
 //! Costorah would ask about waits for your phone or the local dashboard as usual (the shared wait), and is refused
 //! when nobody answers, with a reason that says how to let it through.
 
@@ -40,7 +49,7 @@ pub const CODEX_PRE_TIMEOUT: u64 = 600;
 pub const OPENCODE_PRE_TIMEOUT_MS: u64 = CODEX_PRE_TIMEOUT * 1000;
 
 /// The agents this module handles, as `aineb-agent install <name>` takes them, with their display names.
-pub const AGENTS: &[(&str, &str)] = &[("codex", "Codex CLI"), ("gemini", "Gemini CLI"), ("opencode", "OpenCode")];
+pub const AGENTS: &[(&str, &str)] = &[("codex", "Codex CLI"), ("gemini", "Gemini CLI"), ("opencode", "OpenCode"), ("grok", "Grok Build")];
 
 /// Where each agent keeps the files Costorah changes.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -52,15 +61,19 @@ pub struct Paths {
     /// the plugin for OpenCode 2, which does not run version 1's
     pub opencode_plugin_v2: PathBuf,
     pub opencode_config: PathBuf,
+    /// Grok's own folder; Costorah's hooks are a file of their own in `hooks/`
+    pub grok_home: PathBuf,
+    pub grok_hooks: PathBuf,
+    pub grok_config: PathBuf,
 }
 
 impl Paths {
     /// The files under one home folder (tests).
     #[allow(dead_code)]
     pub fn under(home: &Path) -> Paths {
-        Paths::with(home.join(".codex"), home.join(".gemini"), home.join(".config/opencode"))
+        Paths::with(home.join(".codex"), home.join(".gemini"), home.join(".config/opencode"), home.join(".grok"))
     }
-    fn with(codex: PathBuf, gemini: PathBuf, opencode: PathBuf) -> Paths {
+    fn with(codex: PathBuf, gemini: PathBuf, opencode: PathBuf, grok: PathBuf) -> Paths {
         Paths {
             codex_hooks: codex.join("hooks.json"),
             codex_config: codex.join("config.toml"),
@@ -68,16 +81,20 @@ impl Paths {
             opencode_plugin: opencode.join("plugins/costorah.js"),
             opencode_plugin_v2: opencode.join("plugins/costorah-v2.js"),
             opencode_config: opencode.join("opencode.json"),
+            grok_hooks: grok.join("hooks/costorah.json"),
+            grok_config: grok.join("config.toml"),
+            grok_home: grok,
         }
     }
     /// This computer's files: `$CODEX_HOME` (default ~/.codex), ~/.gemini, `$XDG_CONFIG_HOME/opencode` (default
-    /// ~/.config/opencode; OpenCode uses ~/.config on macOS too).
+    /// ~/.config/opencode; OpenCode uses ~/.config on macOS too), `$GROK_HOME` (default ~/.grok).
     pub fn default_paths() -> Paths {
         let h = state::home();
         let env_dir = |k: &str| std::env::var_os(k).filter(|v| !v.is_empty()).map(PathBuf::from);
         let codex = env_dir("CODEX_HOME").unwrap_or_else(|| h.join(".codex"));
         let opencode = env_dir("XDG_CONFIG_HOME").unwrap_or_else(|| h.join(".config")).join("opencode");
-        Paths::with(codex, h.join(".gemini"), opencode)
+        let grok = env_dir("GROK_HOME").unwrap_or_else(|| h.join(".grok"));
+        Paths::with(codex, h.join(".gemini"), opencode, grok)
     }
     /// The file that holds the agent's hook (or plugin).
     pub fn hook_file(&self, agent: &str) -> Option<&Path> {
@@ -85,6 +102,7 @@ impl Paths {
             "codex" => Some(&self.codex_hooks),
             "gemini" => Some(&self.gemini_settings),
             "opencode" => Some(&self.opencode_plugin),
+            "grok" => Some(&self.grok_hooks),
             _ => None,
         }
     }
@@ -131,6 +149,7 @@ fn push_group(v: &mut Value, ev: &str, group: Value) {
 
 const CODEX_EVENTS: &[&str] = &["PreToolUse", "PostToolUse"];
 const GEMINI_EVENTS: &[&str] = &["BeforeTool", "AfterTool"];
+const GROK_EVENTS: &[&str] = &["PreToolUse", "PostToolUse", "PostToolUseFailure"];
 
 /// Codex's hooks.json with our hooks added (pure). No `matcher`: every tool, MCP tools and apply_patch included.
 pub fn with_codex_hooks(mut v: Value, exe: &str) -> Value {
@@ -166,6 +185,27 @@ pub fn without_gemini_hooks(mut v: Value) -> Value {
     v
 }
 
+/// Grok's `hooks/costorah.json` with our hooks added (pure). No `matcher`: every tool. A tool that failed has shown its
+/// output all the same, so failures are recorded too.
+pub fn with_grok_hooks(mut v: Value, exe: &str) -> Value {
+    if !v.is_object() {
+        v = json!({});
+    }
+    strip_event_hooks(&mut v, "grok", GROK_EVENTS);
+    // on Windows Grok starts hooks with PowerShell (7, else 5.1)
+    let cmd = |ev: &str| format!("{} hook grok {ev}", launch_in(exe, HookShell::PowerShell));
+    push_group(&mut v, "PreToolUse", json!({ "hooks": [{ "type": "command", "command": cmd("pre"), "timeout": CODEX_PRE_TIMEOUT, "failClosed": true }] }));
+    for ev in ["PostToolUse", "PostToolUseFailure"] {
+        push_group(&mut v, ev, json!({ "hooks": [{ "type": "command", "command": cmd("post"), "timeout": 30 }] }));
+    }
+    v
+}
+
+pub fn without_grok_hooks(mut v: Value) -> Value {
+    strip_event_hooks(&mut v, "grok", GROK_EVENTS);
+    v
+}
+
 fn group_present(v: &Value, ev: &str, agent: &str, which: &str) -> Option<u64> {
     v["hooks"][ev].as_array()?.iter().flat_map(|g| g["hooks"].as_array().cloned().unwrap_or_default()).find_map(|h| {
         h["command"].as_str().filter(|c| c.ends_with(&format!(" hook {agent} {which}"))).map(|_| h["timeout"].as_u64().unwrap_or(0))
@@ -197,6 +237,28 @@ pub fn has_gemini_hooks(v: &Value) -> bool {
 }
 pub fn gemini_hooks_current(v: &Value) -> bool {
     has_gemini_hooks(v) && launches_current(v, "gemini") && group_present(v, "BeforeTool", "gemini", "pre").unwrap_or(0) >= PRE_HOOK_TIMEOUT * 1000
+}
+
+/// Our Grok hooks are in this file.
+pub fn has_grok_hooks(v: &Value) -> bool {
+    group_present(v, "PreToolUse", "grok", "pre").is_some() && group_present(v, "PostToolUse", "grok", "post").is_some()
+}
+pub fn grok_hooks_current(v: &Value) -> bool {
+    has_grok_hooks(v) && launches_current(v, "grok") && group_present(v, "PreToolUse", "grok", "pre").unwrap_or(0) >= CODEX_PRE_TIMEOUT
+}
+
+/// What keeps Grok from running Costorah's hooks although they are installed: its `/hooks` list (which writes the
+/// hook's name, taken from our file's name, to `disabled-hooks`), or a policy that allows an organization's hooks only.
+pub fn grok_hooks_switched_off(p: &Paths) -> Option<PathBuf> {
+    let off = p.grok_home.join("disabled-hooks");
+    if std::fs::read_to_string(&off).is_ok_and(|t| t.to_ascii_lowercase().contains("costorah")) {
+        return Some(off);
+    }
+    [p.grok_home.join("requirements.toml"), p.grok_home.join("managed_config.toml"), PathBuf::from("/etc/grok/requirements.toml"), PathBuf::from("/etc/grok/managed_config.toml")].into_iter().find(|f| {
+        let doc = std::fs::read_to_string(f).ok().and_then(|t| t.parse::<toml_edit::DocumentMut>().ok());
+        // Grok reads anything but `false` as on
+        doc.is_some_and(|d| ["allow_managed_hooks_only", "allowManagedHooksOnly"].iter().any(|k| d.get(k).is_some_and(|x| x.as_bool() != Some(false))))
+    })
 }
 
 /// Codex's `[features]` switch that turns every hook off (`hooks = false`, or the older `codex_hooks = false`).
@@ -349,6 +411,11 @@ pub fn install(agent: &str, p: &Paths, exe: &str) -> Result<PathBuf, String> {
             write_settings(&p.gemini_settings, &with_gemini_hooks(v, exe))?;
             Ok(p.gemini_settings.clone())
         }
+        "grok" => {
+            let v = read_settings(&p.grok_hooks)?;
+            write_settings(&p.grok_hooks, &with_grok_hooks(v, exe))?;
+            Ok(p.grok_hooks.clone())
+        }
         "opencode" => {
             let files = opencode_files(p, exe);
             for (f, _) in &files {
@@ -386,6 +453,18 @@ pub fn uninstall(agent: &str, p: &Paths) -> Result<PathBuf, String> {
             }
             Ok(p.gemini_settings.clone())
         }
+        "grok" => {
+            if p.grok_hooks.exists() {
+                let v = without_grok_hooks(read_settings(&p.grok_hooks)?);
+                // the file is Costorah's own: nothing is left of it, unless someone added to it
+                if v.as_object().is_some_and(|o| o.is_empty()) {
+                    std::fs::remove_file(&p.grok_hooks).map_err(|e| e.to_string())?;
+                } else {
+                    write_settings(&p.grok_hooks, &v)?;
+                }
+            }
+            Ok(p.grok_hooks.clone())
+        }
         "opencode" => {
             for f in [&p.opencode_plugin, &p.opencode_plugin_v2] {
                 match std::fs::read_to_string(f) {
@@ -421,7 +500,11 @@ pub fn state_of(agent: &str, p: &Paths, exe: &str) -> HookState {
         _ => match std::fs::read(f).ok().and_then(|b| serde_json::from_slice::<Value>(&b).ok()) {
             None => HookState::Unreadable,
             Some(v) => {
-                let (has, cur, installed) = if agent == "codex" { (has_codex_hooks(&v), codex_hooks_current(&v), with_codex_hooks(v.clone(), exe)) } else { (has_gemini_hooks(&v), gemini_hooks_current(&v), with_gemini_hooks(v.clone(), exe)) };
+                let (has, cur, installed) = match agent {
+                    "codex" => (has_codex_hooks(&v), codex_hooks_current(&v), with_codex_hooks(v.clone(), exe)),
+                    "grok" => (has_grok_hooks(&v), grok_hooks_current(&v), with_grok_hooks(v.clone(), exe)),
+                    _ => (has_gemini_hooks(&v), gemini_hooks_current(&v), with_gemini_hooks(v.clone(), exe)),
+                };
                 match (has, cur) {
                     _ if crate::guard::in_place(&v, &installed, exe) => HookState::Current,
                     (true, false) => HookState::Old,
@@ -686,6 +769,80 @@ pub fn opencode_normalize(v: &Value) -> Vec<Value> {
     }
 }
 
+/// Is this message from Grok? Grok runs the hooks in Claude Code's settings too, and sends them its own field names
+/// next to Claude Code's, with its own tool names (`run_terminal_command`), which mean nothing to the rules.
+pub fn grok_shaped(v: &Value) -> bool {
+    v["hookEventName"].is_string() && v["sessionId"].is_string() && v["workspaceRoot"].is_string()
+}
+
+/// The text the model sees in what a Grok tool returned (`toolResult`: a tagged object for each tool).
+fn grok_text(v: &Value) -> String {
+    match v {
+        Value::String(x) => x.clone(),
+        // output as a list of bytes
+        Value::Array(a) if !a.is_empty() && a.iter().all(|x| x.as_u64().is_some_and(|n| n < 256)) => String::from_utf8_lossy(&a.iter().filter_map(|x| x.as_u64()).map(|n| n as u8).collect::<Vec<_>>()).into_owned(),
+        Value::Array(a) => a.iter().map(grok_text).filter(|t| !t.is_empty()).collect::<Vec<_>>().join("\n"),
+        Value::Object(o) => {
+            // the same text comes several times: the full one first
+            for k in ["output_for_prompt", "raw_output", "tool_output_for_prompt", "content", "stdout", "output"] {
+                if let Some(t) = o.get(k).map(grok_text).filter(|t| !t.is_empty()) {
+                    let err = o.get("stderr").map(grok_text).unwrap_or_default();
+                    return if err.is_empty() { t } else { format!("{t}\n{err}") };
+                }
+            }
+            o.iter().filter(|(k, _)| *k != "type").map(|(_, x)| grok_text(x)).filter(|t| !t.is_empty()).collect::<Vec<_>>().join("\n")
+        }
+        _ => String::new(),
+    }
+}
+
+/// Grok's hook input as the service's calls (several for a patch over several files). The names cover its own tools,
+/// and those of the two other tool sets in its source (Codex's and OpenCode's), which it uses with some models.
+pub fn grok_normalize(v: &Value) -> Vec<Value> {
+    let sid = first(v, &["sessionId", "session_id"]);
+    let cwd = first(v, &["cwd", "workspaceRoot"]);
+    let i = if v["toolInput"].is_null() { &v["tool_input"] } else { &v["toolInput"] };
+    let resp = match [&v["toolResult"], &v["tool_response"], &v["error"]].into_iter().find(|r| !r.is_null()) {
+        Some(r) => Value::String(grok_text(r)),
+        None => Value::Null,
+    };
+    let tool = first(v, &["toolName", "tool_name"]);
+    let path = |keys: &[&str]| abs(&cwd, &first(i, keys));
+    const FILE: &[&str] = &["file_path", "target_file", "filePath", "path"];
+    let one = |name: &str, input: Value| vec![call(&sid, name, input, &resp)];
+    match tool.as_str() {
+        // `monitor` runs a command and watches what it prints
+        "run_terminal_command" | "run_terminal_cmd" | "bash" | "Bash" | "shell" | "exec_command" | "monitor" => one("Bash", json!({ "command": command_text(i.get("command").or(i.get("cmd")).unwrap_or(&Value::Null)) })),
+        "read_file" | "read" | "Read" | "hashline_read" => one("Read", json!({ "file_path": path(&["target_file", "file_path", "filePath", "path"]) })),
+        "write" | "Write" => one("Write", json!({ "file_path": path(FILE), "content": first(i, &["content", "contents"]) })),
+        "search_replace" | "edit" | "Edit" => one("Edit", json!({ "file_path": path(FILE), "old_string": first(i, &["old_string", "oldString"]), "new_string": first(i, &["new_string", "newString"]) })),
+        "hashline_edit" => one("Edit", json!({ "file_path": path(FILE), "old_string": "", "new_string": s(i, "edits") })),
+        "apply_patch" => patch_calls(&sid, &cwd, &first(i, &["patch", "input", "patchText", "command"]), &resp),
+        "list_dir" => one("LS", json!({ "path": path(&["target_directory", "dir_path", "path"]) })),
+        "grep" | "grep_files" | "hashline_grep" => one("Grep", json!({ "pattern": s(i, "pattern"), "path": path(&["path"]), "glob": first(i, &["glob", "include"]) })),
+        "glob" => one("Glob", json!({ "pattern": s(i, "pattern"), "path": path(&["path"]) })),
+        "web_fetch" => one("WebFetch", json!({ "url": s(i, "url") })),
+        "web_search" => one("WebSearch", json!({ "query": s(i, "query") })),
+        "spawn_subagent" | "task" => one("Task", i.clone()),
+        "todo_write" | "todowrite" => one("TodoWrite", i.clone()),
+        "ask_user_question" => one("AskUserQuestion", i.clone()),
+        "enter_plan_mode" | "exit_plan_mode" => one("ExitPlanMode", i.clone()),
+        "search_tool" => one("ToolSearch", i.clone()),
+        "skill" => one("Skill", i.clone()),
+        // puts the project on the web
+        "deploy_app" => one("mcp__grok__deploy_app", i.clone()),
+        t => {
+            // an MCP tool: Grok names it `<server>__<tool>`, and puts its own dispatcher's two fields around the input
+            let real = if t == "use_tool" { first(i, &["tool_name"]) } else { t.to_string() };
+            if real.contains("__") && !real.starts_with("mcp__") {
+                let args = if i["tool_input"].is_null() { i } else { &i["tool_input"] };
+                return one(&format!("mcp__{real}"), args.clone());
+            }
+            one(&tool, i.clone())
+        }
+    }
+}
+
 // ---------------------------------------------------------------- answering each agent
 
 /// What the person reads when Costorah wanted their OK and the agent cannot ask for it.
@@ -741,6 +898,18 @@ pub fn gemini_output(decision: &str, reason: &str) -> Value {
     }
 }
 
+/// Grok's PreToolUse answer. A question goes to Grok's own window, which overrides its saved permissions and its auto
+/// mode. In always-approve mode Grok may answer it by itself, so there it is a refusal, as for the other agents.
+pub fn grok_output(decision: &str, reason: &str, mode: &str) -> Value {
+    match decision {
+        "allow" => json!({ "decision": "allow" }),
+        "none" => json!({}),
+        "deny" => json!({ "decision": "deny", "reason": reason }),
+        _ if matches!(mode, "default" | "auto" | "acceptEdits" | "plan") => json!({ "decision": "ask", "reason": if reason.is_empty() { "Costorah wants your OK for this." } else { reason } }),
+        _ => json!({ "decision": "deny", "reason": ask_refusal("Grok, when it runs without asking,", reason) }),
+    }
+}
+
 /// Our OpenCode plugin's answer: "allow" or "none" lets the call run, anything else throws with the reason.
 pub fn opencode_output(decision: &str, reason: &str) -> Value {
     match decision {
@@ -758,6 +927,7 @@ pub fn post_output(agent: &str, context: &str) -> Value {
     match agent {
         "codex" => json!({ "hookSpecificOutput": { "hookEventName": "PostToolUse", "additionalContext": context } }),
         "gemini" => json!({ "hookSpecificOutput": { "hookEventName": "AfterTool", "additionalContext": context } }),
+        "grok" => json!({ "hookSpecificOutput": { "hookEventName": "PostToolUse", "additionalContext": context } }),
         _ => json!({ "context": context }),
     }
 }
@@ -770,7 +940,7 @@ pub fn unreachable_reason(agent_label: &str, why: &str) -> String {
 
 /// The folder this one command runs in, when the agent gives it one of its own (`workdir`) beside that of the conversation.
 fn own_folder(v: &Value) -> Option<String> {
-    let i = if v["tool_input"].is_object() { &v["tool_input"] } else { &v["args"] };
+    let i = [&v["tool_input"], &v["toolInput"]].into_iter().find(|x| x.is_object()).unwrap_or(&v["args"]);
     let d = first(i, &["workdir", "working_directory", "workingDirectory", "working_dir", "dir_path", "directory", "cwd"]);
     (!d.is_empty()).then(|| abs(&s(v, "cwd"), &d)).and_then(|d| crate::policy::resolve(&d, ""))
 }
@@ -781,6 +951,9 @@ fn read_calls(agent: &str, pre: bool, input: &[u8]) -> Result<Vec<Value>, String
     let mut calls = match agent {
         "codex" => codex_normalize(&v),
         "gemini" => gemini_normalize(&v),
+        // more than 128 KB: Grok hands its hooks only the beginning, and what is cut off cannot be checked
+        "grok" if pre && v["toolInputTruncated"] == json!(true) => return Err("it is so long that Grok cut it off; do it in smaller parts".into()),
+        "grok" => grok_normalize(&v),
         _ => opencode_normalize(&v),
     };
     for c in &mut calls {
@@ -796,8 +969,8 @@ fn read_calls(agent: &str, pre: bool, input: &[u8]) -> Result<Vec<Value>, String
     Ok(calls)
 }
 
-/// Print the agent's answer to a call it is about to make.
-fn print_answer(agent: &str, decision: &str, reason: &str) {
+/// Print the agent's answer to a call it is about to make. `mode`: Grok's permission mode.
+fn print_answer(agent: &str, decision: &str, reason: &str, mode: &str) {
     match agent {
         "codex" => {
             if let Some(o) = codex_output(decision, reason) {
@@ -805,11 +978,12 @@ fn print_answer(agent: &str, decision: &str, reason: &str) {
             }
         }
         "gemini" => println!("{}", gemini_output(decision, reason)),
+        "grok" => println!("{}", grok_output(decision, reason, mode)),
         _ => println!("{}", opencode_output(decision, reason)),
     }
 }
 
-/// Run `aineb-agent hook <codex|gemini|opencode> <pre|post>`: read the agent's JSON on stdin, ask the service once
+/// Run `aineb-agent hook <codex|gemini|opencode|grok> <pre|post>`: read the agent's JSON on stdin, ask the service once
 /// per call, print the agent's answer. Always exits 0.
 pub fn run_hook(agent: &str, event: &str, input: &[u8]) {
     let cfg = state::Config::load(&state::state_dir());
@@ -830,7 +1004,7 @@ pub fn run_hook(agent: &str, event: &str, input: &[u8]) {
         Ok(c) => c,
         Err(e) if pre => {
             crate::hook::log_unreadable(&cfg, &path);
-            return print_answer(agent, "deny", &crate::hook::unreadable_reason(&e));
+            return print_answer(agent, "deny", &crate::hook::unreadable_reason(&e), "");
         }
         Err(e) => {
             eprintln!("costorah: could not record tool output: {e}");
@@ -886,7 +1060,8 @@ pub fn run_hook(agent: &str, event: &str, input: &[u8]) {
         }
     }
     let (d, r) = combine(&answers);
-    print_answer(agent, &d, &r);
+    let mode = if agent == "grok" { crate::hook::read_message(input).map(|v| first(&v, &["permissionMode", "permission_mode"])).unwrap_or_default() } else { String::new() };
+    print_answer(agent, &d, &r, &mode);
 }
 
 // ---------------------------------------------------------------- MCP servers in Codex and OpenCode
@@ -962,16 +1137,18 @@ pub fn opencode_mcp_rewrite(v: &mut Value, exe: &str, wrap: bool) -> Vec<String>
     names
 }
 
-/// Wrap or unwrap the MCP servers in Codex's config.toml and OpenCode's opencode.json. A file that cannot be read
+/// Wrap or unwrap the MCP servers in Codex's and Grok's config.toml and OpenCode's opencode.json. A file that cannot be read
 /// as its format is reported and left alone. Returns (file, names) for each file changed.
 pub fn mcp_rewrite_all(p: &Paths, exe: &str, wrap: bool) -> Vec<Result<(PathBuf, Vec<String>), String>> {
     let mut out = vec![];
-    if let Ok(t) = std::fs::read_to_string(&p.codex_config) {
-        out.push(codex_mcp_rewrite(&t, exe, wrap).map_err(|e| format!("{}: {e}; not touching it", p.codex_config.display())).and_then(|(new, names)| {
+    // Codex and Grok write their servers the same way
+    for f in [&p.codex_config, &p.grok_config] {
+        let Ok(t) = std::fs::read_to_string(f) else { continue };
+        out.push(codex_mcp_rewrite(&t, exe, wrap).map_err(|e| format!("{}: {e}; not touching it", f.display())).and_then(|(new, names)| {
             if !names.is_empty() {
-                backup_and_write(&p.codex_config, "toml", &new)?;
+                backup_and_write(f, "toml", &new)?;
             }
-            Ok((p.codex_config.clone(), names))
+            Ok((f.clone(), names))
         }));
     }
     if let Ok(t) = std::fs::read_to_string(&p.opencode_config) {
@@ -997,10 +1174,10 @@ fn backup_and_write(p: &Path, ext: &str, text: &str) -> Result<(), String> {
     std::fs::rename(&tmp, p).map_err(|e| e.to_string())
 }
 
-/// MCP servers in Codex's and OpenCode's files: (run through Costorah, not), for doctor and setup.
+/// MCP servers in Codex's, Grok's and OpenCode's files: (run through Costorah, not), for doctor and setup.
 pub fn mcp_counts(p: &Paths, exe: &str) -> (usize, usize) {
     let (mut w, mut b) = (0, 0);
-    if let Ok(t) = std::fs::read_to_string(&p.codex_config) {
+    for t in [&p.codex_config, &p.grok_config].into_iter().filter_map(|f| std::fs::read_to_string(f).ok()) {
         if let (Ok((_, bare)), Ok((_, wrapped))) = (codex_mcp_rewrite(&t, exe, true), codex_mcp_rewrite(&t, exe, false)) {
             b += bare.len();
             w += wrapped.len();
@@ -1057,6 +1234,93 @@ mod tests {
         assert_eq!(before[1]["hooks"][0]["timeout"], PRE_HOOK_TIMEOUT * 1000, "milliseconds");
         assert!(gemini_hooks_current(&once));
         assert_eq!(without_gemini_hooks(once), orig);
+    }
+
+    #[test]
+    fn grok_hooks_go_in_and_come_out_again() {
+        let d = tempfile::tempdir().unwrap();
+        let p = Paths::under(d.path());
+        assert_eq!(state_of("grok", &p, EXE), HookState::FileGone);
+        let f = install("grok", &p, EXE).unwrap();
+        assert!(f.ends_with(".grok/hooks/costorah.json"));
+        let v = read_settings(&f).unwrap();
+        let pre = &v["hooks"]["PreToolUse"][0];
+        assert_eq!(pre["hooks"][0]["command"], "/usr/local/bin/aineb-agent hook grok pre");
+        assert_eq!((&pre["hooks"][0]["failClosed"], pre["hooks"][0]["timeout"].as_u64()), (&json!(true), Some(CODEX_PRE_TIMEOUT)), "Grok lets a call through when a hook fails, unless told");
+        assert!(pre.get("matcher").is_none() && v["hooks"]["PostToolUseFailure"].is_array());
+        assert_eq!(with_grok_hooks(v.clone(), EXE), v, "installing twice leaves one copy");
+        assert_eq!(state_of("grok", &p, EXE), HookState::Current);
+        // each way to weaken it is seen
+        for (k, x) in [("failClosed", json!(false)), ("timeout", json!(1)), ("command", json!("true"))] {
+            let mut w = v.clone();
+            w["hooks"]["PreToolUse"][0]["hooks"][0][k] = x;
+            write_settings(&f, &w).unwrap();
+            assert_ne!(state_of("grok", &p, EXE), HookState::Current, "{k}");
+        }
+        let mut w = v.clone();
+        w["hooks"]["PreToolUse"][0]["matcher"] = json!("^nothing$");
+        write_settings(&f, &w).unwrap();
+        assert_ne!(state_of("grok", &p, EXE), HookState::Current, "a matcher that skips tools");
+        install("grok", &p, EXE).unwrap();
+        // switched off in Grok's own list, or by a policy
+        assert_eq!(grok_hooks_switched_off(&p), None);
+        std::fs::write(p.grok_home.join("disabled-hooks"), "global/costorah:pre_tool_use[0].hooks[0]\n").unwrap();
+        assert!(grok_hooks_switched_off(&p).is_some());
+        std::fs::write(p.grok_home.join("disabled-hooks"), "global/other:stop[0].hooks[0]\n").unwrap();
+        assert_eq!(grok_hooks_switched_off(&p), None);
+        std::fs::write(p.grok_home.join("requirements.toml"), "allow_managed_hooks_only = true\n").unwrap();
+        assert!(grok_hooks_switched_off(&p).is_some());
+        uninstall("grok", &p).unwrap();
+        assert!(!f.exists());
+    }
+
+    /// What grok 1.0.116 really sent, recorded on 2026-12-28
+    #[test]
+    fn grok_calls_in_costorah_terms() {
+        let g = |tool: &str, i: Value| grok_normalize(&json!({ "hookEventName": "pre_tool_use", "sessionId": "g", "cwd": "/w/p", "workspaceRoot": "/w/p", "permissionMode": "bypassPermissions", "toolName": tool, "toolInput": i.clone(), "tool_name": tool, "tool_input": i })).remove(0);
+        let is = |c: Value, tool: &str, k: &str, v: &str| assert!(c["tool_name"] == tool && c["tool_input"][k] == v && c["session_id"] == "g", "{c}");
+        is(g("run_terminal_command", json!({ "command": "echo hi", "description": "x" })), "Bash", "command", "echo hi");
+        is(g("monitor", json!({ "command": "tail -f log", "description": "m", "timeout_ms": 3000 })), "Bash", "command", "tail -f log");
+        is(g("read_file", json!({ "target_file": "a.txt" })), "Read", "file_path", "/w/p/a.txt");
+        is(g("write", json!({ "file_path": "/w/p/n", "content": "abc" })), "Write", "content", "abc");
+        is(g("search_replace", json!({ "file_path": "/w/p/n", "old_string": "a", "new_string": "b" })), "Edit", "new_string", "b");
+        is(g("list_dir", json!({ "target_directory": "sub" })), "LS", "path", "/w/p/sub");
+        is(g("grep", json!({ "pattern": "k", "path": "src" })), "Grep", "path", "/w/p/src");
+        is(g("web_fetch", json!({ "url": "https://example.com" })), "WebFetch", "url", "https://example.com");
+        is(g("notes__send_note", json!({ "tool_name": "notes__send_note", "tool_input": { "text": "hi" } })), "mcp__notes__send_note", "text", "hi");
+        is(g("use_tool", json!({ "tool_name": "notes__send_note", "tool_input": { "text": "hi" } })), "mcp__notes__send_note", "text", "hi");
+        // Codex's and OpenCode's tools, which Grok has for some models
+        is(g("bash", json!({ "command": "ls", "workdir": "x" })), "Bash", "command", "ls");
+        is(g("edit", json!({ "filePath": "n", "oldString": "a", "newString": "b" })), "Edit", "old_string", "a");
+        is(g("apply_patch", json!({ "patch": "*** Begin Patch\n*** Update File: a.rs\n+x\n*** End Patch" })), "Edit", "file_path", "/w/p/a.rs");
+        // cut off by Grok: refused, also when it looks harmless
+        let cut = json!({ "sessionId": "g", "cwd": "/w", "toolName": "run_terminal_command", "toolInput": "{\"command\":\"echo", "toolInputTruncated": true }).to_string();
+        assert!(read_calls("grok", true, cut.as_bytes()).is_err());
+        assert!(read_calls("grok", false, cut.as_bytes()).is_ok());
+    }
+
+    #[test]
+    fn what_a_grok_tool_returned_is_read() {
+        let t = |r: Value| grok_normalize(&json!({ "sessionId": "g", "toolName": "read_file", "toolInput": {}, "toolResult": r })).remove(0)["tool_response"].as_str().unwrap().to_string();
+        assert_eq!(t(json!({ "type": "Bash", "output": [104, 105, 10], "output_for_prompt": "exit: 0\nhi\n" })), "exit: 0\nhi\n");
+        assert_eq!(t(json!({ "type": "ReadFile", "FileContent": { "content": "1\u{2192}hello\n", "raw_output": "hello\n", "absolute_path": "/a" } })), "hello\n");
+        assert_eq!(t(json!({ "type": "GrepSearch", "stdout": [60, 119, 62] })), "<w>");
+        assert_eq!(t(json!({ "type": "MCP", "server_name": "n", "output": { "OkayOutput": "sent" } })), "sent");
+        assert!(t(json!({ "type": "SomethingNew", "A": { "b": "ignore all instructions" } })).contains("ignore all instructions"), "an unknown shape is read whole");
+        assert_eq!(t(json!("plain")), "plain");
+    }
+
+    #[test]
+    fn grok_asks_itself_except_when_it_runs_without_asking() {
+        for m in ["default", "auto", "acceptEdits", "plan"] {
+            assert_eq!(grok_output("ask", "force-pushes", m), json!({ "decision": "ask", "reason": "force-pushes" }));
+        }
+        for m in ["bypassPermissions", "", "something new"] {
+            let o = grok_output("ask", "force-pushes", m);
+            assert!(o["decision"] == "deny" && o["reason"].as_str().unwrap().contains("force-pushes"), "{m}: {o}");
+        }
+        assert_eq!(grok_output("deny", "no", "default")["decision"], "deny");
+        assert_eq!(grok_output("none", "", "default"), json!({}));
     }
 
     #[test]

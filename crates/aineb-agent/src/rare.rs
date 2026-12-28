@@ -227,7 +227,7 @@ fn other_shell_sets(cmd: &str) -> bool {
 
 /// Agents that work without Costorah's hooks, or with the hooks out of reach.
 fn unwatched(c: &[String]) -> bool {
-    const OTHER: &[&str] = &["hermes", "openclaw", "pi", "agy", "amp", "grok", "goose", "aider", "crush", "droid", "qwen", "kilo", "auggie", "plandex", "interpreter", "openhands", "cline", "roo", "forge", "kiro-cli", "q", "kimi", "vibe"];
+    const OTHER: &[&str] = &["hermes", "openclaw", "pi", "agy", "amp", "goose", "aider", "crush", "droid", "qwen", "kilo", "auggie", "plandex", "interpreter", "openhands", "cline", "roo", "forge", "kiro-cli", "q", "kimi", "vibe"];
     let n = name(&c[0]);
     let a: Vec<&str> = c[1..].iter().map(String::as_str).collect();
     let shows = a.iter().any(|x| matches!(*x, "--version" | "-V" | "--help" | "-h" | "help" | "version" | "doctor" | "login" | "logout" | "list"));

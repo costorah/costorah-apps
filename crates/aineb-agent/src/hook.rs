@@ -340,6 +340,19 @@ pub fn run(agent: &str, event: &str) {
     }
     let mut input = Vec::new();
     let _ = std::io::stdin().read_to_end(&mut input);
+    if agent == "claude-code" {
+        if read_message(&input).is_ok_and(|v| crate::agents::grok_shaped(&v)) {
+            // Grok runs Claude Code's hooks as well. With Costorah's own hooks for Grok in place, those check the call;
+            // without them, this one does, by Grok's names.
+            let p = crate::agents::Paths::default_paths();
+            let exe = std::env::current_exe().and_then(|x| x.canonicalize()).map(state::plain_path).unwrap_or_default();
+            let own = crate::agents::state_of("grok", &p, &exe.to_string_lossy()) == crate::agents::HookState::Current;
+            if !own || crate::agents::grok_hooks_switched_off(&p).is_some() {
+                crate::agents::run_hook("grok", event, &input);
+            }
+            return;
+        }
+    }
     let cfg = Config::load(&state::state_dir());
     let path = match (agent, event) {
         ("claude-code", "pre") => "/v1/claude-code/pre-tool-use",

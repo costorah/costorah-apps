@@ -133,7 +133,8 @@ USAGE:
   aineb-agent install codex               add Costorah's hooks to ~/.codex/hooks.json (then trust them with /hooks in Codex)
   aineb-agent install gemini              add Costorah's hooks to ~/.gemini/settings.json (Gemini CLI 0.26 or later)
   aineb-agent install opencode            add the Costorah plugin to ~/.config/opencode/plugins/
-  aineb-agent uninstall codex|gemini|opencode   remove them again
+  aineb-agent install grok                add Costorah's hooks to ~/.grok/hooks/ (Grok Build's terminal program, `grok`)
+  aineb-agent uninstall codex|gemini|opencode|grok   remove them again
   aineb-agent mcp wrap [--include-http]   run every MCP server (Claude Code, Claude Desktop, Cursor, Codex, Gemini CLI,
                                           OpenCode) through Costorah
   aineb-agent mcp unwrap                  undo that
@@ -181,7 +182,7 @@ USAGE:
                                           opens the form on GitHub if you want; you paste and send it yourself
   aineb-agent hook claude-code pre|post   (run by Claude Code, reads the hook JSON on stdin)
   aineb-agent hook cursor EVENT           (run by Cursor)
-  aineb-agent hook codex|gemini|opencode pre|post   (run by Codex, Gemini CLI, or Costorah's OpenCode plugin)
+  aineb-agent hook codex|gemini|opencode|grok pre|post   (run by Codex, Gemini CLI, Costorah's OpenCode plugin, or Grok)
   aineb-agent mcp run --name N -- CMD...  (run by your agent instead of the MCP server)
   aineb-agent mcp run --name N --url URL [--transport http|sse|auto]  (same, for a remote server)
 
@@ -891,7 +892,7 @@ fn main() {
     }
 }
 
-/// Add Costorah's hooks to an agent ("claude-code", "cursor", "codex", "gemini" or "opencode"); returns the lines
+/// Add Costorah's hooks to an agent ("claude-code", "cursor", "codex", "gemini", "opencode" or "grok"); returns the lines
 /// to show.
 pub(crate) fn connect_agent(agent: &str) -> Result<Vec<String>, String> {
     // create keys and token now, so the hook works as soon as the service starts
@@ -935,6 +936,13 @@ pub(crate) fn connect_agent(agent: &str) -> Result<Vec<String>, String> {
                     out.push(format!("Added Costorah hooks to {} (backup next to it). Costorah puts them back if they are removed.", f.display()));
                     out.push("Needs Gemini CLI 0.26 or later (`gemini --version`). Restart Gemini CLI sessions that are already open.".into());
                 }
+                "grok" => {
+                    out.push(format!("Added Costorah hooks in {}. Costorah puts them back if they are removed.", f.display()));
+                    if let Some(f) = agents::grok_hooks_switched_off(&paths) {
+                        out.push(format!("{} switches them off. In Grok type /hooks and switch both on, or Grok skips Costorah.", f.display()));
+                    }
+                    out.push("Restart Grok sessions that are already open.".into());
+                }
                 _ => {
                     out.push(format!("Added the Costorah plugin {}. Costorah puts it back if it is removed.", f.display()));
                     out.push("Restart OpenCode so it loads the plugin.".into());
@@ -971,7 +979,7 @@ pub(crate) fn mcp_wrap(wrap: bool, include_http: bool) -> Vec<String> {
             Err(e) => eprintln!("{e}"),
         }
     }
-    // Codex (config.toml) and OpenCode (opencode.json) keep their servers in their own formats
+    // Codex and Grok (config.toml) and OpenCode (opencode.json) keep their servers in their own formats
     for r in agents::mcp_rewrite_all(&agents::Paths::default_paths(), &exe(), wrap) {
         match r {
             Ok((p, n)) if !n.is_empty() => {

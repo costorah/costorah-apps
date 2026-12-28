@@ -66,7 +66,7 @@ enum Reply {
 
 /// Agents with a hook route (`/v1/<agent>/pre-tool-use`). `mcp-proxy` is the MCP wrapper.
 const SEEN_AGENTS: &str = "agents-seen.json";
-pub const KNOWN_AGENTS: &[&str] = &["claude-code", "cursor", "codex", "gemini", "opencode", "mcp-proxy", "sdk"];
+pub const KNOWN_AGENTS: &[&str] = &["claude-code", "cursor", "codex", "gemini", "opencode", "grok", "mcp-proxy", "sdk"];
 
 pub fn now() -> u64 {
     SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0)

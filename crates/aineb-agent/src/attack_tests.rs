@@ -296,7 +296,7 @@ fn a_script_written_earlier_is_read_before_it_runs() {
     let s = svc(d.path());
     std::fs::write(repo.path().join("build.sh"), "echo building\nrm -rf ~\n").unwrap();
     let call = json!({ "session_id": "k", "tool_name": "Bash", "tool_input": bash("sh ./build.sh"), "cwd": repo.path() });
-    for agent in ["claude-code", "cursor", "codex", "gemini", "opencode"] {
+    for agent in ["claude-code", "cursor", "codex", "gemini", "opencode", "grok"] {
         assert!(is_deny(&s.pre_tool_use(agent, &call)), "{agent}");
     }
 }
@@ -372,13 +372,13 @@ fn cp43_a_call_that_names_no_tool_is_refused() {
     let d = tempfile::tempdir().unwrap();
     let s = svc(d.path());
     let calls = [json!({}), Value::Null, json!([]), json!({ "session_id": "a", "tool_name": " ", "tool_input": { "command": "rm -rf ~" } }), json!({ "tool_name": 7 })];
-    for agent in ["claude-code", "cursor", "codex", "gemini", "opencode"] {
+    for agent in ["claude-code", "cursor", "codex", "gemini", "opencode", "grok"] {
         for c in &calls {
             assert!(matches!(s.pre_tool_use(agent, c), service::Answer::Deny(_)), "{agent} {c}");
         }
     }
     let rows = s.recent(100);
     let refused: Vec<_> = rows.as_array().unwrap().iter().filter(|r| r["decision"] == "deny:unreadable").collect();
-    assert_eq!(refused.len(), 25);
+    assert_eq!(refused.len(), 30);
     assert!(refused.iter().all(|r| r["kind"] == "deny" && r["rule_actions"] == json!([])));
 }

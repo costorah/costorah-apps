@@ -139,8 +139,8 @@ fn hex(k: &[u8; 32]) -> String {
 pub fn is_instruction_file(path: &str) -> bool {
     let p = path.replace('\\', "/").to_ascii_lowercase();
     let name = p.rsplit('/').next().unwrap_or("");
-    matches!(name, "claude.md" | "claude.local.md" | "agents.md" | "agents.override.md" | "gemini.md" | ".cursorrules" | ".windsurfrules" | "copilot-instructions.md" | "skill.md")
-        || ["/.claude/commands/", "/.claude/skills/", "/.claude/agents/", "/.claude/rules/", "/.claude/output-styles/", "/.cursor/rules/", "/.cursor/commands/", "/.codex/skills/", "/.codex/prompts/", "/.agents/skills/", "/.gemini/commands/", "/.opencode/command", "/.opencode/agent", "/opencode/command", "/opencode/agent"]
+    matches!(name, "claude.md" | "claude.local.md" | "agents.md" | "agent.md" | "agents.override.md" | "gemini.md" | ".cursorrules" | ".windsurfrules" | "copilot-instructions.md" | "skill.md")
+        || ["/.claude/commands/", "/.claude/skills/", "/.claude/agents/", "/.claude/rules/", "/.claude/output-styles/", "/.cursor/rules/", "/.cursor/commands/", "/.codex/skills/", "/.codex/prompts/", "/.agents/skills/", "/.gemini/commands/", "/.opencode/command", "/.opencode/agent", "/opencode/command", "/opencode/agent", "/.grok/rules/", "/.grok/skills/", "/.grok/commands/", "/.grok/agents/", "/.grok/workflows/"]
             .iter()
             .any(|d| p.contains(d))
         || p.contains("/.claude/projects/") && p.contains("/memory/")
@@ -160,7 +160,7 @@ fn instructs(path: &str, home: &str) -> For {
     if let Some((slug, _)) = p.split_once("/.claude/projects/").and_then(|(_, r)| r.split_once("/memory/")) {
         return For::Project(slug.into());
     }
-    let dir = [".claude", ".cursor", ".codex", ".agents", ".gemini", ".opencode", ".github", ".config"]
+    let dir = [".claude", ".cursor", ".codex", ".agents", ".gemini", ".opencode", ".grok", ".github", ".config"]
         .iter()
         .filter_map(|d| p.find(&format!("/{d}/")))
         .min()
@@ -208,6 +208,7 @@ pub fn agents_started(cmd: &str) -> Vec<&'static str> {
                 "gemini" | "gemini-cli" => "gemini",
                 "opencode" | "opencode-ai" => "opencode",
                 "cursor-agent" => "cursor",
+                "grok" => "grok",
                 _ => continue,
             };
             if !out.contains(&agent) {

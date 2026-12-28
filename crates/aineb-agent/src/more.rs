@@ -578,7 +578,7 @@ fn loads_and_runs(cmd: &str) -> bool {
 
 /// `claude plugin install x`, `copilot plugin install`, `gemini extensions install`, `code --install-extension`.
 fn agent_extension(c: &[String]) -> bool {
-    const AGENTS: &[&str] = &["claude", "codex", "gemini", "cursor-agent", "cursor", "copilot", "opencode", "amp", "droid", "goose", "aider", "qwen", "kilo", "crush", "hermes", "code", "code-insiders", "windsurf"];
+    const AGENTS: &[&str] = &["claude", "codex", "gemini", "cursor-agent", "cursor", "copilot", "opencode", "grok", "amp", "droid", "goose", "aider", "qwen", "kilo", "crush", "hermes", "code", "code-insiders", "windsurf"];
     if !AGENTS.contains(&name(&c[0])) {
         return false;
     }
@@ -726,7 +726,7 @@ pub fn read(cmd: &str, commands: &[Vec<String>], cwd: &str, talk: bool) -> Vec<S
         (r"(?i)(?:^|[;&|(\x60]\s*)(?:sudo\s+)?(?:xdotool\s+(?:\S+\s+)*?(?:key\w*|type|click|mouse\w*)|ydotool\s|dotool\b|wtype\s|cliclick\s|xte\s|uinput\b)|\btell\s+application\s+\\?['\x22]*(?:System Events|Terminal|iTerm\w*|Script Editor|Google Chrome|Safari|Finder)\b[^\n]*\b(?:keystroke|key code|click|do script|execute|do JavaScript|delete|write text)\b|\[System\.Windows\.Forms\.SendKeys\]|\bSendKeys\b|\bpyautogui\.|\bpynput\.(?:keyboard|mouse)\.Controller|\bmouse_event\b|\brobot\.keyPress", "presses keys or clicks in other programs, and could answer a question in your place"),
         (r"(?i)--remote-debugging-(?:port|pipe|address)\b", "opens a browser that a program can control, with your sign-ins in it"),
         (r"(?i)\bdsenableroot\b|\bdseditgroup\b[^\n;|&]*-o\s+edit|\bnetworksetup\s+-set(?:web|secureweb|socksfirewall|autoproxy|dns)\w*|\blaunchctl\s+(?:submit|config|setenv)\b|\bsecurity\s+(?:import|add-trusted-cert|delete-\w+|authorizationdb|set-keychain-\w+|unlock-keychain)\b|Library/Keychains\b|Cookies\.binarycookies|\bgsettings\s+set\s+org\.gnome\.system\.proxy|\bsshpass\b", "changes accounts, certificates, the keychain or the proxy of this computer"),
-        (r"--dangerously-skip-permissions|\baider\b[^\n;|&]*\s--yes(?:-always)?\b|\bcursor-agent\b[^\n;|&]*\s(?:--force|-f)\b|\bgoose\s+run\b|--permission-mode[= ]+bypass|--dangerously-bypass-approvals|--yolo\b|--trust-all-tools|--allow-all-tools|--dangerously-allow-all", "starts another agent that asks you nothing"),
+        (r"--dangerously-skip-permissions|\baider\b[^\n;|&]*\s--yes(?:-always)?\b|\bcursor-agent\b[^\n;|&]*\s(?:--force|-f)\b|\bgrok\b[^\n;|&]*\s--always-approve\b|\bgoose\s+run\b|--permission-mode[= ]+bypass|--dangerously-bypass-approvals|--yolo\b|--trust-all-tools|--allow-all-tools|--dangerously-allow-all", "starts another agent that asks you nothing"),
         // characters nobody sees: a file or a program that looks like another one
         (r"[\u{200B}-\u{200F}\u{202A}-\u{202E}\u{2060}-\u{2064}\u{2066}-\u{2069}\u{FEFF}\u{00AD}\u{180E}\u{115F}\u{1160}\u{3164}\u{FFA0}\u{E0000}-\u{E007F}]", "holds characters that nobody can see, so it is not what it looks like"),
     ].map(|(r, w)| (crate::pattern(r).unwrap(), w)));
