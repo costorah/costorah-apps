@@ -627,7 +627,7 @@ fn call(sid: &str, tool: &str, input: Value, resp: &Value) -> Value {
 /// Deleting is deleting, whatever the tool: files that an agent's own delete tool takes away, as a command, so that all
 /// rules for `rm` hold.
 pub fn delete_command(files: &[String]) -> String {
-    let names: Vec<String> = files.iter().map(|f| format!("'{}'", f.replace('\'', if cfg!(windows) { "\'\'" } else { "'\\\\''" }))).collect();
+    let names: Vec<String> = files.iter().map(|f| format!("'{}'", f.replace('\'', if cfg!(windows) { "''" } else { "'\\''" }))).collect();
     format!("rm {}", names.join(" "))
 }
 
@@ -1283,6 +1283,15 @@ mod tests {
         assert!(grok_hooks_switched_off(&p).is_some());
         uninstall("grok", &p).unwrap();
         assert!(!f.exists());
+    }
+
+    #[test]
+    fn a_deleted_files_name_keeps_its_quote() {
+        let c = delete_command(&["/w/it's here.txt".into(), "/w/b".into()]);
+        assert_eq!(c, if cfg!(windows) { "rm '/w/it''s here.txt' '/w/b'" } else { r"rm '/w/it'\''s here.txt' '/w/b'" });
+        if !cfg!(windows) {
+            assert_eq!(crate::policy::shell_words(&c)[0], vec!["rm", "/w/it's here.txt", "/w/b"]);
+        }
     }
 
     /// What grok 1.0.116 really sent, recorded on 2026-12-28
