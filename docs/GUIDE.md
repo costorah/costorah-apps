@@ -200,7 +200,7 @@ Limits worth knowing:
   answers. `/hooks` in Grok can switch Costorah's hooks off, and so can an organization's `allow_managed_hooks_only`; `aineb-agent
   doctor` reports both, and agents may not write those files. Grok also runs the hooks in Claude Code's settings: Costorah
   notices that and checks each call once. What a command prints later while Grok's `monitor` watches it reaches Grok without a hook.
-  The Grok Build desktop app is the former Cursor app: `aineb-agent install cursor`.
+  The Grok Build desktop app is the former Cursor app: `aineb-agent install cursor`. It was tried by hand on Windows.
 - **OpenCode**'s plugin API is cooperative too: OpenCode's `batch` tool has been reported to run tools without
   calling plugins. Use `aineb-run opencode` (Linux and macOS) when that matters.
 - For agents without any hook (Aider, Goose, ...), `aineb-run` (Linux and macOS) is the way: network and files locked, no

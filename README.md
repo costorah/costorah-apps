@@ -34,7 +34,7 @@
 
 ## 🤔 What is Costorah Personal?
 
-AI coding agents like **Claude Code**, **Cursor**, **Codex CLI**, **Gemini CLI**, **OpenCode** and **Grok Build** don't just write
+AI coding agents like **Claude Code**, **Cursor**, **Codex CLI**, **Gemini CLI** and **OpenCode** don't just write
 code. They run commands, read files and visit web pages on your computer. Almost all of that is harmless. But one bad
 step can delete your files, leak your API keys, or follow hidden instructions planted in a web page.
 
@@ -240,7 +240,6 @@ lift a built-in block or the prompt-injection protection. More in the [full guid
 | **Codex CLI** | hooks (trust them once with `/hooks`, and check that both are on) | ➖ asks on your phone or dashboard instead |
 | **Gemini CLI** (0.26+) | `BeforeTool` / `AfterTool` hooks | ➖ asks on your phone or dashboard instead |
 | **OpenCode** (1 and 2) | a plugin | ➖ asks on your phone or dashboard instead |
-| **Grok Build** in the terminal (`grok`) | hooks in `~/.grok/hooks/` | ✅ yes, except in always-approve mode |
 | **MCP servers** (incl. Claude Desktop) | `aineb-agent mcp wrap` routes them through Costorah | through the agent that uses them |
 
 For agents without hooks (Aider, Goose and others), `aineb-run` starts them inside the hard lock instead (Linux and
