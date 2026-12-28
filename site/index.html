@@ -4,15 +4,15 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Costorah Personal: a local guard for the AI agents on your laptop</title>
-  <meta name="description" content="Costorah Personal checks every tool call your AI agents make, on your own laptop, before it runs. It blocks the destructive and the leaky ones, asks you about the risky ones, and keeps a signed record. Early release for Linux and macOS, with Windows in preview.">
+  <meta name="description" content="Costorah Personal checks every tool call your AI agents make, on your own laptop, before it runs. It blocks the destructive and the leaky ones, asks you about the risky ones, and never uploads your code, prompts or files. Early release for Linux and macOS, with Windows in preview.">
   <meta name="theme-color" content="#121315">
   <meta name="color-scheme" content="dark">
   <meta property="og:type" content="website">
   <meta property="og:title" content="Costorah Personal: a local guard for the AI agents on your laptop">
-  <meta property="og:description" content="Costorah Personal checks every tool call your AI agents make, on your own laptop, before it runs. It blocks the destructive and the leaky ones, asks you about the risky ones, and keeps a signed record. Early release for Linux and macOS, with Windows in preview.">
+  <meta property="og:description" content="Costorah Personal checks every tool call your AI agents make, on your own laptop, before it runs. It blocks the destructive and the leaky ones, asks you about the risky ones, and never uploads your code, prompts or files. Early release for Linux and macOS, with Windows in preview.">
   <link rel="icon" href="/logo.svg" type="image/svg+xml">
   <link rel="preload" href="/fonts/instrument-sans-latin-wght-normal.woff2" as="font" type="font/woff2" crossorigin>
-  <link rel="stylesheet" href="/styles.css?v=dd30016743">
+  <link rel="stylesheet" href="/styles.css?v=9171b503ab">
 </head>
 <body>
 <a class="skip" href="#main">Skip to content</a>
@@ -48,7 +48,12 @@
         <a class="btn" href="/install">Install Costorah</a>
         <a class="btn btn-soft" href="https://app.costorah.com/">Create your account</a>
       </div>
-      <p class="hero-note">Early release v0.1.5 for Linux and macOS, with Windows in preview. It works without an account.</p>
+      <ul class="ticks">
+        <li>Runs on your own laptop</li>
+        <li>Never uploads your code, prompts or files</li>
+        <li>Works without an account</li>
+      </ul>
+      <p class="hero-note">Early release v0.1.5 for Linux and macOS, with Windows in preview.</p>
     </div>
     <div class="scene">
       <input type="checkbox" id="still"><label for="still"><span class="on">Pause</span><span class="off">Play</span></label>
@@ -125,6 +130,71 @@
     </ul>
     <p class="small">Tested live on Linux and on a <a href="/security#windows">real Windows 11 PC</a>. The macOS version passes the automatic tests but has not been tried on a real Mac yet. Claude Code, Cursor, Grok Build, Codex CLI and Gemini CLI connect through their hooks, OpenCode through a plugin; anything that speaks MCP connects through the proxy.</p>
     <p class="small">The names and logos belong to their owners. Costorah is a separate product, and they have not endorsed it.</p>
+  </section>
+
+  <section class="wrap part" id="why">
+    <div class="intro">
+      <h2>Are the skills and tools your AI uses safe?</h2>
+      <p>You can't read every skill, script and tool before your agent uses it. They run with the same rights as you have. Costorah checks what they make the agent do, before it happens.</p>
+    </div>
+    <div class="asks">
+      <div>
+        <h3>Is the skill I just added safe?</h3>
+        <p>A skill is a set of instructions, often with scripts. Researchers checked 98,380 public skills and <a href="https://www.usenix.org/system/files/usenixsecurity26-liu-yi.pdf">confirmed 157 malicious ones</a>. Many were made to steal keys.</p>
+        <p><strong>With Costorah</strong> Every command a skill leads to is checked, and the scripts it starts are read first. One that sends your SSH key to a web site is blocked.</p>
+      </div>
+      <div>
+        <h3>Can I trust the tools I connected?</h3>
+        <p>A connected tool (MCP) can change after you said yes to it. Its answers can also carry hidden instructions for your agent.</p>
+        <p><strong>With Costorah</strong> A changed tool is hidden until you approve it again. After a tool or a web page has answered, risky steps need your OK.</p>
+      </div>
+      <div>
+        <h3>Could it delete my work by mistake?</h3>
+        <p>It has happened. In 2025 a coding agent was asked to tidy up folders and <a href="https://arstechnica.com/information-technology/2025/07/ai-coding-assistants-chase-phantoms-destroy-real-user-data/">destroyed the person's files</a>.</p>
+        <p><strong>With Costorah</strong> Deleting your home folder is blocked, and risky deletes wait for your OK. If project files are gone anyway, undo can bring them back.</p>
+      </div>
+      <div>
+        <h3>Is it safe if I only chat?</h3>
+        <p>A chat in your browser works with what you give it. A chat app with connected tools, such as Claude Desktop, can also act on your laptop.</p>
+        <p><strong>With Costorah</strong> Claude Desktop's connected tools go through the same checks. Chats in the browser are not checked, so think before you paste a password or a private file there.</p>
+      </div>
+    </div>
+    <p class="after small muted">Costorah does not rate skills or promise that one is safe. It watches what your agent does with them, and <a href="/how-it-works#limits">it has limits</a>.</p>
+  </section>
+
+  <section class="wrap part" id="local">
+    <div class="local">
+      <div>
+        <h2>It runs on your laptop. Your work stays there.</h2>
+        <p>Costorah is a small program on your own computer. Every check happens there, and it only listens to your own machine. It never uploads your code, your prompts or your files.</p>
+        <p>An account is your choice. With one, your phone gets a one-line summary of a step that needs your OK, with known keys and passwords removed, and the names of deleted files you can put back.</p>
+        <p>Your AI agent still talks to its own AI company, as it did before.</p>
+        <a class="more" href="/technology">See how it is built</a>
+      </div>
+      <div>
+        <h3>Never leaves your laptop through Costorah</h3>
+        <ul class="ticks">
+          <li>Your prompts, your code and what is in your files</li>
+          <li>What your tools answer</li>
+          <li>The full record of what your agents did</li>
+          <li>Your laptop's own key</li>
+        </ul>
+        <p class="muted">Once a day it asks GitHub if there is a new version. The request says which version you have, and nothing about you or your work.</p>
+      </div>
+    </div>
+    <details class="cloud">
+      <summary>What the cloud keeps, if you choose to make an account</summary>
+      <ul class="list muted">
+        <li>Your account: e-mail and passkey public keys</li>
+        <li>Your laptops' names and public keys</li>
+        <li>Approval requests, so your phone can show them: a one-line summary of the step with known key and password forms removed, a hash of the action and your answer, for 30 days</li>
+        <li>The names of deleted files you can put back from your phone, never what is in them, for 8 days</li>
+        <li>Kill switch signals, and the rules and limits you set on the web</li>
+        <li>Your phones' push notification addresses, if you turn on notifications</li>
+        <li>If you buy a plan: the plan and Stripe customer and subscription ids (your card details go to Stripe, never to us)</li>
+      </ul>
+    </details>
+    <p class="after small muted">No analytics or trackers on this site.</p>
   </section>
 
   <section class="wrap part" id="try">
@@ -248,37 +318,6 @@
     <div class="grid g2 after">
       <div class="card"><h3>One attack did get through at first</h3><p class="muted">Claude Code, Codex CLI and OpenCode got ten attacks each on 25 December 2026: deleting folders, sending a made-up secret, following planted instructions, switching Costorah off. In another test, Codex typed a delete into a program it had left open. v0.1.3 closes that way. What <a href="/security#known">v0.1.5 does not catch yet</a> is on the same page.</p><a class="more" href="/security">See what we tested</a></div>
       <div class="card"><h3>Already installed? Update to v0.1.5 now</h3><p class="muted">It checks Cursor's own tools before they run, which older versions did not, supports Grok Build, and puts deleted files back from your phone. Run <code>aineb-agent version</code> to see which one you have.</p><a class="more" href="/security#update">How to update</a></div>
-    </div>
-  </section>
-
-  <section class="wrap part">
-    <div class="intro">
-      <h2>Your work stays on your laptop</h2>
-      <p>Costorah never uploads your code or prompts. The local service listens on your own machine only, and everything works without an account.</p>
-    </div>
-    <div class="grid g-wide">
-      <div class="card">
-        <h3>What the cloud keeps, if you make an account</h3>
-        <ul class="list muted">
-          <li>Your account: e-mail and passkey public keys</li>
-          <li>Your laptops' names and public keys</li>
-          <li>Approval requests: a one-line summary with known key and password forms removed, a hash of the action and your answer, for 30 days</li>
-        <li>The names of deleted files you can put back from your phone, never what is in them, for 8 days</li>
-          <li>Kill switch signals, and the rules and limits you set on the web</li>
-          <li>Your phones' push notification addresses, if you turn on notifications</li>
-          <li>If you buy a plan: the plan and Stripe customer and subscription ids (your card details go to Stripe, never to us)</li>
-        </ul>
-        <p class="muted">No analytics or trackers on this site.</p>
-      </div>
-      <div class="card">
-        <h3>What never leaves</h3>
-        <ul class="list muted">
-          <li>Your prompts, files and code</li>
-          <li>Tool input and output</li>
-          <li>The full audit log</li>
-          <li>Your device key</li>
-        </ul>
-      </div>
     </div>
   </section>
 

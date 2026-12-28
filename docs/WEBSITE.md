@@ -97,7 +97,9 @@ deployment guide). If `app.costorah.com` was added to the Pages project's custom
 
 Every claim on the site comes from the code, the README and `docs/` as of the commit that changed it. The messages
 quoted on Follow a session and How it works are copied from `crates/aineb-agent/src/service.rs`, `policy.rs` and
-`mcpproxy.rs`, and the test counts from `corpus_tests.rs` (89 / 27 / 16). When a feature, a message or a test count
+`mcpproxy.rs`, and the test counts from `corpus_tests.rs` (89 / 27 / 16). The answers under "Are the skills and tools
+your AI uses safe?" on Home were tried with v0.1.4: a skill's script that sends an SSH key is blocked, and a skill file
+that runs a program from the internet needs an OK. Its two outside facts link to their sources. When a feature, a message or a test count
 changes, update the pages in the same pull request.
 
 With every new version, search `site/` and the README for the old version number (now `0.1.5`).
