@@ -52,6 +52,10 @@ same header navigation and footer and marks its own nav item, image alt text and
 or inline styles. CI runs it on every pull request. To add a page, add it to `NAV_PAGES` in the script if it belongs in
 the header, and copy the header and footer from another page exactly.
 
+Browsers keep `styles.css` for up to four hours, so every page links to it with a version, `/styles.css?v=...`, made from
+the file's content. After a change to `styles.css`, run the check: it prints the new link, which goes into all nine pages.
+A changed picture needs a new file name for the same reason.
+
 ## Cloudflare Pages settings
 
 In the Cloudflare dashboard: **Workers & Pages → your Pages project → Settings → Build**.
