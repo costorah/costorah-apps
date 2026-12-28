@@ -35,7 +35,7 @@ fn guarded(state: &str) -> Vec<PathBuf> {
     if !cfg!(test) {
         l.extend(std::env::current_exe());
     }
-    l.extend([".claude/settings.json", ".codex/hooks.json", ".cursor/hooks.json", ".gemini/settings.json", ".config/opencode/plugins/costorah.js"].iter().map(|f| home.join(f)));
+    l.extend([".claude/settings.json", ".codex/hooks.json", ".cursor/hooks.json", ".gemini/settings.json", ".config/opencode/plugins/costorah.js", ".grok/hooks/costorah.json"].iter().map(|f| home.join(f)));
     if !state.is_empty() {
         l.push(state.into());
     }
@@ -67,7 +67,7 @@ pub fn commands(cmd: &str, commands: &[Vec<String>], cwd: &str, state: &str) -> 
         return Some("stops Costorah, or puts something else in its place");
     }
     // a patch handed to `git apply` or `patch` in the line itself
-    if re(&PATCH, r"(?m)^(?:\+\+\+|---)\s+(?:[ab]/)?\S*(?:\.claude/settings[\w.]*\.json|\.(?:codex|cursor)/hooks\.json|\.gemini/settings\.json|\.config/opencode/)").is_match(cmd) && commands.iter().any(|c| matches!(name(&c[0]), "git" | "patch"))
+    if re(&PATCH, r"(?m)^(?:\+\+\+|---)\s+(?:[ab]/)?\S*(?:\.claude/settings[\w.]*\.json|\.(?:codex|cursor)/hooks\.json|\.gemini/settings\.json|\.config/opencode/|\.grok/(?:hooks/|config\.toml|disabled-hooks))").is_match(cmd) && commands.iter().any(|c| matches!(name(&c[0]), "git" | "patch"))
         || cmd.contains("disableAllHooks") && cmd.contains("true") && !cmd.trim_start().starts_with("grep")
     {
         return Some(SETTINGS);

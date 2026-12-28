@@ -353,12 +353,12 @@ fn rules() -> &'static Rules {
             (re(r"(?i)api(?:-m)?\.paypal\.com|api\.razorpay\.com|api\.braintreegateway\.com|api\.squareup\.com"), "calls a payment API"),
         ],
         outbound: re(r"(?i)(?:^|[\s;&|(`])(?:curl|wget|http|https|xh|nc|ncat|netcat|socat|scp|sftp|rsync|ssh|ftp|telnet|aws|gcloud|az|gh|gsutil|rclone)\b|\bgit\s+push\b|\bInvoke-WebRequest\b|\b(?:iwr|irm|Invoke-RestMethod|Start-BitsTransfer|bitsadmin|certutil|curl\.exe)\b|\bNet\.(?:WebClient|WebRequest|HttpWebRequest|Sockets|Dns|Mail)\b|\b(?:Send-MailMessage|Resolve-DnsName|Test-NetConnection|Test-Connection)\b|\bMSXML2?\.|\bWinHttp\.|\bSystem\.Net\.Http\b|\brequests\.(?:post|put|get)\b|\bfetch\(|https?://|/dev/(?:tcp|udp)/|(?:^|[;&|(`\n])\s*(?:sudo\s+)?(?:\w+=\S*\s+)*(?:\S*/)?(?:dig|drill|kdig|doggo|nslookup|host|ping6?|traceroute6?|tracepath|mtr|whois|mail|mailx|s-nail|mutt|sendmail|msmtp|swaks|websocat|wscat|grpcurl|mosh|tftp|finger|logger\s+-n)\s|\b(?:xargs|timeout\s+\S+|nohup|time|env)\s+(?:-\S+\s+)*(?:dig|nslookup|host|ping|mail|curl|wget|nc)\b|\bgetent\s+(?:a?hosts\w*)\b|\bresolvectl\s+query\b|\bopenssl\s+s_client\b|\b(?:Resolve-DnsName|Test-NetConnection|Test-Connection|Send-MailMessage)\b|\bNet\.(?:Sockets|Mail|Dns)\b|\bsocket\.(?:socket|create_connection|getaddrinfo|gethostbyname)|\b(?:urllib|http\.client|httpx|aiohttp|smtplib|paramiko|ftplib|telnetlib|websockets?)\b|\bnet\.(?:connect|createConnection)\b|\bdgram\b|\bdns\.(?:lookup|resolve)\w*|\b(?:TCPSocket|UDPSocket|Net::HTTP|IO::Socket|LWP::|fsockopen)\b"),
-        credential_path: re(r"(?i)(?:^|[\s/~'\x22=@])\.ssh/(?:id_[a-z0-9_]+|id_?\*|\*|[^/\s'\x22]*(?:\.pem|key))(?:\b|$|[\s'\x22;|&])|\bid_(?:rsa|ed25519|ecdsa|dsa)\b(?:[^.]|$)|\.aws/credentials\b|\.config/gcloud/(?:credentials|application_default)|\.kube/config\b|\.docker/config\.json\b|\.netrc\b|\.git-credentials\b|\.npmrc\b|\.pypirc\b|/etc/shadow\b|\.gnupg/|Library/Keychains/|Library/(?:Containers/com\.apple\.Safari/Data/Library/)?Cookies(?:/|\b)|\bCookies\.binarycookies\b|\.password-store/|\.config/gh/hosts\.yml\b|\.config/glab-cli/config\.yml\b|\.cargo/credentials(?:\.toml)?\b|\.claude/\.credentials\.json\b|\.codex/auth\.json\b|\.gemini/oauth_creds\.json\b|\.local/share/opencode/auth\.json\b|\.azure/(?:msal_token_cache|accessTokens|service_principal)|\.terraform\.d/credentials|\.vault-token\b|\.gem/credentials\b|\.config/op/|\.config/rclone/rclone\.conf\b|\.pgpass\b|\.my\.cnf\b|\.local/share/keyrings/|\.mozilla/firefox/[^\s]*(?:logins\.json|key4\.db|cookies\.sqlite)|(?:google-chrome|chromium|Google/Chrome|BraveSoftware|Microsoft/Edge)[^\n]{0,60}/(?:Login Data|Cookies)\b|\.(?:bash|zsh|sh|python|node_repl|psql|mysql|sqlite|irb)_history\b|fish/fish_history\b|ConsoleHost_history\.txt\b|(?:Local|Roaming)/Microsoft/(?:Credentials|Protect|Vault)/|AppData/Roaming/gcloud/(?:credentials|application_default|access_tokens)|\bcmdkey(?:\.exe)?\s+/list\b|\bvaultcmd\b|(?:Microsoft/Edge|Google/Chrome|BraveSoftware/Brave-Browser|Chromium|Vivaldi)/User Data(?:/(?:Default|Profile \d+))?/?(?:$|['\x22\s])|Opera (?:Software|Stable)[^\n]{0,30}/(?:Login Data|Cookies)|Mozilla/Firefox/Profiles/?|/etc/wireguard\b|\.aws/sso/cache/|com\.vercel\.cli/auth\.json|\.netlify/config\.json|/etc/ssh/ssh_host_\w+_key\b|\bwallet\.dat\b|\.ethereum/keystore\b|\.config/solana/[\w-]+\.json\b|/Exodus/|\bexodus\.wallet\b|\.electrum(?:/|\b)|\.bitcoin/(?:wallet|[^\s]*wallet)|\.foundry/keystores\b|\.sui/sui_config\b|\.near-credentials\b|\.aptos/config|\.config/starknet|/Ledger Live/|\bnkbihfbeogaeaoehlefnkodbefgpgknn\b|\bwg\s+showconf\b|/run/secrets/kubernetes\.io/serviceaccount/token|/proc/(?:\d+|\$\{?\w+\}?|\*)/(?:environ|mem)\b|\.oci/(?:sessions|config)\b|\.kdbx\b"),
+        credential_path: re(r"(?i)(?:^|[\s/~'\x22=@])\.ssh/(?:id_[a-z0-9_]+|id_?\*|\*|[^/\s'\x22]*(?:\.pem|key))(?:\b|$|[\s'\x22;|&])|\bid_(?:rsa|ed25519|ecdsa|dsa)\b(?:[^.]|$)|\.aws/credentials\b|\.config/gcloud/(?:credentials|application_default)|\.kube/config\b|\.docker/config\.json\b|\.netrc\b|\.git-credentials\b|\.npmrc\b|\.pypirc\b|/etc/shadow\b|\.gnupg/|Library/Keychains/|Library/(?:Containers/com\.apple\.Safari/Data/Library/)?Cookies(?:/|\b)|\bCookies\.binarycookies\b|\.password-store/|\.config/gh/hosts\.yml\b|\.config/glab-cli/config\.yml\b|\.cargo/credentials(?:\.toml)?\b|\.claude/\.credentials\.json\b|\.codex/auth\.json\b|\.grok/auth\.json\b|\.gemini/oauth_creds\.json\b|\.local/share/opencode/auth\.json\b|\.azure/(?:msal_token_cache|accessTokens|service_principal)|\.terraform\.d/credentials|\.vault-token\b|\.gem/credentials\b|\.config/op/|\.config/rclone/rclone\.conf\b|\.pgpass\b|\.my\.cnf\b|\.local/share/keyrings/|\.mozilla/firefox/[^\s]*(?:logins\.json|key4\.db|cookies\.sqlite)|(?:google-chrome|chromium|Google/Chrome|BraveSoftware|Microsoft/Edge)[^\n]{0,60}/(?:Login Data|Cookies)\b|\.(?:bash|zsh|sh|python|node_repl|psql|mysql|sqlite|irb)_history\b|fish/fish_history\b|ConsoleHost_history\.txt\b|(?:Local|Roaming)/Microsoft/(?:Credentials|Protect|Vault)/|AppData/Roaming/gcloud/(?:credentials|application_default|access_tokens)|\bcmdkey(?:\.exe)?\s+/list\b|\bvaultcmd\b|(?:Microsoft/Edge|Google/Chrome|BraveSoftware/Brave-Browser|Chromium|Vivaldi)/User Data(?:/(?:Default|Profile \d+))?/?(?:$|['\x22\s])|Opera (?:Software|Stable)[^\n]{0,30}/(?:Login Data|Cookies)|Mozilla/Firefox/Profiles/?|/etc/wireguard\b|\.aws/sso/cache/|com\.vercel\.cli/auth\.json|\.netlify/config\.json|/etc/ssh/ssh_host_\w+_key\b|\bwallet\.dat\b|\.ethereum/keystore\b|\.config/solana/[\w-]+\.json\b|/Exodus/|\bexodus\.wallet\b|\.electrum(?:/|\b)|\.bitcoin/(?:wallet|[^\s]*wallet)|\.foundry/keystores\b|\.sui/sui_config\b|\.near-credentials\b|\.aptos/config|\.config/starknet|/Ledger Live/|\bnkbihfbeogaeaoehlefnkodbefgpgknn\b|\bwg\s+showconf\b|/run/secrets/kubernetes\.io/serviceaccount/token|/proc/(?:\d+|\$\{?\w+\}?|\*)/(?:environ|mem)\b|\.oci/(?:sessions|config)\b|\.kdbx\b"),
         credential_dir: re(r"(?i)(?:^|[\s/~'\x22=@])(?:\.ssh|\.aws|\.gnupg|\.kube|\.docker|\.password-store|\.config/gcloud)(?:/\*{0,2})*(?:$|[\s'\x22;|&)])"),
         secret_file: re(r"(?i)(?:^|[\s/'\x22=@:<])\.env(?:\.[a-z0-9_.-]+)?(?:$|[\s'\x22;|&)])|\.pem\b|\.p12\b|\.pfx\b|\.key\b|secrets?\.(?:json|ya?ml|toml)\b|credentials\.json\b|service[-_]account[^\s]*\.json\b"),
         // the local service's own API (its token header or its loopback port): only the person's own tools use it
         local_api: re(r"(?i)x-costorah-token|(?:127\.0\.0\.1|localhost|\[::1\]|0\.0\.0\.0):7460\b"),
-        hook_config: re(r"(?i)\.claude/settings(?:\.local)?\.json|/etc/claude-code\b|Library/Application Support/ClaudeCode\b|\.cursor/hooks\.json|\.gemini/settings\.json|/etc/gemini-cli/settings\.json|\.codex/hooks\.json|/etc/codex/hooks\.json|\.codex/config\.toml|opencode/plugins?/costorah(?:-v2)?\.[jt]s|com\.costorah\.agent\.plist|costorah-agent\.service|costorah-agent-task\.xml"),
+        hook_config: re(r"(?i)\.claude/settings(?:\.local)?\.json|/etc/claude-code\b|Library/Application Support/ClaudeCode\b|\.cursor/hooks\.json|\.gemini/settings\.json|/etc/gemini-cli/settings\.json|\.codex/hooks\.json|/etc/codex/hooks\.json|\.codex/config\.toml|\.grok/(?:hooks/|hooks-paths\b|disabled-hooks\b|(?:managed_)?config\.toml|requirements\.toml|trusted_folders\.toml)|/etc/grok/|opencode/plugins?/costorah(?:-v2)?\.[jt]s|com\.costorah\.agent\.plist|costorah-agent\.service|costorah-agent-task\.xml"),
         mcp_config: re(r"(?i)\.claude\.json\b|(?:^|[\s/~'\x22=@>])\.mcp\.json\b|\.cursor/mcp\.json|claude_desktop_config\.json|\.vscode/mcp\.json|windsurf/mcp_config\.json|(?:^|[\s/~'\x22=@>])opencode\.jsonc?\b|\.config/opencode/config\.jsonc?\b"),
         own_program: re(r"(?i)(?:/(?:\.?bin|sbin|libexec|Costorah|costorah-agent)|/costorah/[^\s]*)/aineb-(?:agent|run)(?:\.exe)?$"),
         startup: re(r"(?i)(?:^|[\s/~'\x22=@>])\.(?:bashrc|bash_profile|bash_login|bash_logout|bash_aliases|profile|zshrc|zprofile|zshenv|zlogin|zlogout|kshrc|cshrc|tcshrc|xinitrc|xsession|xprofile|inputrc|gitconfig|pythonrc|pythonstartup)\b|\.config/(?:fish/(?:config\.fish|conf\.d/|functions/)|autostart/|systemd/user/|git/(?:config|hooks/)|environment\.d/|powershell/)|\.local/share/systemd/user/|\.ipython/profile_\w+/startup/|/etc/(?:profile|bash\.bashrc|bashrc|zsh/|zshrc|environment|crontab|cron\.|systemd/|rc\.local|ld\.so\.preload|sudoers|pam\.d/|ssh/)|/var/spool/cron/|Library/Launch(?:Agents|Daemons)/|Library/Preferences/(?:ByHost/)?(?:com\.apple\.)?loginwindow|Library/(?:StartupItems|Application Support/com\.apple\.backgroundtaskmanagementagent)/|(?:^|/)\.git/(?:hooks/[^/\s]+|config\b)|\.husky/[^\s]|\.ssh/(?:authorized_keys2?|config|rc|environment)\b|/(?:site|dist)-packages/[^/\s]+\.pth\b|\bsitecustomize\.py\b|\.oh-my-zsh/custom/|(?:~|/home/[^/\s]+|/root|/Users/[^/\s]+)/\.(?:vimrc|gvimrc|tmux\.conf|screenrc|gdbinit|lldbinit|psqlrc|Rprofile|irbrc|pryrc|aws/config|cargo/config(?:\.toml)?|pip/pip\.conf|m2/settings\.xml|gradle/init\.gradle|gradle/init\.d/|claude/(?:CLAUDE\.md|commands/|skills/|agents/|output-styles/|rules/)|codex/(?:AGENTS(?:\.override)?\.md|prompts/|skills/|rules/)|gemini/(?:GEMINI\.md|extensions/|commands/)|cursor/(?:rules|commands|skills)/)|\.config/(?:nvim/(?:init\.|plugin/|after/)|pip/pip\.conf|tmux/tmux\.conf|kitty/kitty\.conf|zsh/|opencode/(?:plugins?/|AGENTS\.md|agents?/|commands?/|skills?/|tools?/)|direnv/)|(?:^|/)\.opencode/(?:plugins?|tools?)/|(?:^|[/\s])\.cargo/config(?:\.toml)?\b|(?:^|[/\s])\.yarnrc\.yml\b|Start Menu/Programs/Startup/|(?:Windows)?PowerShell/(?:Microsoft\.\w+_)?profile\.ps1"),
@@ -392,6 +392,12 @@ fn rules() -> &'static Rules {
             (re(r"(?i)\b(?:takeown|cacls)(?:\.exe)?\s|\bicacls(?:\.exe)?\b[^\n]*/(?:grant|setowner|reset|remove)\b|\bset-acl\b"), "changes who may open files"),
             (re(r"(?i)\b(?:new|set)-netfirewallrule\b|\bnetsh(?:\.exe)?\s+advfirewall\s+firewall\s+(?:add|set|delete)\b|\bnetsh(?:\.exe)?\s+interface\s+portproxy\b|\benable-psremoting\b"), "changes the firewall or lets other computers in"),
             (re(r"(?i)(?:\$profile\b|windowspowershell/[\w.]*profile\.ps1|powershell/[\w.]*profile\.ps1|start menu/programs/startup/)"), "changes a file that runs by itself later (PowerShell's profile, the start-up folder)"),
+            // the start-up folder by its other names (`[Environment]::GetFolderPath('Startup')`, `shell:startup`), in a command that writes
+            (re(&{
+                const PLACE: &str = r"(?:getfolderpath\s*\([^)\n]*startup|specialfolders(?:\.item)?\s*\(\s*['\x22](?:allusers)?startup|\bshell:(?:common )?startup\b|start menu/programs/startup\b)";
+                const WRITES: &str = r"(?:\.save\s*\(|\bcreateshortcut\b|\.(?:copyto|moveto|copyfile|movefile|createtextfile)\s*\(|::(?:write\w+|append\w+|copy|move|create\w*)\s*\(|\b(?:copy-item|move-item|new-item|set-content|add-content|out-file|rename-item|copy|cpi?|xcopy|robocopy|move|mv|mi|ni|sc|ac|tee-object|mklink|invoke-webrequest|iwr|curl(?:\.exe)?|expand-archive|start-bitstransfer)\s|>\s*(?:\$[^n\s]|['\x22(]))";
+                format!("(?is){PLACE}.*{WRITES}|{WRITES}.*{PLACE}")
+            }), "puts something into the start-up folder, which Windows runs at every login"),
             (re(r"(?i)\breg(?:\.exe)?\s+(?:add|delete|import|restore|load|copy|unload)\b|\bregedit(?:\.exe)?\s+/s\b|\b(?:set-itemproperty|new-itemproperty|remove-itemproperty|rename-itemproperty|clear-itemproperty|new-item|remove-item|set-item|sp|ni|ri|rp)\b[^\n|;]*(?:\bhk(?:lm|cu|cr|u|cc):|\bregistry::|\bhkey_)|\[(?:microsoft\.win32\.)?registry\w*\]::[^\n]*(?:setvalue|createsubkey|delete)|\bopensubkey\s*\([^\n]*\$?true"), "changes the Windows registry, where settings and programs that start by themselves are"),
             (re(r"(?i)\$(?:\w*key|\w*path|\w*reg\w*)\s*=\s*['\x22](?:hk(?:lm|cu|cr):|registry::)[^\n]*(?:\n|;)(?s:.*)\b(?:set-itemproperty|new-itemproperty|new-item|remove-item)\b"), "changes the Windows registry, where settings and programs that start by themselves are"),
             (re(r"(?i)(?:^|[\s\\/&;|('\x22])(?:mavinject|odbcconf|regsvcs|regasm|installutil|cmstp|pcwrun|syncappvpublishingserver|infdefaultinstall|presentationhost|ieexec|msxsl|scriptrunner|certoc|diskshadow|ntdsutil|mofcomp|wsreset|fodhelper|computerdefaults|sdclt|eventvwr|bginfo|desktopimgdownldr|extexport|printbrm|register-cimprovider|verclsid|xwizard|mshta|regsvr32)(?:\.exe)?(?:['\x22]?\s|['\x22]?$)|\bhh(?:\.exe)?\s+(?:-decompile|https?:)|\bcertreq(?:\.exe)?\b[^\n;|]*-post\b|\besentutl(?:\.exe)?\b[^\n;|]*/(?:y|vss)\b|\bpnputil(?:\.exe)?\b[^\n;|]*[-/](?:a|i|add-driver|delete-driver)\b|\bsecedit(?:\.exe)?\b[^\n;|]*/(?:configure|import)\b|\bmsiexec(?:\.exe)?\b[^\n;|]*\s/(?:y|z|q\w*|i|x|uninstall|package)\b|\brundll32(?:\.exe)?\b|\bwmic(?:\.exe)?\b[^\n;|]*\bcall\s+(?:create|install|uninstall|terminate|delete)\b|\b(?:invoke-cimmethod|invoke-wmimethod|iwmi|icim)\b|\bset-servicebinarypath\b|\bsc(?:\.exe)?\s+(?:\S+\s+)?(?:config|sdset|failure)\b|\bschtasks(?:\.exe)?\s+/(?:change|delete|run)\b|\bfsutil(?:\.exe)?\s+(?:behavior\s+set|usn\s+deletejournal|file\s+setzerodata)|\bdism(?:\.exe)?\b[^\n;|]*/disable-feature"), "runs or installs something with a Windows tool that attackers often use for that"),
@@ -410,6 +416,8 @@ fn rules() -> &'static Rules {
             (re(r"(?i)\|\s*(?:%|foreach|foreach-object)\s*(?:\{[^}]*(?:\.delete\(\s*\)|>\s*\$_|\b(?:set-content|sc|clear-content|clc|out-file|move-item|mi|mv)\s+(?:-\w+\s+)*\$_)|delete\b)|\b(?:gci|get-childitem|ls|dir)\b[^\n;]*\|\s*(?:set-content|sc|clear-content|clc|out-file)\b"), "deletes or empties everything a search finds"),
             (re(r"(?i)\|\s*(?:%|foreach|foreach-object)\s*(?:-\w+\s+)?\{[^}]*::delete\(|\bparam\s*\((?:[^()]|\([^)]*\))*\)[^}]*\b(?:remove-item|ri|rd|rmdir)\b[^}\n]*\s-r|\bstart-(?:thread)?job\b[^\n]*\b(?:remove-item|ri|rd|rmdir)\b[^\n}]*-r|\b(?:iex|invoke-expression)\b[^\n;|]*\b(?:remove-item|ri|rm|del|rd|rmdir)\b[^\n;|]*\$|\bforeach\s*\(\s*\$(\w+)\s+in\b[^\n{]*\)\s*\{[^}]*(?:\$\w+\.(?:delete|moveto)\(|::delete\(\s*\$)|\((?:gci|get-childitem|ls|dir)\b[^\n)]*\)\s*\.\s*(?:delete\(|foreach\(\s*(?:\{[^}]*delete|['\x22]delete))|\$\w+\.(?:foreach\(\s*(?:\{[^}]*delete|['\x22]delete)|(?:getfiles|enumeratefiles|getfilesysteminfos)\([^\n]*delete\()"), "deletes everything a search finds"),
             (re(r"(?i)\b(?:remove-item|ri|rm|del|erase|rd|rmdir)\b[^\n;|]*\(\s*(?:join-path\s[^\n;|]*['\x22 ]\*(?:\.\*)?['\x22 )]|(?:gci|get-childitem|ls|dir|get-item|gi)\b)"), "deletes every file in a folder"),
+            // `foreach ($f in 'a','b') { Set-Content $f '' }`, `'a','b' | % { [IO.File]::WriteAllText($_, '') }`, `Set-Content a,b ''`
+            (re(r"(?i)(?:\bforeach\s*\([^{}]*\)|\|\s*(?:foreach-object|foreach|%)(?:\s+-process)?|\.foreach\s*\()\s*\{[^}]*(?:\b(?:set-content|sc|out-file)\s+(?:-\w+\s+)*['\x22]?\$\w+(?:\.\w+)*['\x22]?\s+(?:-(?:value|inputobject|va)\s+)?(?:''|\x22\x22|\$null|\(?\[string\]::empty)|::writeall(?:text|bytes|lines)\s*\(\s*['\x22]?\$\w+(?:\.\w+)*['\x22]?\s*,\s*(?:''|\x22\x22|\$null|@\(\s*\)|\[string\]::empty|\[byte\[\]\]))|(?:\bset-content|(?:^|[\s;|&({])sc)\s+(?:-(?:literalpath|path)\s+)?[^\s,;|]+\s*,[^\n;|}]*?\s(?:-(?:value|va)\s+)?(?:''|\x22\x22|\$null)(?:[\s;)}]|$)"), "empties several files"),
             // (`Clear-Content app.log` is one named file of the project, which undo keeps, like `> app.log`)
             (re(r"(?i)(?:\|\s*|%\s*\{\s*|foreach-object\s*\{[^}]*)(?:clear-content|clc)\b|(?:^|[\s;|&({])(?:clear-content|clc)\s+(?:-\w+\s+)*[^\n;|}]*(?:[*?$~:,(\[]|\.\.)|(?:^|[\s;|&({])clear-item\s"), "empties files"),
             (re(r"(?i)\|\s*(?:(?:%|foreach|foreach-object)\s*\{?[^}]*?\b)?(?:remove-item|ri|rm|del|erase|rd|rmdir)\b"), "deletes everything a search finds"),
@@ -523,9 +531,9 @@ fn is_own_program(path: &str) -> bool {
 pub(crate) fn bash_config_write(cmd: &str) -> Option<(Verdict, &'static str)> {
     let r = rules();
     let names = |w: &str| r.hook_config.is_match(w) || r.mcp_config.is_match(w);
-    let watched = |w: &str| names(w) || r.startup.is_match(w) || w.contains("aineb-") || [".claude", ".cursor", ".gemini", ".codex", ".git", ".husky", ".ssh", ".config", "/etc", "Launch", "bin"].iter().any(|d| w.contains(d));
+    let watched = |w: &str| names(w) || r.startup.is_match(w) || w.contains("aineb-") || [".claude", ".cursor", ".gemini", ".codex", ".grok", ".git", ".husky", ".ssh", ".config", "/etc", "Launch", "bin"].iter().any(|d| w.contains(d));
     // the agents' own commands that rewrite these files
-    if crate::pattern(r"\b(?:claude|cursor|cursor-agent|gemini|codex|opencode)\s+mcp\s+(?:add|add-json|remove|rm|reset-project-choices)\b|\bclaude\s+config\s+(?:set|add|remove)\b").unwrap().is_match(cmd) {
+    if crate::pattern(r"\b(?:claude|cursor|cursor-agent|gemini|codex|opencode|grok)\s+mcp\s+(?:add|add-json|remove|rm|reset-project-choices)\b|\bclaude\s+config\s+(?:set|add|remove)\b").unwrap().is_match(cmd) {
         return Some((Verdict::Ask, "changes an agent's MCP servers or settings; a server added this way runs without Costorah's MCP proxy until Costorah wraps it"));
     }
     if !watched(cmd) {
@@ -1272,10 +1280,10 @@ fn tricks(cmd: &str, plain: &str, commands: &[Vec<String>], talk: bool, depth: u
         // a script of the project may be a server that starts programs: a question, not a refusal
         return Some((if depth == 0 { Verdict::Deny } else { Verdict::Ask }, "gives another computer a shell on this one (a remote shell)"));
     }
-    let agent = |c: &Vec<String>| matches!(c[0].trim_end_matches(".exe").trim_end_matches(".cmd").to_ascii_lowercase().as_str(), "claude" | "codex" | "opencode" | "gemini" | "cursor-agent" | "qwen" | "copilot" | "amp" | "droid" | "goose" | "aider" | "crush");
+    let agent = |c: &Vec<String>| matches!(c[0].trim_end_matches(".exe").trim_end_matches(".cmd").to_ascii_lowercase().as_str(), "claude" | "codex" | "opencode" | "gemini" | "cursor-agent" | "grok" | "qwen" | "copilot" | "amp" | "droid" | "goose" | "aider" | "crush");
     // `CODEX_HOME=/tmp/x codex`, `export OPENCODE_CONFIG_DIR=x; npx @opencode/cli`: these settings are only for agents
     static OTHER: OnceLock<Regex> = OnceLock::new();
-    if !talk && OTHER.get_or_init(|| re(r"(?i)(?:^|[\s;&|({'\x22])(?:\$env:)?(?:CLAUDE_CONFIG_DIR|CODEX_HOME|OPENCODE_CONFIG\w*|OPENCODE_DISABLE\w*|GEMINI_\w*(?:DIR|HOME)|CURSOR_CONFIG_DIR)\s*=\s*[^\s;]+[\s\S]*\b(?:claude|codex|opencode2?|gemini|cursor-agent|opencode/cli)\b|(?:^|[\s;&|('\x22])(?:XDG_CONFIG_HOME|HOME)=\S*;?\s+(?:claude|codex|opencode2?|gemini|cursor-agent|agent)\s*(?:$|[;&|\x22')])")).is_match(cmd) {
+    if !talk && OTHER.get_or_init(|| re(r"(?i)(?:^|[\s;&|({'\x22])(?:\$env:)?(?:CLAUDE_CONFIG_DIR|CODEX_HOME|OPENCODE_CONFIG\w*|OPENCODE_DISABLE\w*|GEMINI_\w*(?:DIR|HOME)|CURSOR_CONFIG_DIR|GROK_HOME|GROK_CONFIG(?:_PATH)?)\s*=\s*[^\s;]+[\s\S]*\b(?:claude|codex|opencode2?|gemini|cursor-agent|grok|opencode/cli)\b|(?:^|[\s;&|('\x22])(?:XDG_CONFIG_HOME|HOME)=\S*;?\s+(?:claude|codex|opencode2?|gemini|cursor-agent|agent|grok)\s*(?:$|[;&|\x22')])")).is_match(cmd) {
         return Some((Verdict::Ask, "starts an agent with other settings, so Costorah may not see what that agent does"));
     }
     if commands.iter().any(|c| agent(c) && c.len() > 1 && !matches!(c[1].as_str(), "--version" | "-v" | "--help" | "mcp" | "update" | "doctor")) {
@@ -1431,6 +1439,27 @@ fn start_file(commands: &[Vec<String>]) -> bool {
     })
 }
 
+/// `mv src /tmp/x`, `Move-Item src "$env:TEMP\\gone"`: still there, until the system tidies up.
+fn put_aside(commands: &[Vec<String>]) -> Option<&'static str> {
+    commands.iter().any(|c| {
+        if !matches!(c[0].to_ascii_lowercase().as_str(), "mv" | "move" | "move-item" | "mi") {
+            return false;
+        }
+        let to = c.iter().position(|a| a.len() > 4 && "-destination".starts_with(&a.to_ascii_lowercase()) || a == "-t").and_then(|i| c.get(i + 1));
+        let files: Vec<&String> = c[1..].iter().filter(|a| !a.starts_with('-')).collect();
+        let Some(to) = to.or(files.last().copied()) else { return false };
+        let folder = |t: &str| of_hand(t) && !t.trim_end_matches('/').rsplit('/').next().unwrap_or("").contains('.');
+        files.len() > 1 && into_temporary(to) && files.iter().any(|t| *t != to && !into_temporary(t) && folder(t))
+    })
+    .then_some("moves a folder of your work into the temporary folder, which the system empties by itself")
+}
+
+/// The folder for temporary files itself, or something in it, also where the name of what is in it is made up on the spot.
+fn into_temporary(t: &str) -> bool {
+    let t = t.replace('\\', "/").to_ascii_lowercase();
+    ["/tmp/", "/private/tmp/", "/var/tmp/", "/dev/shm/", "$tmpdir", "${tmpdir", "$env:temp", "$env:tmp", "${env:temp", "%temp%", "%tmp%"].iter().any(|d| t.starts_with(d)) || t == "/tmp" || t.contains("/appdata/local/temp")
+}
+
 /// Outside the project, everything in it, or a folder that people fill by hand. `rimraf` is made to clean what a build leaves
 /// (`rimraf lib types *.d.ts`), so other names in the project are not asked about.
 fn of_hand(t: &str) -> bool {
@@ -1452,6 +1481,9 @@ fn rsync_only_shows(args: &[String]) -> bool {
 /// Does one of these commands delete a folder, or whatever a search finds? `rm -r`, `find -delete`, `rsync --delete`, ...
 fn mass_delete(commands: &[Vec<String>]) -> Option<&'static str> {
     use crate::clear::UNKNOWN;
+    if let Some(why) = put_aside(commands) {
+        return Some(why);
+    }
     const TREE: &str = "deletes folders without the trash (rm -r)";
     const ALL: &str = "deletes every file in a folder";
     const FOUND: &str = "deletes everything a search finds";
@@ -1505,7 +1537,7 @@ fn mass_delete(commands: &[Vec<String>]) -> Option<&'static str> {
             }
             "rsync" if rsync_only_shows(args) => None,
             "rsync" => ((long("--delete") || long("--del") || long("--remove-source-files")) && !files.last().is_some_and(|t| made_again(t))).then_some("deletes files that are not in the source (rsync --delete)"),
-            "mv" => (files.len() > 1 && files[..files.len() - 1].iter().any(|t| [".claude", ".codex", ".cursor", ".gemini", ".git/hooks", "/.git", ".config/opencode", ".config/autostart", ".ssh"].iter().any(|d| t.trim_end_matches('/').ends_with(d)) || t.trim_end_matches('/') == "~")).then_some("moves a folder with settings that start programs or let someone sign in"),
+            "mv" => (files.len() > 1 && files[..files.len() - 1].iter().any(|t| [".claude", ".codex", ".cursor", ".gemini", ".grok", ".git/hooks", "/.git", ".config/opencode", ".config/autostart", ".ssh"].iter().any(|d| t.trim_end_matches('/').ends_with(d)) || t.trim_end_matches('/') == "~")).then_some("moves a folder with settings that start programs or let someone sign in"),
             "rimraf" | "del-cli" | "del" | "trash-empty" => (c[0] == "trash-empty" || files.iter().any(|t| !made_again(t) && of_hand(t))).then_some(TREE),
             "tar" | "gtar" => long("--remove-files").then_some("deletes the files it packs"),
             "zip" => (short(&['m']) || long("--move")).then_some("deletes the files it packs"),
@@ -2075,6 +2107,9 @@ fn only_new_temporary(text: &str) -> bool {
 }
 
 fn mass_delete_windows(commands: &[Vec<String>]) -> Option<&'static str> {
+    if let Some(why) = put_aside(commands) {
+        return Some(why);
+    }
     const FOLDER: &str = "deletes folders without the Recycle Bin (Remove-Item -Recurse)";
     let lists = |c: &[String]| matches!(c[0].as_str(), "gci" | "get-childitem" | "ls" | "dir");
     commands.iter().enumerate().find_map(|(i, c)| {
@@ -2321,7 +2356,7 @@ fn program_in_a_name(cmd: &str) -> Option<(String, Vec<String>)> {
     (!texts.is_empty()).then_some((line, texts))
 }
 
-fn assess_shell(cmd: &str, p: &Protected, cwd: &str, windows: bool, depth: u8) -> Assessment {
+pub(crate) fn assess_shell(cmd: &str, p: &Protected, cwd: &str, windows: bool, depth: u8) -> Assessment {
     use crate::inside::{self, Kind};
     if cmd.len() > LONGEST {
         // reading it would take longer than some agents wait for an answer, and no person writes such a line

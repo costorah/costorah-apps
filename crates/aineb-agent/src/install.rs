@@ -198,17 +198,23 @@ pub fn cursor_hooks_path() -> PathBuf {
     state::home().join(".cursor/hooks.json")
 }
 
-/// (Cursor event, our hook argument, runs before the action). `afterFileEdit` lets Costorah see edits Cursor's own
-/// editor makes (Cursor has no hook before an edit): an edit to a protected file quarantines the conversation and
-/// the config guard puts the file back.
+/// (Cursor event, our hook argument, runs before the action). `preToolUse` runs before every tool of Cursor's own;
+/// Costorah checks those that have no event of their own there: writing and deleting files, searching, web pages.
+/// `postToolUse` brings what a web page said. `afterFileEdit` stays as a second look: an edit to a protected file
+/// quarantines the conversation and the config guard puts the file back.
 pub const CURSOR_EVENTS: &[(&str, &str, bool)] = &[
     ("beforeShellExecution", "shell", true),
     ("beforeMCPExecution", "mcp", true),
     ("beforeReadFile", "read", true),
+    ("preToolUse", "tool", true),
+    ("postToolUse", "tool-after", false),
     ("afterShellExecution", "shell-after", false),
     ("afterMCPExecution", "mcp-after", false),
     ("afterFileEdit", "edit-after", false),
 ];
+
+/// Cursor's own tools whose result Costorah wants: web pages, and what a delete did to the project.
+const CURSOR_AFTER: &str = "Web|Delete";
 
 fn ours_cursor(h: &Value) -> bool {
     h["command"].as_str().map(|c| c.contains(" hook cursor ")).unwrap_or(false)
@@ -230,6 +236,9 @@ pub fn with_cursor_hooks(mut v: Value, exe: &str) -> Value {
             h["failClosed"] = json!(true);
             // seconds; Cursor's own limit is 60, which cuts the hook off just when a question has waited that long
             h["timeout"] = json!(PRE_HOOK_TIMEOUT);
+        }
+        if *ev == "postToolUse" {
+            h["matcher"] = json!(CURSOR_AFTER);
         }
         hooks.as_object_mut().unwrap().entry(*ev).or_insert_with(|| json!([])).as_array_mut().unwrap().push(h);
     }

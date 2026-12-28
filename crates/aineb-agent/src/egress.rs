@@ -336,6 +336,82 @@ fn collect_mcp(v: &Value, out: &mut Vec<String>, depth: usize) {
     }
 }
 
+/// What `check` says when only the conversation's outside content makes it ask about a host.
+pub const AFTER_OUTSIDE: &str = "which is not on your allowed hosts, after this conversation read outside content";
+
+/// The addresses of a line that only fetches pages and looks at them: `curl -sL https://a.example/x | grep title`. None when
+/// anything in it could carry something along (data, headers, a variable) or do more than show text.
+pub fn only_fetches(cmd: &str, windows: bool) -> Option<Vec<String>> {
+    const LOOK: &[&str] = &["get-content", "gc", "cat", "echo", "write-host", "write-output", "out-host", "test-path", "grep", "egrep", "head", "tail", "select-string", "sls", "select-object", "select", "out-string", "sort", "uniq", "wc", "tr", "cut", "jq", "measure-object"];
+    const PLAIN: &[&str] = &["--silent", "--show-error", "--location", "--fail", "--compressed", "--head", "--include", "-usebasicparsing", "--no-verbose", "--quiet", "-uri", "-q", "-nv"];
+    static PICK: std::sync::OnceLock<[regex::Regex; 3]> = std::sync::OnceLock::new();
+    let [pick, into, line] = PICK.get_or_init(|| {
+        let re = |s| regex::Regex::new(s).expect("pattern");
+        // one part of what was found; a page's answer is looked at, nothing is handed to the program that fetches
+        // (and PowerShell's line end in a text: "`n--- title ---")
+        [re(r"(?i)\|\s*(?:foreach-object|%)\s*\{\s*\$_(?:\.\w+|\[\d+\])*\s*\}"), re(r"(?i)\|\s*(?:\S*/)?(?:curl|wget|iwr|irm|invoke-\w+)\b"), re(r"`[nrt]([^\w`])")]
+    });
+    let calm = if windows { line.replace_all(&pick.replace_all(cmd, ""), " $1").into_owned() } else { cmd.to_string() };
+    let bare = without_texts(&calm).unwrap_or_else(|| calm.clone());
+    if cmd.len() > 2000 || bare.contains(['$', '`', '(', '{', '<', '>', '@', '%', '\n']) || into.is_match(cmd) {
+        return None;
+    }
+    let cmd = &calm;
+    let mut pages = vec![];
+    for c in crate::clear::read(&if windows { cmd.replace('\\', "/") } else { cmd.to_string() }).commands {
+        let name = c.first()?.rsplit(['/', '\\']).next()?.trim_end_matches(".exe").to_ascii_lowercase();
+        if LOOK.contains(&name.as_str()) {
+            continue;
+        }
+        if !matches!(name.as_str(), "curl" | "wget" | "iwr" | "irm" | "invoke-webrequest" | "invoke-restmethod") {
+            return None;
+        }
+        let mut n = 0;
+        for a in &c[1..] {
+            if a.starts_with("https://") || a.starts_with("http://") {
+                pages.push(page(a));
+                n += 1;
+            } else if !(PLAIN.contains(&a.to_ascii_lowercase().as_str()) || a.starts_with('-') && !a.starts_with("--") && a.len() > 1 && a[1..].chars().all(|x| "sSfLiI".contains(x))) {
+                return None;
+            }
+        }
+        if n == 0 {
+            return None;
+        }
+    }
+    (!pages.is_empty()).then_some(pages)
+}
+
+/// The line without its quoted texts, in which a sign such as `<` or `(` does nothing. None when a quote could end elsewhere
+/// than it seems, or when a text in double quotes could run something.
+fn without_texts(cmd: &str) -> Option<String> {
+    if !cmd.is_ascii() || cmd.contains("\\\"") || cmd.contains("\\'") {
+        return None;
+    }
+    let (mut out, mut c) = (String::new(), cmd.chars());
+    while let Some(x) = c.next() {
+        if x != '\'' && x != '"' {
+            out.push(x);
+            continue;
+        }
+        loop {
+            match c.next()? {
+                y if y == x => break,
+                '$' | '`' if x == '"' => return None,
+                _ => {}
+            }
+        }
+        out.push('x');
+    }
+    Some(out)
+}
+
+/// An address, the same however its root is written.
+pub fn page(url: &str) -> String {
+    let u = url.trim().split('#').next().unwrap_or("");
+    if u.matches('/').count() == 2 { format!("{u}/") } else { u.to_string() }
+}
+
 /// What the conversation has seen so far.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct Seen {
@@ -370,7 +446,7 @@ pub fn check(f: &EgressFile, tool: &str, input: &Value, outbound: bool, seen: Se
         "deny" => Some((Verdict::Deny, format!("reaches {list}, which is not on your allowed hosts ({fix})"))),
         _ if seen.secrets => Some((Verdict::Deny, format!("reaches {list}, which is not on your allowed hosts, after this conversation saw secrets ({fix})"))),
         "ask" => Some((Verdict::Ask, format!("reaches {list}, which is not on your allowed hosts ({fix})"))),
-        _ if seen.outside => Some((Verdict::Ask, format!("reaches {list}, which is not on your allowed hosts, after this conversation read outside content ({fix})"))),
+        _ if seen.outside => Some((Verdict::Ask, format!("reaches {list}, {AFTER_OUTSIDE} ({fix})"))),
         _ => None,
     }
 }

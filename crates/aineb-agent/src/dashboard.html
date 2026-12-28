@@ -677,6 +677,7 @@
       if (g.codex_hooks) on.push('Codex CLI');
       if (g.gemini_hooks) on.push('Gemini CLI');
       if (g.opencode_plugin) on.push('OpenCode');
+      if (g.grok_hooks) on.push('Grok Build');
       if ((g.mcp_files || []).length || g.agent_mcp) on.push('MCP servers');
       var problems = s.problems || [];
       $('err').hidden = !problems.length;

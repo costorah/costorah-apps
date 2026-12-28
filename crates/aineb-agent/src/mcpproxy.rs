@@ -83,7 +83,7 @@ impl Ctx {
     fn call(&self, tool: &str, args: &Value) -> Value {
         let client = self.client.lock().unwrap_or_else(std::sync::PoisonError::into_inner).clone();
         let mut c = json!({ "session_id": self.session, "tool_name": format!("mcp__{}__{tool}", self.server), "tool_input": args });
-        if !["claude-code", "cursor", "codex", "gemini", "opencode"].iter().any(|h| client.to_ascii_lowercase().contains(h)) {
+        if !["claude-code", "cursor", "codex", "gemini", "opencode", "grok"].iter().any(|h| client.to_ascii_lowercase().contains(h)) {
             c["app"] = json!(client);
             c["since"] = json!(self.since);
         }

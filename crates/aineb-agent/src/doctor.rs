@@ -176,8 +176,8 @@ fn agent_hooks(name: &str, file: &Path, marker: &str, install: &str, exe: &str, 
 fn other_agent(agent: &str, name: &str, p: &crate::agents::Paths, exe: &str) -> Check {
     let file = p.hook_file(agent).unwrap();
     let install = format!("aineb-agent install {agent}");
-    // the agent's own folder: ~/.codex, ~/.gemini, ~/.config/opencode
-    let home_dir = if agent == "opencode" { file.parent().and_then(|d| d.parent()) } else { file.parent() };
+    // the agent's own folder: ~/.codex, ~/.gemini, ~/.config/opencode, ~/.grok
+    let home_dir = if matches!(agent, "opencode" | "grok") { file.parent().and_then(|d| d.parent()) } else { file.parent() };
     if !file.exists() {
         return if home_dir.map(|d| d.exists()).unwrap_or(false) { warn(format!("{name}: Costorah's check is not installed"), install) } else { ok(format!("{name}: not found on this computer (skipped)")) };
     }
@@ -212,6 +212,10 @@ fn other_agent(agent: &str, name: &str, p: &crate::agents::Paths, exe: &str) -> 
             }
             ok(format!("{name}: hooks installed (needs Gemini CLI 0.26 or later)"))
         }
+        "grok" => match crate::agents::grok_hooks_switched_off(p) {
+            Some(f) => fail(format!("{name}: {} switches Costorah's hooks off, so Grok runs every command unchecked", f.display()), "in Grok type /hooks and switch Costorah's hooks on, or take the line out of that file"),
+            None => ok(format!("{name}: hooks installed")),
+        },
         _ => ok(format!("{name}: plugin installed")),
     }
 }

@@ -7,7 +7,7 @@ A local guard for the AI agents on your own laptop. It checks every tool call yo
 blocks the destructive and the leaky ones, asks you about the risky ones, and keeps a tamper-evident record of what
 happened. Everything stays on your computer.
 
-Status: early. Agents: Claude Code, Cursor, Codex CLI, Gemini CLI and OpenCode. macOS, Linux and Windows (preview).
+Status: early. Agents: Claude Code, Cursor, Codex CLI, Gemini CLI, OpenCode and Grok Build (`grok`). macOS, Linux and Windows (preview).
 
 ## Quick start
 
@@ -40,7 +40,7 @@ cargo build --release
 
 `setup` asks before each step and explains it, with the safe answer as the default, so pressing Enter all the way
 through gives a working install. `aineb-agent setup --yes` takes every default without asking (for scripts);
-`--no-service`, `--cursor`, `--codex`, `--gemini`, `--opencode`, `--no-mcp`, `--login`, `--server URL` and the like
+`--no-service`, `--cursor`, `--codex`, `--gemini`, `--opencode`, `--grok`, `--no-mcp`, `--login`, `--server URL` and the like
 change single answers
 (`aineb-agent setup --help`). Over SSH it also offers to keep the service running after you log out
 (`loginctl enable-linger`). The steps it runs can still be run one by one:
@@ -52,7 +52,7 @@ change single answers
 ./target/release/aineb-agent serve
 ```
 
-Then use Claude Code (or Cursor, Codex CLI, Gemini CLI, OpenCode) as usual.
+Then use Claude Code (or Cursor, Codex CLI, Gemini CLI, OpenCode, Grok) as usual.
 
 ```sh
 aineb-agent log 20          # what did my agents do?
@@ -110,8 +110,9 @@ aineb-agent install cursor      # adds hooks to ~/.cursor/hooks.json (backup kep
 aineb-agent install codex       # adds hooks to ~/.codex/hooks.json; then type /hooks in Codex and trust them
 aineb-agent install gemini      # adds hooks to ~/.gemini/settings.json (Gemini CLI 0.26 or later)
 aineb-agent install opencode    # adds the plugin ~/.config/opencode/plugins/costorah.js
-aineb-agent mcp wrap            # route MCP servers in Claude Code, Cursor, Claude Desktop, Codex, Gemini CLI and
-                                # OpenCode through Costorah
+aineb-agent install grok        # adds hooks in ~/.grok/hooks/costorah.json (Grok Build's terminal program)
+aineb-agent mcp wrap            # route MCP servers in Claude Code, Cursor, Claude Desktop, Codex, Gemini CLI,
+                                # OpenCode and Grok through Costorah
 aineb-agent mcp pins            # tools seen and pinned per server
 aineb-agent mcp approve SERVER TOOL   # accept a tool whose description changed
 aineb-agent dashboard           # open the local dashboard
@@ -122,10 +123,11 @@ aineb-agent dashboard           # open the local dashboard
 | Agent | How Costorah sees a call | Before the call | After the call | Can it ask you itself? |
 |---|---|---|---|---|
 | Claude Code | `PreToolUse` / `PostToolUse` hooks | every tool, MCP included | output checked, warning added, keys hidden | yes |
-| Cursor | `hooks.json` | shell, MCP, file reads | shell, MCP, file edits | no (see below) |
+| Cursor | `hooks.json` | every tool: shell, MCP, reading, writing, deleting, searching, web pages | shell, MCP, files, web pages | no (see below) |
 | Codex CLI | `PreToolUse` / `PostToolUse` hooks ([docs](https://developers.openai.com/codex/hooks)) | shell, `apply_patch` (each file), MCP, other local tools | output checked, warning added | no |
 | Gemini CLI | `BeforeTool` / `AfterTool` hooks ([docs](https://geminicli.com/docs/hooks/reference/)) | every tool, MCP included | output checked, warning added | no |
 | OpenCode | a plugin's `tool.execute.before` / `after` ([docs](https://opencode.ai/docs/plugins/)); a second file, `costorah-v2.js`, for OpenCode 2 | every tool the plugin API passes on | output checked, warning added | no |
+| Grok Build (`grok`) | `PreToolUse` / `PostToolUse` hooks ([docs](https://docs.grok.com/build/features/hooks)) | every tool, MCP and subagents included | output checked, warning added | yes, except in always-approve mode |
 
 ### Hidden keys (Claude Code)
 
@@ -192,6 +194,13 @@ Limits worth knowing:
   `~/.codex/config.toml` turns every hook off; `aineb-agent doctor` reports it, and agents may not write that file.
 - **Gemini CLI** lets a call through when a hook exits with an unexpected code or prints something that is not JSON;
   Costorah's hook always prints JSON. `/hooks disable` in Gemini CLI switches it off for you; doctor reports it.
+- **Grok Build** (`grok`, the terminal program that Cursor's command line became; checked with 2.0.25). Costorah tells Grok to refuse
+  a call when its hook crashes, hangs or is missing. A question appears in Grok's own window and overrides Grok's saved permissions. In
+  always-approve mode Grok could answer it by itself, so there the call waits for your phone or the dashboard and is refused when nobody
+  answers. `/hooks` in Grok can switch Costorah's hooks off, and so can an organization's `allow_managed_hooks_only`; `aineb-agent
+  doctor` reports both, and agents may not write those files. Grok also runs the hooks in Claude Code's settings: Costorah
+  notices that and checks each call once. What a command prints later while Grok's `monitor` watches it reaches Grok without a hook.
+  The Grok Build desktop app is the former Cursor app: `aineb-agent install cursor`. It was tried by hand on Windows.
 - **OpenCode**'s plugin API is cooperative too: OpenCode's `batch` tool has been reported to run tools without
   calling plugins. Use `aineb-run opencode` (Linux and macOS) when that matters.
 - For agents without any hook (Aider, Goose, ...), `aineb-run` (Linux and macOS) is the way: network and files locked, no
