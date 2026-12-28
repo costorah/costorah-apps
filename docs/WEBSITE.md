@@ -15,39 +15,33 @@ cloud server that testers sign in to (`app.costorah.com`, which runs `costorah-c
 | `site/docs.html` | Docs (`/docs`): guides on GitHub, commands, answers, words, tests, questions |
 | `site/login.html` | Log in (`/login`): sends visitors on to `app.costorah.com` |
 | `site/404.html` | Served by Pages for any unknown address |
-| `site/styles.css` | Styles for every page, light and dark (follows the visitor's system setting) |
+| `site/styles.css` | Styles for every page (one dark look) |
 | `site/_headers` | Security and cache headers that Cloudflare Pages adds to every response (CSP allows only the site's own files) |
 | `site/_redirects` | Short install addresses: `/install.sh` and `/install.ps1` redirect (302) to the latest GitHub release's installers |
 | `site/logo.svg` | Logo and favicon |
-| `site/fonts/` | Atkinson Hyperlegible Next and Mono, self-hosted (SIL Open Font License, `OFL.txt`) |
+| `site/img/` | Screenshots of the real dashboard and phone page |
+| `site/fonts/` | Instrument Sans and Geist Mono, self-hosted (SIL Open Font License, `OFL.txt`) |
 
 The pages, their order in the header and the footer follow costorah.com (Home, How it works, Technology, Follow a
 request, Deploy, Docs, Log in), with Personal's own content: "Follow a request" became "Follow a session" and "Deploy"
 became "Install". Links between pages use clean URLs (`/how-it-works`), which Pages serves from `how-it-works.html`;
 assets use paths from the site root (`/styles.css`), so the 404 page works at any depth.
 
-### The look
+The look is a plain product site: a neutral dark ground so the pictures of the real product are the brightest thing on
+the page. Only the logo and lime come from costorah.com. Keep to these:
 
-Keep these when you add to a page:
+- Ground `#121315`, panels one step lighter, thin lines between parts instead of separate floating cards.
+- Lime `#CFF26A` is for the logo, small marks and the closing band on Home. Main buttons are white.
+- Green, amber and red mean allowed, asked and blocked, and nothing else.
+- Instrument Sans for all text, Geist Mono for commands. No capital labels above headings.
+- Show the product, not drawings of it. The first picture on Home settles once and the others rise a little with the
+  scroll; visitors who ask for reduced motion see them still.
 
-- **Color.** Every page opens on a field of the brand's lime `#CFF26A` (deep green `#1F4A33` in dark mode). The rest is
-  soft green `#E1EDCF` with lighter panels `#F1F8E4`, ink `#14251B` and forest green `#17402B` for the main button, code
-  and full-width bands. Never put text on plain white: Khan found it read like a book.
-- **The three answers** look the same everywhere, by shape as well as by color, so they work without color vision: a
-  green circle (runs, fixed), an amber diamond (asks, limit remains), a red square (blocked, let through). Use
-  `.badge`, `.badge.warn` and `.badge.bad`, and use those colors for nothing else.
-- **Type.** Atkinson Hyperlegible Next for everything and its Mono for commands. It was drawn to keep `l`, `I`, `1`,
-  `O` and `0` apart, which matters when people read commands; that is why its zero has a slash.
-- **Layout.** Show it before you explain it: a scene, a diagram or a panel first, then one or two sentences. Fold long
-  detail into `<details>`. Use `.rows` for a name and its meaning, and numbers only for things that happen in order.
-- **Motion.** All CSS, no JavaScript. The ring from the logo is the gate: it turns to let a command through, waits in
-  amber, closes in red. Other scenes follow the scroll (`animation-timeline: view()`), so browsers without it show the
-  finished picture. A scene that repeats needs the Pause switch, and every animation belongs inside
-  `prefers-reduced-motion: no-preference`.
-- **Leave out** labels in capitals above headings, gradients, shadows, and sections that fade in for no reason.
-
-The commands and answers in the moving scenes come from `aineb-agent check` in v0.1.4. Run them again for each
-release.
+The pictures in `site/img/` are screenshots of the real v0.1.4 dashboard (`aineb-agent dashboard`) and the web app's
+Approvals page, run locally with a made-up user ("sam") and project ("webshop"), light theme. Those ending in `-phone`
+are shown on small screens. When the dashboard's look or wording changes, take them again the same way, and never use a
+real person's activity. The answers under "See what it says before you install it" are the output of
+`aineb-agent check`.
 
 `python3 scripts/check-site.py` checks local links (clean URLs included), anchors across pages, that every page has the
 same header navigation and footer and marks its own nav item, image alt text and sizes, and that there are no scripts

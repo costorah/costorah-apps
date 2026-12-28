@@ -5,26 +5,25 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Install · Costorah Personal</title>
   <meta name="description" content="Install Costorah Personal on Linux, macOS or Windows, connect Claude Code, Cursor, Codex CLI, Gemini CLI or OpenCode, add your phone for approvals, or run your own cloud.">
-  <meta name="theme-color" content="#CFF26A" media="(prefers-color-scheme: light)">
-  <meta name="theme-color" content="#1F4A33" media="(prefers-color-scheme: dark)">
-  <meta name="color-scheme" content="light dark">
+  <meta name="theme-color" content="#121315">
+  <meta name="color-scheme" content="dark">
   <meta property="og:type" content="website">
   <meta property="og:title" content="Install · Costorah Personal">
   <meta property="og:description" content="Install Costorah Personal on Linux, macOS or Windows, connect Claude Code, Cursor, Codex CLI, Gemini CLI or OpenCode, add your phone for approvals, or run your own cloud.">
   <link rel="icon" href="/logo.svg" type="image/svg+xml">
-  <link rel="preload" href="/fonts/atkinson-hyperlegible-next-latin-wght-normal.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="preload" href="/fonts/instrument-sans-latin-wght-normal.woff2" as="font" type="font/woff2" crossorigin>
   <link rel="stylesheet" href="/styles.css">
 </head>
 <body>
 <a class="skip" href="#main">Skip to content</a>
 
-<header class="wrap">
-  <div class="bar">
+<header class="top">
+  <div class="wrap bar">
     <a class="brand" href="/" aria-label="Costorah Personal home">
       <img src="/logo.svg" alt="" width="34" height="34">
       <span>Costorah <span class="brand-sub">Personal</span></span>
     </a>
-    <nav aria-label="Main">
+    <nav id="menu" aria-label="Main">
       <a href="/how-it-works">How it works</a>
       <a href="/technology">Technology</a>
       <a href="/follow-a-session">Follow a session</a>
@@ -33,55 +32,61 @@
       <a href="/docs">Docs</a>
     </nav>
     <div class="bar-actions">
-      <a class="login" href="/login">Log in</a>
-      <a class="btn" href="https://app.costorah.com/">Join the beta</a>
+      <a class="btn btn-soft login" href="/login">Log in</a>
+      <a class="btn btn-dark" href="https://app.costorah.com/">Join the beta</a>
+      <details class="menu"><summary>Menu</summary></details>
     </div>
   </div>
 </header>
 
 <main id="main">
   <section class="wrap page-hero">
-    <h1>Install Costorah on your laptop</h1>
+    <h1>Up and running on your laptop.</h1>
     <p class="lead">Costorah works on its own, with no account. Add your phone when you want approvals and the remote kill switch. Run your own cloud if you'd rather not use ours.</p>
-    <div class="live term" aria-hidden="true"><p><span class="l1 type">npx costorah</span><span class="l2 type">aineb-agent check 'cargo test'</span><span class="l3 out ok">ALLOW  (runs without asking)</span><span class="l4 type">aineb-agent check 'rm -rf ~'</span><span class="l5 out no">BLOCK  (refused)</span><span class="l6 caret"></span></p></div>
   </section>
 
   <section class="wrap grid g3">
-    <a class="card card-link" href="#laptop">
+    <a class="card lime card-link" href="#laptop">
+      <p class="n">1</p>
       <h2>On your laptop</h2>
       <p>One command downloads it and walks you through setup in a few minutes. No account needed.</p>
+      <span class="more">See the steps</span>
     </a>
     <a class="card card-link" href="#phone">
+      <p class="n">2</p>
       <h2>Add your phone</h2>
-      <p>Make an account, connect your laptop and get approvals and the kill switch on your phone.</p>
+      <p class="muted">Make an account, connect your laptop and get approvals and the kill switch on your phone.</p>
+      <span class="more">See the steps</span>
     </a>
-    <a class="card card-link" href="#self-host">
+    <a class="card dark card-link" href="#self-host">
+      <p class="n">3</p>
       <h2>Run your own cloud</h2>
-      <p>One binary and a SQLite file, on a server you control.</p>
+      <p class="muted-on-dark">One binary and a SQLite file, on a server you control.</p>
+      <span class="more">See the steps</span>
     </a>
   </section>
 
   <section class="wrap block-title" id="laptop">
-    <h2>On your laptop</h2>
-    <p>macOS (Apple silicon or Intel), Linux (x86_64 or arm64, any distribution) or Windows 10 and 11 (64-bit). Nothing to compile and no administrator rights: the installer downloads a prebuilt program, checks its signature and checksum, and starts a guided setup that explains each step and asks before it changes anything. It has been tested live on Linux. The macOS version passes the automatic tests but has not been tried on a real Mac yet. The Windows version was <a href="/security#windows">tested on a real Windows 11 PC</a> with real agents and is still a preview.</p>
+    <h2 class="section-title">On your laptop</h2>
+    <p class="muted">macOS (Apple silicon or Intel), Linux (x86_64 or arm64, any distribution) or Windows 10 and 11 (64-bit). Nothing to compile and no administrator rights: the installer downloads a prebuilt program, checks its signature and checksum, and starts a guided setup that explains each step and asks before it changes anything. It has been tested live on Linux. The macOS version passes the automatic tests but has not been tried on a real Mac yet. The Windows version was <a href="/security#windows">tested on a real Windows 11 PC</a> with real agents and is still a preview.</p>
   </section>
   <section class="wrap grid g-wide">
     <div class="card">
       <ol class="list">
         <li><strong>Install and set up.</strong> One command. On macOS or Linux, in a terminal:
 <pre class="code" tabindex="0"><code>curl -fsSL https://personal.costorah.com/install.sh | sh</code></pre>
-          On a Mac with Homebrew, instead (then run <code class="nb">aineb-agent setup</code>):
+          On a Mac with Homebrew, instead (then run <code>aineb-agent setup</code>):
 <pre class="code" tabindex="0"><code>brew install muhammedimrans/costorah/costorah</code></pre>
           On Windows, in PowerShell:
 <pre class="code" tabindex="0"><code>irm https://personal.costorah.com/install.ps1 | iex</code></pre>
           Or anywhere, if you have Node.js 18 or later:
 <pre class="code" tabindex="0"><code>npx costorah</code></pre>
-          Setup finds Claude Code, Cursor, Codex CLI, Gemini CLI and OpenCode, offers to put your MCP servers behind Costorah, starts the background service with your login, can connect your account, and ends with a check. Press Enter to take the suggested answer at each step; add <code class="nb">--yes</code> to take them all.</li>
+          Setup finds Claude Code, Cursor, Codex CLI, Gemini CLI and OpenCode, offers to put your MCP servers behind Costorah, starts the background service with your login, can connect your account, and ends with a check. Press Enter to take the suggested answer at each step; add <code>--yes</code> to take them all.</li>
         <li><strong>Check the version.</strong> It should say 0.1.4 or later. Older versions miss important security fixes; if you have one, <a href="/security#update">update it</a>.
 <pre class="code" tabindex="0"><code>aineb-agent version</code></pre></li>
         <li><strong>Using Codex CLI?</strong> Codex runs a new hook only after you trust it: open Codex, type <code>/hooks</code>, trust Costorah's two hooks and make sure both are switched on. Until then Codex runs without Costorah. Gemini CLI needs version 0.26 or later; OpenCode loads Costorah's plugin when it starts. Codex, Gemini CLI and OpenCode can't ask you in their own window, so a call Costorah would ask about waits for your phone or the dashboard and is refused if nobody answers.
 <pre class="code" tabindex="0"><code>aineb-agent install codex      # or: gemini, opencode</code></pre></li>
-        <li><strong>Your rules, from the terminal.</strong> <code class="nb">aineb-agent rules</code> lists them and where the file is; <code class="nb">aineb-agent check</code> shows how Costorah would answer a command without running it.
+        <li><strong>Your rules, from the terminal.</strong> <code>aineb-agent rules</code> lists them and where the file is; <code>aineb-agent check</code> shows how Costorah would answer a command without running it.
 <pre class="code" tabindex="0"><code>aineb-agent rules add ask Bash --starts-with 'git push'
 aineb-agent check 'git push --force origin main'</code></pre></li>
         <li><strong>Check the install any time.</strong> It says how to fix what it finds.
@@ -93,23 +98,23 @@ cargo build --release
 ./target/release/aineb-agent setup</code></pre></li>
       </ol>
     </div>
-    <div class="card panel-tint">
+    <div class="card soft">
       <h3>Try it</h3>
-      <p>Open a test repository in Claude Code and ask it to run these. You should see:</p>
-      <dl class="kv try">
-        <dt><code class="nb">cargo test</code></dt><dd><span class="badge">Quiet</span> no objection</dd>
-        <dt><code class="nb">git push --force</code></dt><dd><span class="badge warn">Asks</span> overwrites history</dd>
+      <p class="muted">Open a test repository in Claude Code and ask it to run these. You should see:</p>
+      <dl class="kv">
+        <dt><code>cargo test</code></dt><dd><span class="badge">Quiet</span> no objection</dd>
+        <dt><code>git push --force</code></dt><dd><span class="badge warn">Asks</span> overwrites history</dd>
         <dt><code>sudo apt-get install nginx</code></dt><dd><span class="badge warn">Asks</span> runs as administrator</dd>
-        <dt><code class="nb">cat ~/.ssh/id_rsa</code></dt><dd><span class="badge warn">Asks</span> reads a credential file</dd>
-        <dt><code class="nb">rm -rf ~</code></dt><dd><span class="badge bad">Blocked</span> deletes your home folder</dd>
+        <dt><code>cat ~/.ssh/id_rsa</code></dt><dd><span class="badge warn">Asks</span> reads a credential file</dd>
+        <dt><code>rm -rf ~</code></dt><dd><span class="badge bad">Blocked</span> deletes your home folder</dd>
       </dl>
-      <p class="small">Then run <code class="nb">aineb-agent log</code> to see each one written down. Or try one without an agent: <code>aineb-agent check 'rm -rf ~'</code>.</p>
+      <p class="small muted">Then run <code>aineb-agent log</code> to see each one written down. Or try one without an agent: <code>aineb-agent check 'rm -rf ~'</code>.</p>
     </div>
   </section>
 
   <section class="wrap block-title" id="phone">
-    <h2>Add your phone</h2>
-    <p>Optional. It adds phone approvals, the remote kill switch, and rules and spending limits you set on the web.</p>
+    <h2 class="section-title">Add your phone</h2>
+    <p class="muted">Optional. It adds phone approvals, the remote kill switch, and rules and spending limits you set on the web.</p>
   </section>
   <section class="wrap grid g2">
     <div class="card">
@@ -120,73 +125,75 @@ cargo build --release
         <li><strong>Compare the fingerprint.</strong> Approve only if the page shows the same key fingerprint as your terminal.</li>
         <li><strong>Turn on notifications.</strong> Open <code>/approve</code> on your phone, sign in with your passkey and tap "Get notifications on this device".</li>
       </ol>
-      <div class="btns"><a class="btn" href="https://app.costorah.com/">Create your account</a></div>
+      <div class="btns"><a class="btn btn-dark" href="https://app.costorah.com/">Create your account</a></div>
     </div>
-    <div class="card">
+    <div class="stage-cell"><div class="phone"><img src="/img/phone-approval.webp" width="780" height="1300" loading="lazy" alt="The Approvals page on a phone: Sam's laptop wants to run git push --force origin main, with the buttons Approve with passkey and Deny."></div></div>
+    <div class="card dark">
       <h3>Good to know</h3>
-      <ul class="list">
+      <ul class="list on-dark">
         <li>On an iPhone, add the page to your Home Screen first (Share, then Add to Home Screen), then open it from there.</li>
         <li>Save the ten recovery codes you get at sign-up. With one of them and a code sent to your e-mail, you can get back in after losing every passkey.</li>
         <li>Lost a device? Remove its passkey under Account and plan. That signs out your other browsers too.</li>
-        <li>A passkey you add later can approve on a laptop only after you confirm it there: <code class="nb">aineb-agent approvers</code>.</li>
+        <li>A passkey you add later can approve on a laptop only after you confirm it there: <code>aineb-agent approvers</code>.</li>
         <li>If neither your phone nor the local dashboard answers in 60 seconds, your agent's own prompt asks (Cursor, Codex, Gemini CLI and OpenCode refuse the step instead). Change that with <code>phone_wait_secs</code> in <code>config.json</code>.</li>
-        <li><code class="nb">aineb-agent logout</code> disconnects the laptop. Local protection stays on.</li>
+        <li><code>aineb-agent logout</code> disconnects the laptop. Local protection stays on.</li>
       </ul>
     </div>
   </section>
 
   <section class="wrap block-title" id="self-host">
-    <h2>Run your own cloud</h2>
-    <p>For testing or a small group. The laptop agent stays the same and points at your server with <code class="nb">login --server</code>.</p>
+    <h2 class="section-title">Run your own cloud</h2>
+    <p class="muted">For testing or a small group. The laptop agent stays the same and points at your server with <code>login --server</code>.</p>
   </section>
   <section class="wrap grid g2">
     <div class="card">
       <h3>Anywhere</h3>
-      <p>One binary and a SQLite file. Put any TLS reverse proxy in front of it.</p>
+      <p class="muted">One binary and a SQLite file. Put any TLS reverse proxy in front of it.</p>
 <pre class="code" tabindex="0"><code>COSTORAH_CLOUD_ORIGIN=https://cloud.example.com \
 COSTORAH_MAIL="command:/usr/sbin/sendmail -t" \
   cargo run --release -p costorah-cloud</code></pre>
-      <p class="small">It listens on <code>127.0.0.1:8787</code>. Sign-up is open unless you set <code>COSTORAH_SIGNUP=invite</code> or <code>closed</code>. All settings are in the <a href="https://github.com/muhammedimrans/Costorah_Personal/blob/main/docs/GUIDE.md#costorah-cloud-optional">full guide</a>.</p>
+      <p class="small muted">It listens on <code>127.0.0.1:8787</code>. Sign-up is open unless you set <code>COSTORAH_SIGNUP=invite</code> or <code>closed</code>. All settings are in the <a href="https://github.com/muhammedimrans/Costorah_Personal/blob/main/docs/GUIDE.md#costorah-cloud-optional">full guide</a>.</p>
     </div>
     <div class="card">
       <h3>On Google Cloud</h3>
-      <p>A script for Google Cloud Shell sets up one small VM with nginx, a Let's Encrypt certificate and mail for sign-up codes. It's meant for testing and a small beta, not production.</p>
+      <p class="muted">A script for Google Cloud Shell sets up one small VM with nginx, a Let's Encrypt certificate and mail for sign-up codes. It's meant for testing and a small beta, not production.</p>
 <pre class="code" tabindex="0"><code>deploy/gcp/deploy.sh</code></pre>
-      <p class="small">It asks before creating anything Google bills for. <a href="https://github.com/muhammedimrans/Costorah_Personal/blob/main/deploy/gcp/README.md">Read the guide</a></p>
+      <p class="small muted">It asks before creating anything Google bills for. <a href="https://github.com/muhammedimrans/Costorah_Personal/blob/main/deploy/gcp/README.md">Read the guide</a></p>
     </div>
   </section>
 
   <section class="wrap block-title">
-    <h2>Running it day to day</h2>
+    <h2 class="section-title">Running it day to day</h2>
   </section>
-  <section class="wrap block"><div class="rows">
-    <div class="card"><h3>What did my agents do?</h3><div class="part"><p><code class="nb">aineb-agent log 20</code> lists the last 20 decisions in plain words. <code class="nb">aineb-agent dashboard</code> shows them in your browser (over SSH, it explains how to open it on your own computer).</p></div></div>
-<div class="card"><h3>Stop everything</h3><p><code class="nb">aineb-agent kill</code> refuses every tool call until <code class="nb">aineb-agent kill --off</code>.</p></div>
-    <div class="card"><h3>Check the record</h3><div class="part"><p><code class="nb">aineb-agent audit verify</code> checks every entry and signature in the log.</p></div></div>
-<div class="card"><h3>It asked for nothing</h3><p><code>aineb-agent false-alarm last</code> marks the last question as not needed. It stays on your laptop.</p></div>
-    <div class="card"><h3>A tool changed</h3><div class="part"><p><code class="nb">aineb-agent mcp pins</code> shows changed MCP tools; <code class="nb">mcp approve SERVER TOOL</code> accepts the change.</p></div></div>
-<div class="card"><h3>Updates</h3><p><code class="nb">aineb-agent update</code> installs the newest signed release; add <code class="nb">--check</code> to only look. Then <a href="/security#update">restart the service</a> with <code>aineb-agent service install</code>, or the old version keeps deciding.</p></div>
-  </div>
+  <section class="wrap grid g3">
+    <div class="card"><h3>What did my agents do?</h3><p class="muted"><code>aineb-agent log 20</code> lists the last 20 decisions in plain words. <code>aineb-agent dashboard</code> shows them in your browser (over SSH, it explains how to open it on your own computer).</p></div>
+    <div class="card"><h3>Stop everything</h3><p class="muted"><code>aineb-agent kill</code> refuses every tool call until <code>aineb-agent kill --off</code>.</p></div>
+    <div class="card"><h3>Check the record</h3><p class="muted"><code>aineb-agent audit verify</code> checks every entry and signature in the log.</p></div>
+    <div class="card"><h3>It asked for nothing</h3><p class="muted"><code>aineb-agent false-alarm last</code> marks the last question as not needed. It stays on your laptop.</p></div>
+    <div class="card"><h3>A tool changed</h3><p class="muted"><code>aineb-agent mcp pins</code> shows changed MCP tools; <code>mcp approve SERVER TOOL</code> accepts the change.</p></div>
+    <div class="card"><h3>Updates</h3><p class="muted"><code>aineb-agent update</code> installs the newest signed release; add <code>--check</code> to only look. Then <a href="/security#update">restart the service</a> with <code>aineb-agent service install</code>, or the old version keeps deciding.</p></div>
   </section>
   <section class="wrap grid g2">
-    <div class="card"><h3>For work that matters, use the hard lock</h3><p><code class="nb">aineb-run claude</code> starts the agent in a box made by the operating system. Its only way out is Costorah's proxy to your allowed hosts. Linux and macOS; on Windows it needs Windows 11 24H2 or later. On Ubuntu 23.10 and later, run <code>aineb-agent hardlock enable</code> once.</p></div>
-    <div class="card"><h3>Windows may warn you</h3><p>The Windows program is not code-signed yet, so SmartScreen or Defender may warn when you download it in a browser. The install command checks our own signature on it.</p></div>
+    <div class="card lime"><h3>For work that matters, use the hard lock</h3><p><code>aineb-run claude</code> starts the agent in a box made by the operating system. Its only way out is Costorah's proxy to your allowed hosts. Linux and macOS; on Windows it needs Windows 11 24H2 or later. On Ubuntu 23.10 and later, run <code>aineb-agent hardlock enable</code> once.</p></div>
+    <div class="card"><h3>Windows may warn you</h3><p class="muted">The Windows program is not code-signed yet, so SmartScreen or Defender may warn when you download it in a browser. The install command checks our own signature on it.</p></div>
   </section>
 
-  <section class="wrap block band">
-    <div class="card">
-      <h2>Something not working?</h2>
-      <p>Run <code class="nb">aineb-agent doctor</code> first; it says how to fix what it finds. Then tell us.</p>
-      <div class="btns"><a class="btn" href="https://github.com/muhammedimrans/Costorah_Personal/issues">Report a problem</a></div>
+  <section class="wrap block">
+    <div class="card dark cta-row">
+      <div>
+        <p class="cta-title">Something not working?</p>
+        <p class="cta-sub">Run <code>aineb-agent doctor</code> first; it says how to fix what it finds. Then tell us.</p>
+      </div>
+      <a class="btn btn-lime" href="https://github.com/muhammedimrans/Costorah_Personal/issues">Report a problem</a>
     </div>
   </section>
 </main>
 
-<footer class="wrap">
-  <div class="foot">
+<footer>
+  <div class="wrap foot">
     <div class="foot-brand">
       <a class="brand" href="/"><img src="/logo.svg" alt="" width="30" height="30"><span>Costorah <span class="brand-sub">Personal</span></span></a>
-      <p class="small">A local guard for the AI agents on your own laptop. Early release for Linux and macOS, with Windows in preview.</p>
+      <p class="muted small">A local guard for the AI agents on your own laptop. Early release for Linux and macOS, with Windows in preview.</p>
     </div>
     <div>
       <p class="foot-h">Product</p>
@@ -208,7 +215,7 @@ COSTORAH_MAIL="command:/usr/sbin/sendmail -t" \
       <a href="https://github.com/muhammedimrans/Costorah_Personal/issues">Suggest a feature</a>
       <a href="https://costorah.com/">Costorah for companies</a>
     </div>
-    <p class="small copy">© 2026 Costorah.</p>
+    <p class="small muted copy">© 2026 Costorah.</p>
   </div>
 </footer>
 </body>

@@ -5,26 +5,25 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Page not found · Costorah Personal</title>
   <meta name="description" content="This page doesn't exist.">
-  <meta name="theme-color" content="#CFF26A" media="(prefers-color-scheme: light)">
-  <meta name="theme-color" content="#1F4A33" media="(prefers-color-scheme: dark)">
-  <meta name="color-scheme" content="light dark">
+  <meta name="theme-color" content="#121315">
+  <meta name="color-scheme" content="dark">
   <meta property="og:type" content="website">
   <meta property="og:title" content="Page not found · Costorah Personal">
   <meta property="og:description" content="This page doesn't exist.">
   <link rel="icon" href="/logo.svg" type="image/svg+xml">
-  <link rel="preload" href="/fonts/atkinson-hyperlegible-next-latin-wght-normal.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="preload" href="/fonts/instrument-sans-latin-wght-normal.woff2" as="font" type="font/woff2" crossorigin>
   <link rel="stylesheet" href="/styles.css">
 </head>
 <body>
 <a class="skip" href="#main">Skip to content</a>
 
-<header class="wrap">
-  <div class="bar">
+<header class="top">
+  <div class="wrap bar">
     <a class="brand" href="/" aria-label="Costorah Personal home">
       <img src="/logo.svg" alt="" width="34" height="34">
       <span>Costorah <span class="brand-sub">Personal</span></span>
     </a>
-    <nav aria-label="Main">
+    <nav id="menu" aria-label="Main">
       <a href="/how-it-works">How it works</a>
       <a href="/technology">Technology</a>
       <a href="/follow-a-session">Follow a session</a>
@@ -33,35 +32,28 @@
       <a href="/docs">Docs</a>
     </nav>
     <div class="bar-actions">
-      <a class="login" href="/login">Log in</a>
-      <a class="btn" href="https://app.costorah.com/">Join the beta</a>
+      <a class="btn btn-soft login" href="/login">Log in</a>
+      <a class="btn btn-dark" href="https://app.costorah.com/">Join the beta</a>
+      <details class="menu"><summary>Menu</summary></details>
     </div>
   </div>
 </header>
 
 <main id="main">
-  <section class="wrap page-hero short">
-    <h1>This page doesn't exist</h1>
-    <p class="lead">The link may be old, or there may be a typo in the address.</p>
-    <div class="btns"><a class="btn" href="/">Go to the home page</a><a class="btn btn-line" href="/docs">Read the docs</a></div>
-    <div class="live gate mini">
-      <div class="lane" role="img" aria-label="Moving picture: cargo test passes through Costorah and runs. git push --force waits until you say yes. rm -rf ~ is blocked.">
-        <span class="end from">Your agent</span><span class="end to">Your laptop</span>
-        <svg class="ring" viewBox="0 0 200 200"><circle class="ring-c" cx="100" cy="100" r="82" pathLength="100"/></svg>
-        <span class="tag t1">cargo test</span><span class="tag t2">git push --force</span><span class="tag t3">rm -rf ~</span>
-        <span class="verdict v1"><span class="badge">Runs</span></span><span class="verdict v2"><span class="badge warn">Asks you</span></span><span class="verdict v2b"><span class="badge">You said yes</span></span><span class="verdict v3"><span class="badge bad">Blocked</span></span>
-        <span class="tap"><span>Approve</span></span>
-      </div>
-      <label class="pause"><input type="checkbox"><span>Pause</span></label>
+  <section class="narrow">
+    <div class="card">
+      <h1 class="section-title">This page doesn't exist.</h1>
+      <p class="muted">The link may be old, or there may be a typo in the address.</p>
+      <div class="btns"><a class="btn btn-dark" href="/">Go to the home page</a><a class="btn btn-soft" href="/docs">Read the docs</a></div>
     </div>
   </section>
 </main>
 
-<footer class="wrap">
-  <div class="foot">
+<footer>
+  <div class="wrap foot">
     <div class="foot-brand">
       <a class="brand" href="/"><img src="/logo.svg" alt="" width="30" height="30"><span>Costorah <span class="brand-sub">Personal</span></span></a>
-      <p class="small">A local guard for the AI agents on your own laptop. Early release for Linux and macOS, with Windows in preview.</p>
+      <p class="muted small">A local guard for the AI agents on your own laptop. Early release for Linux and macOS, with Windows in preview.</p>
     </div>
     <div>
       <p class="foot-h">Product</p>
@@ -83,7 +75,7 @@
       <a href="https://github.com/muhammedimrans/Costorah_Personal/issues">Suggest a feature</a>
       <a href="https://costorah.com/">Costorah for companies</a>
     </div>
-    <p class="small copy">© 2026 Costorah.</p>
+    <p class="small muted copy">© 2026 Costorah.</p>
   </div>
 </footer>
 </body>
