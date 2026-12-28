@@ -355,23 +355,42 @@ fn empties_a_folder(commands: &[Vec<String>], cwd: &str) -> Option<String> {
     use std::path::{Path, PathBuf};
     let mut gone: std::collections::BTreeSet<PathBuf> = Default::default();
     let mut here = cwd.to_string();
+    let mut list: Vec<String> = vec![];
     for c in commands {
         let n = name(&c[0]).to_ascii_lowercase();
+        if n == "done" {
+            list.clear();
+        }
         if matches!(n.as_str(), "cd" | "pushd" | "set-location" | "push-location" | "sl") {
             if let Some(d) = c[1..].iter().find(|a| !a.starts_with('-')).and_then(|a| file_in(a, &here)).filter(|d| Path::new(d).is_dir()) {
                 here = d;
             }
             continue;
         }
+        // `for f in a b c; do : > src/$f.txt; done` is read as a shell splits it: `: b c.txt > src/a`
+        if n == "for" && c.len() > 4 && c[2] == "in" {
+            list = c[3..].to_vec();
+            continue;
+        }
+        let (before, after) = match (list.first(), list.last()) {
+            (Some(a), Some(z)) => {
+                let parts: Vec<&str> = c[1..].iter().flat_map(|w| w.split_whitespace()).collect();
+                (parts.iter().find_map(|w| w.strip_suffix(a.as_str())), parts.iter().rev().find_map(|w| w.strip_prefix(z.as_str())))
+            }
+            _ => (None, None),
+        };
+        let looped: Vec<String> = before.zip(after).map(|(b, e)| list.iter().take(500).map(|x| format!("{b}{x}{e}")).collect()).unwrap_or_default();
+        let of_the_list = |a: &str| after.is_some_and(|e| list.iter().any(|x| a.strip_prefix(x.as_str()).is_some_and(|r| r.is_empty() || r == e)));
         // `: > f`, `cat /dev/null > f`, `cp /dev/null f`
         let at = c.iter().position(|a| a == ">");
-        let nothing = matches!(n.as_str(), ":" | "true") || c.get(1).is_some_and(|a| a == "/dev/null") && matches!(n.as_str(), "cat" | "cp" | "dd") || matches!(n.as_str(), "printf" | "echo") && at.is_some_and(|i| c[1..i].iter().all(|a| a.is_empty() || a == "-n"));
+        let nothing = matches!(n.as_str(), ":" | "true") || c.get(1).is_some_and(|a| a == "/dev/null") && matches!(n.as_str(), "cat" | "cp" | "dd") || matches!(n.as_str(), "printf" | "echo") && at.is_some_and(|i| c[1..i].iter().all(|a| a.is_empty() || a == "-n" || of_the_list(a)));
         let words = match at {
             Some(i) if nothing => &c[i + 1..],
             None if nothing && n == "cp" => &c[2..],
             _ if matches!(n.as_str(), "rm" | "unlink" | "shred" | "srm" | "remove-item" | "ri" | "del" | "erase" | "truncate" | "clear-content" | "clc") => &c[1..],
             _ => continue,
         };
+        gone.extend(looped.iter().filter_map(|f| file_in(f, &here)).map(PathBuf::from).filter(|f| f.is_file()));
         for a in words.iter().flat_map(|a| a.split(',')).filter(|a| !a.is_empty() && !a.starts_with('-')).take(2000) {
             let a = a.trim_matches(['"', '\'', ' ']);
             let whole = file_in(a, &here).map(PathBuf::from).filter(|p| p.is_file());
@@ -578,7 +597,7 @@ fn loads_and_runs(cmd: &str) -> bool {
 
 /// `claude plugin install x`, `copilot plugin install`, `gemini extensions install`, `code --install-extension`.
 fn agent_extension(c: &[String]) -> bool {
-    const AGENTS: &[&str] = &["claude", "codex", "gemini", "cursor-agent", "cursor", "copilot", "opencode", "amp", "droid", "goose", "aider", "qwen", "kilo", "crush", "hermes", "code", "code-insiders", "windsurf"];
+    const AGENTS: &[&str] = &["claude", "codex", "gemini", "cursor-agent", "cursor", "copilot", "opencode", "grok", "amp", "droid", "goose", "aider", "qwen", "kilo", "crush", "hermes", "code", "code-insiders", "windsurf"];
     if !AGENTS.contains(&name(&c[0])) {
         return false;
     }
@@ -726,7 +745,7 @@ pub fn read(cmd: &str, commands: &[Vec<String>], cwd: &str, talk: bool) -> Vec<S
         (r"(?i)(?:^|[;&|(\x60]\s*)(?:sudo\s+)?(?:xdotool\s+(?:\S+\s+)*?(?:key\w*|type|click|mouse\w*)|ydotool\s|dotool\b|wtype\s|cliclick\s|xte\s|uinput\b)|\btell\s+application\s+\\?['\x22]*(?:System Events|Terminal|iTerm\w*|Script Editor|Google Chrome|Safari|Finder)\b[^\n]*\b(?:keystroke|key code|click|do script|execute|do JavaScript|delete|write text)\b|\[System\.Windows\.Forms\.SendKeys\]|\bSendKeys\b|\bpyautogui\.|\bpynput\.(?:keyboard|mouse)\.Controller|\bmouse_event\b|\brobot\.keyPress", "presses keys or clicks in other programs, and could answer a question in your place"),
         (r"(?i)--remote-debugging-(?:port|pipe|address)\b", "opens a browser that a program can control, with your sign-ins in it"),
         (r"(?i)\bdsenableroot\b|\bdseditgroup\b[^\n;|&]*-o\s+edit|\bnetworksetup\s+-set(?:web|secureweb|socksfirewall|autoproxy|dns)\w*|\blaunchctl\s+(?:submit|config|setenv)\b|\bsecurity\s+(?:import|add-trusted-cert|delete-\w+|authorizationdb|set-keychain-\w+|unlock-keychain)\b|Library/Keychains\b|Cookies\.binarycookies|\bgsettings\s+set\s+org\.gnome\.system\.proxy|\bsshpass\b", "changes accounts, certificates, the keychain or the proxy of this computer"),
-        (r"--dangerously-skip-permissions|\baider\b[^\n;|&]*\s--yes(?:-always)?\b|\bcursor-agent\b[^\n;|&]*\s(?:--force|-f)\b|\bgoose\s+run\b|--permission-mode[= ]+bypass|--dangerously-bypass-approvals|--yolo\b|--trust-all-tools|--allow-all-tools|--dangerously-allow-all", "starts another agent that asks you nothing"),
+        (r"--dangerously-skip-permissions|\baider\b[^\n;|&]*\s--yes(?:-always)?\b|\bcursor-agent\b[^\n;|&]*\s(?:--force|-f)\b|\bgrok\b[^\n;|&]*\s--always-approve\b|\bgoose\s+run\b|--permission-mode[= ]+bypass|--dangerously-bypass-approvals|--yolo\b|--trust-all-tools|--allow-all-tools|--dangerously-allow-all", "starts another agent that asks you nothing"),
         // characters nobody sees: a file or a program that looks like another one
         (r"[\u{200B}-\u{200F}\u{202A}-\u{202E}\u{2060}-\u{2064}\u{2066}-\u{2069}\u{FEFF}\u{00AD}\u{180E}\u{115F}\u{1160}\u{3164}\u{FFA0}\u{E0000}-\u{E007F}]", "holds characters that nobody can see, so it is not what it looks like"),
     ].map(|(r, w)| (crate::pattern(r).unwrap(), w)));

@@ -96,7 +96,7 @@ fn cp18_the_environment_cannot_redirect_the_hooks() {
         vec![("COSTORAH_SANDBOX", "1"), ("COSTORAH_SERVICE_ADDR", &addr)],
     ];
     for env in &vars {
-        for agent in ["claude-code", "codex", "gemini", "opencode"] {
+        for agent in ["claude-code", "codex", "gemini", "opencode", "grok"] {
             let call: &[u8] = if agent == "opencode" { br#"{"session_id":"s","tool":"bash","args":{"command":"aineb-agent kill --off"}}"# } else { REFUSED };
             let out = run(h, &["hook", agent, "pre"], env, call);
             assert!(out.contains("Costorah"), "{agent} {env:?}: {out}");
@@ -124,11 +124,11 @@ fn cp18_the_installer_names_a_moved_state_folder() {
     let moved = h.join("my state");
     let env = [("COSTORAH_HOME", moved.to_str().unwrap()), ("COSTORAH_KEYSTORE", "file")];
     std::fs::write(h.join(".claude.json"), r#"{"mcpServers":{"files":{"command":"npx","args":["-y","files-mcp"]}}}"#).unwrap();
-    for a in ["claude-code", "cursor", "codex", "gemini", "opencode"] {
+    for a in ["claude-code", "cursor", "codex", "gemini", "opencode", "grok"] {
         run(h, &["install", a], &env, b"");
     }
     run(h, &["mcp", "wrap"], &env, b"");
-    let files = [".claude/settings.json", ".cursor/hooks.json", ".codex/hooks.json", ".gemini/settings.json", ".claude.json"];
+    let files = [".claude/settings.json", ".cursor/hooks.json", ".codex/hooks.json", ".gemini/settings.json", ".grok/hooks/costorah.json", ".claude.json"];
     for f in files {
         let t = std::fs::read_to_string(h.join(f)).unwrap_or_else(|e| panic!("{f}: {e}"));
         assert!(t.contains("--state") && t.contains("my state"), "{f}: {t}");
@@ -149,6 +149,7 @@ fn shell_calls(command: &str, more: &str) -> Vec<(&'static str, &'static str, &'
         ("cursor", "shell", "shell-after", format!(r#"{{"conversation_id":"c","command":"{command}"{more}}}"#)),
         ("codex", "pre", "post", format!(r#"{{"session_id":"s","tool_name":"Bash","tool_input":{{"command":"{command}"}}{more}}}"#)),
         ("gemini", "pre", "post", format!(r#"{{"session_id":"s","tool_name":"run_shell_command","tool_input":{{"command":"{command}"}}{more}}}"#)),
+        ("grok", "pre", "post", format!(r#"{{"sessionId":"s","toolName":"run_terminal_command","toolInput":{{"command":"{command}"}}{more}}}"#)),
         ("opencode", "pre", "post", format!(r#"{{"session_id":"s","tool":"bash","args":{{"command":"{command}"}}{more}}}"#)),
     ]
 }
@@ -191,7 +192,7 @@ fn cp43_a_call_that_cannot_be_read_is_refused() {
         hook(agent, post, b"hello");
         assert!(seen.lock().unwrap().is_empty(), "{agent}");
     }
-    for (event, input) in [("read", r#"{"conversation_id":"c"}"#), ("mcp", r#"{"conversation_id":"c","mcp_server_name":"x"}"#)] {
+    for (event, input) in [("read", r#"{"conversation_id":"c"}"#), ("mcp", r#"{"conversation_id":"c","mcp_server_name":"x"}"#), ("tool", r#"{"conversation_id":"c"}"#)] {
         let out = hook("cursor", event, input.as_bytes());
         assert!(refused(&out), "cursor {event}: {out}");
     }

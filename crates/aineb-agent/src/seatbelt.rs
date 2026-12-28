@@ -44,6 +44,7 @@ pub const AGENT_STATE_HOME_PATHS: &[&str] = &[
     ".cursor",
     ".codex",
     ".gemini",
+    ".grok",
     ".config/opencode",
     ".local/share/opencode",
     ".local/state",
@@ -77,11 +78,16 @@ pub const PROTECTED_HOME_FILES: &[&str] = &[
     ".config/opencode/plugins/costorah.js",
     ".config/opencode/plugins/costorah-v2.js",
     ".config/opencode/opencode.json",
+    ".grok/hooks",
+    ".grok/config.toml",
+    ".grok/disabled-hooks",
+    ".grok/requirements.toml",
+    ".grok/managed_config.toml",
 ];
 
 /// The same in the project, plus the git files that run programs outside the box later (hooks, `core.hooksPath`,
 /// `core.fsmonitor`).
-pub const PROTECTED_PROJECT_FILES: &[&str] = &[".claude/settings.json", ".claude/settings.local.json", ".cursor/hooks.json", ".cursor/mcp.json", ".mcp.json", ".gemini/settings.json", ".git/hooks", ".git/config"];
+pub const PROTECTED_PROJECT_FILES: &[&str] = &[".claude/settings.json", ".claude/settings.local.json", ".cursor/hooks.json", ".cursor/mcp.json", ".mcp.json", ".gemini/settings.json", ".grok/hooks", ".grok/config.toml", ".git/hooks", ".git/config"];
 
 /// Mach services the box may look up. Codex's base rules add opendirectoryd (user names), PowerManagement and
 /// cfprefsd (preferences). These are for TLS certificate checks and network settings, as in Codex's network rules,

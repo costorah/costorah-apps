@@ -23,6 +23,7 @@ pub struct Opts {
     pub cursor: Option<bool>,
     pub codex: Option<bool>,
     pub gemini: Option<bool>,
+    pub grok: Option<bool>,
     pub opencode: Option<bool>,
     pub mcp: Option<bool>,
     pub service: Option<bool>,
@@ -36,7 +37,7 @@ pub struct Opts {
 }
 
 pub const SETUP_USAGE: &str = "aineb-agent setup [--yes] [--claude-code|--no-claude-code] [--cursor|--no-cursor] [--codex|--no-codex]
-                  [--gemini|--no-gemini] [--opencode|--no-opencode] [--mcp|--no-mcp] [--service|--no-service] [--linger|--no-linger] [--login|--no-login] [--hardlock|--no-hardlock]
+                  [--gemini|--no-gemini] [--opencode|--no-opencode] [--grok|--no-grok] [--mcp|--no-mcp] [--service|--no-service] [--linger|--no-linger] [--login|--no-login] [--hardlock|--no-hardlock]
                   [--managed-hooks|--no-managed-hooks] [--server URL]
   Guided setup: connects your agents, starts the background service, optionally connects your account,
   explains what Costorah protects and where your rules live, then runs `aineb-agent doctor`.
@@ -61,6 +62,8 @@ pub fn parse(args: &[&str]) -> Result<Opts, String> {
             "--no-codex" => o.codex = Some(false),
             "--gemini" => o.gemini = Some(true),
             "--no-gemini" => o.gemini = Some(false),
+            "--grok" => o.grok = Some(true),
+            "--no-grok" => o.grok = Some(false),
             "--opencode" => o.opencode = Some(true),
             "--no-opencode" => o.opencode = Some(false),
             "--mcp" => o.mcp = Some(true),
@@ -162,6 +165,7 @@ pub struct Found {
     pub cursor: bool,
     pub codex: bool,
     pub gemini: bool,
+    pub grok: bool,
     pub opencode: bool,
     /// MCP servers in the agents' config files (Claude Code, Claude Desktop, Cursor, Gemini CLI, Codex, OpenCode),
     /// wrapped or not
@@ -206,6 +210,7 @@ pub fn detect() -> Found {
         cursor: h.join(".cursor").is_dir() || on_path("cursor") || (cfg!(target_os = "macos") && Path::new("/Applications/Cursor.app").exists()),
         codex: agents.codex_hooks.parent().map(|d| d.is_dir()).unwrap_or(false) || on_path("codex"),
         gemini: agents.gemini_settings.parent().map(|d| d.is_dir()).unwrap_or(false) || on_path("gemini"),
+        grok: agents.grok_home.is_dir() || on_path("grok"),
         opencode: agents.opencode_config.parent().map(|d| d.is_dir()).unwrap_or(false) || on_path("opencode") || h.join(".opencode/bin/opencode").is_file(),
         mcp_servers: crate::mcpproxy::config_files().iter().filter_map(|p| std::fs::read(p).ok()).filter_map(|b| serde_json::from_slice::<Value>(&b).ok()).map(|v| count_mcp(&v)).sum::<usize>() + {
             let (w, b) = crate::agents::mcp_counts(&agents, "aineb-agent");
@@ -493,6 +498,7 @@ pub fn run<R: BufRead, W: Write>(o: &Opts, ask: &mut Ask<R, W>, found: &Found) -
         ("codex", "Codex CLI", found.codex, o.codex),
         ("gemini", "Gemini CLI", found.gemini, o.gemini),
         ("opencode", "OpenCode", found.opencode, o.opencode),
+        ("grok", "Grok Build (terminal)", found.grok, o.grok),
     ] {
         let q = if is_there { format!("  Found {label}. Guard it?") } else { format!("  {label} was not found. Set up its hook anyway, for when you install it?") };
         if ask.yes_no(&q, is_there, flag) {
@@ -509,7 +515,7 @@ pub fn run<R: BufRead, W: Write>(o: &Opts, ask: &mut Ask<R, W>, found: &Found) -
         }
     }
     if connected.is_empty() {
-        ask.say("  No agent connected. Run `aineb-agent install claude-code` (or cursor, codex, gemini, opencode) later.");
+        ask.say("  No agent connected. Run `aineb-agent install claude-code` (or cursor, codex, gemini, opencode, grok) later.");
     }
 
     // 2. MCP servers
