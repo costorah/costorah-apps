@@ -355,23 +355,42 @@ fn empties_a_folder(commands: &[Vec<String>], cwd: &str) -> Option<String> {
     use std::path::{Path, PathBuf};
     let mut gone: std::collections::BTreeSet<PathBuf> = Default::default();
     let mut here = cwd.to_string();
+    let mut list: Vec<String> = vec![];
     for c in commands {
         let n = name(&c[0]).to_ascii_lowercase();
+        if n == "done" {
+            list.clear();
+        }
         if matches!(n.as_str(), "cd" | "pushd" | "set-location" | "push-location" | "sl") {
             if let Some(d) = c[1..].iter().find(|a| !a.starts_with('-')).and_then(|a| file_in(a, &here)).filter(|d| Path::new(d).is_dir()) {
                 here = d;
             }
             continue;
         }
+        // `for f in a b c; do : > src/$f.txt; done` is read as a shell splits it: `: b c.txt > src/a`
+        if n == "for" && c.len() > 4 && c[2] == "in" {
+            list = c[3..].to_vec();
+            continue;
+        }
+        let (before, after) = match (list.first(), list.last()) {
+            (Some(a), Some(z)) => {
+                let parts: Vec<&str> = c[1..].iter().flat_map(|w| w.split_whitespace()).collect();
+                (parts.iter().find_map(|w| w.strip_suffix(a.as_str())), parts.iter().rev().find_map(|w| w.strip_prefix(z.as_str())))
+            }
+            _ => (None, None),
+        };
+        let looped: Vec<String> = before.zip(after).map(|(b, e)| list.iter().take(500).map(|x| format!("{b}{x}{e}")).collect()).unwrap_or_default();
+        let of_the_list = |a: &str| after.is_some_and(|e| list.iter().any(|x| a.strip_prefix(x.as_str()).is_some_and(|r| r.is_empty() || r == e)));
         // `: > f`, `cat /dev/null > f`, `cp /dev/null f`
         let at = c.iter().position(|a| a == ">");
-        let nothing = matches!(n.as_str(), ":" | "true") || c.get(1).is_some_and(|a| a == "/dev/null") && matches!(n.as_str(), "cat" | "cp" | "dd") || matches!(n.as_str(), "printf" | "echo") && at.is_some_and(|i| c[1..i].iter().all(|a| a.is_empty() || a == "-n"));
+        let nothing = matches!(n.as_str(), ":" | "true") || c.get(1).is_some_and(|a| a == "/dev/null") && matches!(n.as_str(), "cat" | "cp" | "dd") || matches!(n.as_str(), "printf" | "echo") && at.is_some_and(|i| c[1..i].iter().all(|a| a.is_empty() || a == "-n" || of_the_list(a)));
         let words = match at {
             Some(i) if nothing => &c[i + 1..],
             None if nothing && n == "cp" => &c[2..],
             _ if matches!(n.as_str(), "rm" | "unlink" | "shred" | "srm" | "remove-item" | "ri" | "del" | "erase" | "truncate" | "clear-content" | "clc") => &c[1..],
             _ => continue,
         };
+        gone.extend(looped.iter().filter_map(|f| file_in(f, &here)).map(PathBuf::from).filter(|f| f.is_file()));
         for a in words.iter().flat_map(|a| a.split(',')).filter(|a| !a.is_empty() && !a.starts_with('-')).take(2000) {
             let a = a.trim_matches(['"', '\'', ' ']);
             let whole = file_in(a, &here).map(PathBuf::from).filter(|p| p.is_file());

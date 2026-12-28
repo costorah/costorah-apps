@@ -149,6 +149,8 @@ pub struct Service {
     bit_by_bit: Mutex<HashMap<[u8; 32], (u64, usize)>>,
     /// files each conversation emptied with its edit tool, in the last minutes
     cleared: Mutex<HashMap<[u8; 32], (u64, std::collections::BTreeSet<String>)>>,
+    /// files each conversation deleted by their names, in the last minutes
+    deleted: Mutex<HashMap<[u8; 32], (u64, std::collections::BTreeSet<String>)>>,
     /// the scripts behind the person's allow rules, as they were
     pinned: crate::pinned::Pinned,
     /// addresses in what each conversation read from outside
@@ -319,6 +321,7 @@ impl Service {
             surprised: Mutex::new(HashMap::new()),
             bit_by_bit: Mutex::new(HashMap::new()),
             cleared: Mutex::new(HashMap::new()),
+            deleted: Mutex::new(HashMap::new()),
             fetched: Mutex::new(vec![]),
             pages: Mutex::new(Default::default()),
             asked: Mutex::new(Default::default()),
@@ -598,6 +601,31 @@ impl Service {
         answer
     }
 
+    /// The third file and those after it, when they go by single calls. `rm a b c` in one call is seen in one piece, and undo
+    /// brings it back; what is spread over calls never looks like much.
+    fn deleted_so_far(&self, sess: &[u8; 32], tool: &str, input: &Value, cwd: &str) -> Option<usize> {
+        if !matches!(tool, "Bash" | "PowerShell") {
+            return None;
+        }
+        let root = crate::copies::root_of(cwd)?;
+        let named: Vec<String> = policy::deleted_by_name(tool, input, cwd)?.into_iter().map(|t| t.0).filter(|t| std::path::Path::new(t).is_file() && !self.copies.own(cwd, t, who(sess))).collect();
+        let files: Vec<String> = named.into_iter().filter(|t| !policy::only_junk(&root, &[std::path::Path::new(t).strip_prefix(&root).map(|r| r.to_string_lossy().replace('\\', "/")).unwrap_or(t.clone())])).collect();
+        if files.is_empty() {
+            return None;
+        }
+        let mut l = self.deleted.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        if l.len() > 1000 {
+            l.clear();
+        }
+        let x = l.entry(*sess).or_default();
+        if x.0 + 900 < now() {
+            *x = (now(), Default::default());
+        }
+        let before = x.1.len();
+        x.1.extend(files);
+        (before > 0 && x.1.len() > 2).then_some(x.1.len())
+    }
+
     /// What a call did to the project's files goes to the log. Files nobody was asked about that are gone, emptied or
     /// unreadable are a surprise: the agent is told, and the next command of this conversation needs the person's OK.
     fn note_effect(&self, agent: &str, input: &Value, e: &crate::copies::Effect, between: bool) -> Option<String> {
@@ -606,6 +634,10 @@ impl Service {
         let sess = session_key(agent, input["session_id"].as_str().unwrap_or(""));
         let asked = self.asked.lock().unwrap_or_else(std::sync::PoisonError::into_inner).remove(&call_key(&sess, input));
         let command = input["tool_input"]["command"].as_str().unwrap_or("");
+        // the person said yes to it: counting starts again
+        if asked && !e.lost.is_empty() {
+            self.deleted.lock().unwrap_or_else(std::sync::PoisonError::into_inner).remove(&sess);
+        }
         let root = crate::copies::root_of(cwd).unwrap_or_default();
         // folders of its own that it was let to delete: what else is gone is still a surprise
         let own = self.own.lock().unwrap_or_else(std::sync::PoisonError::into_inner).remove(&call_key(&sess, input)).unwrap_or_default();
@@ -961,6 +993,12 @@ impl Service {
             x.1.insert(f.to_string());
             if x.1.len() > 1 {
                 a.raise(Verdict::Ask, format!("empties {} files of this project one after the other", x.1.len()));
+            }
+        }
+        // files deleted by one call after the other, the ones this conversation made and what tools make again left out
+        if a.verdict == Verdict::Allow {
+            if let Some(n) = self.deleted_so_far(&sess, tool, &tool_input, cwd) {
+                a.raise(Verdict::Ask, format!("deletes files of this project one after the other: this makes {n}"));
             }
         }
         if may_change_files(input).is_some() && (!a_file_tool(tool) || clears) {

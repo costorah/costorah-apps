@@ -269,6 +269,8 @@ fn git(args: &[String], depth: u8) -> Why {
     let paths = || -> Vec<&str> { r.iter().skip_while(|a| *a != "--").skip(1).map(String::as_str).collect() };
     match sub.as_str() {
         "reset" if long(r, "--hard") || long(r, "--merge") => Some("throws away uncommitted work (git reset --hard)"),
+        // (`--keep` leaves uncommitted work alone, but takes commits out of the branch with the files they brought)
+        "reset" if long(r, "--keep") && words.iter().any(|w| !matches!(*w, "HEAD" | "@")) => Some("takes commits back, together with the files they brought (git reset --keep)"),
         "clean" if {
             // `-e -n`: the word after -e is what stays, not an option
             let n = r.iter().enumerate().filter(|(i, _)| *i == 0 || !matches!(r[i - 1].as_str(), "-e" | "--exclude")).map(|(_, a)| a.clone()).collect::<Vec<_>>();

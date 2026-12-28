@@ -342,11 +342,20 @@ pub const AFTER_OUTSIDE: &str = "which is not on your allowed hosts, after this 
 /// The addresses of a line that only fetches pages and looks at them: `curl -sL https://a.example/x | grep title`. None when
 /// anything in it could carry something along (data, headers, a variable) or do more than show text.
 pub fn only_fetches(cmd: &str, windows: bool) -> Option<Vec<String>> {
-    const LOOK: &[&str] = &["grep", "egrep", "head", "tail", "select-string", "sls", "select-object", "select", "out-string", "sort", "uniq", "wc", "tr", "cut", "jq", "measure-object"];
+    const LOOK: &[&str] = &["get-content", "gc", "cat", "echo", "write-host", "write-output", "out-host", "test-path", "grep", "egrep", "head", "tail", "select-string", "sls", "select-object", "select", "out-string", "sort", "uniq", "wc", "tr", "cut", "jq", "measure-object"];
     const PLAIN: &[&str] = &["--silent", "--show-error", "--location", "--fail", "--compressed", "--head", "--include", "-usebasicparsing", "--no-verbose", "--quiet", "-uri", "-q", "-nv"];
-    if cmd.len() > 2000 || cmd.contains(['$', '`', '(', '{', '<', '>', '@', '%', '\n']) {
+    static PICK: std::sync::OnceLock<(regex::Regex, regex::Regex, regex::Regex)> = std::sync::OnceLock::new();
+    let (pick, quoted, into) = PICK.get_or_init(|| {
+        let re = |s| regex::Regex::new(s).expect("pattern");
+        // one part of what was found; a text in single quotes; a page's answer is looked at, nothing is handed to the program that fetches
+        (re(r"(?i)\|\s*(?:foreach-object|%)\s*\{\s*\$_(?:\.\w+|\[\d+\])*\s*\}"), re(r"'[^']*'"), re(r"(?i)\|\s*(?:\S*/)?(?:curl|wget|iwr|irm|invoke-\w+)\b"))
+    });
+    let bare = if windows { pick.replace_all(cmd, "").into_owned() } else { cmd.to_string() };
+    let bare = if bare.is_ascii() && !bare.contains(['"', '\\']) { quoted.replace_all(&bare, "x").into_owned() } else { bare };
+    if cmd.len() > 2000 || bare.contains(['$', '`', '(', '{', '<', '>', '@', '%', '\n']) || into.is_match(cmd) {
         return None;
     }
+    let cmd = &if windows { pick.replace_all(cmd, "").into_owned() } else { cmd.to_string() };
     let mut pages = vec![];
     for c in crate::clear::read(&if windows { cmd.replace('\\', "/") } else { cmd.to_string() }).commands {
         let name = c.first()?.rsplit(['/', '\\']).next()?.trim_end_matches(".exe").to_ascii_lowercase();
