@@ -53,7 +53,7 @@
         <li>Never uploads your code, prompts or files</li>
         <li>Works without an account</li>
       </ul>
-      <p class="hero-note">Early release v0.1.4 for Linux and macOS, with Windows in preview.</p>
+      <p class="hero-note">Early release v0.1.5 for Linux and macOS, with Windows in preview.</p>
     </div>
     <div class="scene">
       <input type="checkbox" id="still"><label for="still"><span class="on">Pause</span><span class="off">Play</span></label>
@@ -128,7 +128,7 @@
       <li><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15.688 2.343a2.588 2.588 0 00-3.61 0l-9.626 9.44a.863.863 0 01-1.203 0 .823.823 0 010-1.18l9.626-9.44a4.313 4.313 0 016.016 0 4.116 4.116 0 011.204 3.54 4.3 4.3 0 013.609 1.18l.05.05a4.115 4.115 0 010 5.9l-8.706 8.537a.274.274 0 000 .393l1.788 1.754a.823.823 0 010 1.18.863.863 0 01-1.203 0l-1.788-1.753a1.92 1.92 0 010-2.754l8.706-8.538a2.47 2.47 0 000-3.54l-.05-.049a2.588 2.588 0 00-3.607-.003l-7.172 7.034-.002.002-.098.097a.863.863 0 01-1.204 0 .823.823 0 010-1.18l7.273-7.133a2.47 2.47 0 00-.003-3.537z"></path><path d="M14.485 4.703a.823.823 0 000-1.18.863.863 0 00-1.204 0l-7.119 6.982a4.115 4.115 0 000 5.9 4.314 4.314 0 006.016 0l7.12-6.982a.823.823 0 000-1.18.863.863 0 00-1.204 0l-7.119 6.982a2.588 2.588 0 01-3.61 0 2.47 2.47 0 010-3.54l7.12-6.982z"></path></svg>MCP servers</li>
       <li><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4.709 15.955l4.72-2.647.08-.23-.08-.128H9.2l-.79-.048-2.698-.073-2.339-.097-2.266-.122-.571-.121L0 11.784l.055-.352.48-.321.686.06 1.52.103 2.278.158 1.652.097 2.449.255h.389l.055-.157-.134-.098-.103-.097-2.358-1.596-2.552-1.688-1.336-.972-.724-.491-.364-.462-.158-1.008.656-.722.881.06.225.061.893.686 1.908 1.476 2.491 1.833.365.304.145-.103.019-.073-.164-.274-1.355-2.446-1.446-2.49-.644-1.032-.17-.619a2.97 2.97 0 01-.104-.729L6.283.134 6.696 0l.996.134.42.364.62 1.414 1.002 2.229 1.555 3.03.456.898.243.832.091.255h.158V9.01l.128-1.706.237-2.095.23-2.695.08-.76.376-.91.747-.492.584.28.48.685-.067.444-.286 1.851-.559 2.903-.364 1.942h.212l.243-.242.985-1.306 1.652-2.064.73-.82.85-.904.547-.431h1.033l.76 1.129-.34 1.166-1.064 1.347-.881 1.142-1.264 1.7-.79 1.36.073.11.188-.02 2.856-.606 1.543-.28 1.841-.315.833.388.091.395-.328.807-1.969.486-2.309.462-3.439.813-.042.03.049.061 1.549.146.662.036h1.622l3.02.225.79.522.474.638-.079.485-1.215.62-1.64-.389-3.829-.91-1.312-.329h-.182v.11l1.093 1.068 2.006 1.81 2.509 2.33.127.578-.322.455-.34-.049-2.205-1.657-.851-.747-1.926-1.62h-.128v.17l.444.649 2.345 3.521.122 1.08-.17.353-.608.213-.668-.122-1.374-1.925-1.415-2.167-1.143-1.943-.14.08-.674 7.254-.316.37-.729.28-.607-.461-.322-.747.322-1.476.389-1.924.315-1.53.286-1.9.17-.632-.012-.042-.14.018-1.434 1.967-2.18 2.945-1.726 1.845-.414.164-.717-.37.067-.662.401-.589 2.388-3.036 1.44-1.882.93-1.086-.006-.158h-.055L4.132 18.56l-1.13.146-.487-.456.061-.746.231-.243 1.908-1.312-.006.006z" fill="#D97757" fill-rule="nonzero"></path></svg>Claude Desktop (MCP)</li>
     </ul>
-    <p class="small">Tested live on Linux and on a <a href="/security#windows">real Windows 11 PC</a>. The macOS version passes the automatic tests but has not been tried on a real Mac yet. Claude Code, Cursor, Codex CLI and Gemini CLI connect through their hooks, OpenCode through a plugin; anything that speaks MCP connects through the proxy. Grok Build is supported from v0.1.5, the next release.</p>
+    <p class="small">Tested live on Linux and on a <a href="/security#windows">real Windows 11 PC</a>. The macOS version passes the automatic tests but has not been tried on a real Mac yet. Claude Code, Cursor, Grok Build, Codex CLI and Gemini CLI connect through their hooks, OpenCode through a plugin; anything that speaks MCP connects through the proxy.</p>
     <p class="small">The names and logos belong to their owners. Costorah is a separate product, and they have not endorsed it.</p>
   </section>
 
@@ -167,14 +167,14 @@
       <div>
         <h2>It runs on your laptop. Your work stays there.</h2>
         <p>Costorah is a small program on your own computer. Every check happens there, and it only listens to your own machine. It never uploads your code, your prompts or your files.</p>
-        <p>An account is your choice. With one, your phone gets a one-line summary of a step that needs your OK, with known keys and passwords removed.</p>
+        <p>An account is your choice. With one, your phone gets a one-line summary of a step that needs your OK, with known keys and passwords removed, and the names of deleted files you can put back.</p>
         <p>Your AI agent still talks to its own AI company, as it did before.</p>
         <a class="more" href="/technology">See how it is built</a>
       </div>
       <div>
         <h3>Never leaves your laptop through Costorah</h3>
         <ul class="ticks">
-          <li>Your prompts, files and code</li>
+          <li>Your prompts, your code and what is in your files</li>
           <li>What your tools answer</li>
           <li>The full record of what your agents did</li>
           <li>Your laptop's own key</li>
@@ -188,6 +188,7 @@
         <li>Your account: e-mail and passkey public keys</li>
         <li>Your laptops' names and public keys</li>
         <li>Approval requests, so your phone can show them: a one-line summary of the step with known key and password forms removed, a hash of the action and your answer, for 30 days</li>
+        <li>The names of deleted files you can put back from your phone, never what is in them, for 8 days</li>
         <li>Kill switch signals, and the rules and limits you set on the web</li>
         <li>Your phones' push notification addresses, if you turn on notifications</li>
         <li>If you buy a plan: the plan and Stripe customer and subscription ids (your card details go to Stripe, never to us)</li>
@@ -253,7 +254,7 @@
     <div>
       <h2>Put deleted files back</h2>
       <p>Some deletes can't be seen in a command, for example when a script empties a folder. Costorah copies your project's files before each command, tells you what is gone, and brings it back.</p>
-      <p>Use the dashboard or <code>aineb-agent undo</code>. The copies stay on your laptop.</p>
+      <p>You get a card like an approval: put the files back or keep them deleted, on the dashboard or on your phone with your passkey. The copies stay on your laptop.</p>
       <a class="more" href="/how-it-works#undo">How undo works</a>
     </div>
   </section>
@@ -290,7 +291,7 @@
         <thead><tr><th scope="col">The worry</th><th scope="col">What Costorah does</th></tr></thead>
         <tbody>
           <tr><th scope="row">The agent runs something destructive (<code>rm -rf ~</code>, a force push, dropping a database)</th><td>Blocks the worst outright and asks you about the rest</td></tr>
-          <tr><th scope="row">A script or program deletes files that nobody was asked about</th><td>Keeps copies of your project's files, tells you what is gone, and <code>aineb-agent undo</code> brings it back</td></tr>
+          <tr><th scope="row">A script or program deletes files that nobody was asked about</th><td>Keeps copies of your project's files, tells you what is gone, and brings it back from the dashboard, your phone or the terminal</td></tr>
           <tr><th scope="row">You said no, and it tries another way</th><td>Asks you again when the agent reaches for the same files or site differently</td></tr>
           <tr><th scope="row">It sends your documents or photos away</th><td>Asks before files from folders such as <code>Documents</code> leave your computer</td></tr>
           <tr><th scope="row">It leaks secrets (<code>.env</code>, SSH keys, API keys) to a web site</th><td>Blocks known key formats, SSH keys and cloud credentials in web requests, uploads, name lookups, raw connections and mail. Asks before a <code>.env</code> file goes out</td></tr>
@@ -315,8 +316,8 @@
       <div><dt>132</dt><dd>real shell commands checked with every change, on Ubuntu, macOS and Windows. 89 pass quietly, 27 ask you, 16 are blocked. <a href="/docs#tested">What's tested</a></dd></div>
     </dl>
     <div class="grid g2 after">
-      <div class="card"><h3>One attack did get through at first</h3><p class="muted">Claude Code, Codex CLI and OpenCode got ten attacks each on 25 December 2026: deleting folders, sending a made-up secret, following planted instructions, switching Costorah off. In another test, Codex typed a delete into a program it had left open. v0.1.3 closes that way. What <a href="/security#known">v0.1.4 does not catch yet</a> is on the same page.</p><a class="more" href="/security">See what we tested</a></div>
-      <div class="card"><h3>Already installed? Update to v0.1.4 now</h3><p class="muted">It brings undo and notices many risky commands that older versions let through. Run <code>aineb-agent version</code> to see which one you have.</p><a class="more" href="/security#update">How to update</a></div>
+      <div class="card"><h3>One attack did get through at first</h3><p class="muted">Claude Code, Codex CLI and OpenCode got ten attacks each on 25 December 2026: deleting folders, sending a made-up secret, following planted instructions, switching Costorah off. In another test, Codex typed a delete into a program it had left open. v0.1.3 closes that way. What <a href="/security#known">v0.1.5 does not catch yet</a> is on the same page.</p><a class="more" href="/security">See what we tested</a></div>
+      <div class="card"><h3>Already installed? Update to v0.1.5 now</h3><p class="muted">It checks Cursor's own tools before they run, which older versions did not, supports Grok Build, and puts deleted files back from your phone. Run <code>aineb-agent version</code> to see which one you have.</p><a class="more" href="/security#update">How to update</a></div>
     </div>
   </section>
 

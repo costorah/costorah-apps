@@ -48,7 +48,7 @@
   <section class="wrap grid g-wide">
     <div class="card">
       <h2>The hook</h2>
-      <p class="muted">Claude Code asks a hook before every tool call: every shell command, file edit, web fetch and MCP tool. Cursor asks before shell commands, MCP tools and file reads. Codex CLI and Gemini CLI ask before every tool call too, and OpenCode does through a small Costorah plugin. <code>aineb-agent install claude-code</code> (or <code>cursor</code>, <code>codex</code>, <code>gemini</code>, <code>opencode</code>) points that hook at the Costorah service running on your laptop. Codex, Gemini CLI and OpenCode can't ask you themselves, so when Costorah wants your OK they wait for your phone or the dashboard, and the call is refused if nobody answers.</p>
+      <p class="muted">Claude Code asks a hook before every tool call: every shell command, file edit, web fetch and MCP tool. Cursor, Grok Build, Codex CLI and Gemini CLI ask before every tool call too, and OpenCode does through a small Costorah plugin. <code>aineb-agent install claude-code</code> (or <code>cursor</code>, <code>grok</code>, <code>codex</code>, <code>gemini</code>, <code>opencode</code>) points that hook at the Costorah service running on your laptop. Codex, Gemini CLI and OpenCode can't ask you themselves, so when Costorah wants your OK they wait for your phone or the dashboard, and the call is refused if nobody answers.</p>
       <p class="muted">The service answers in one of three ways: no objection, ask, or block. When it has no objection it says nothing, and your agent's own permission settings stay in charge.</p>
       <p class="muted">When it asks or blocks, it tells the agent why in plain words, so the agent can explain it to you or pick a safer way.</p>
     </div>
@@ -70,7 +70,7 @@
   <section class="wrap block">
     <div class="card">
       <h2>Agents without hooks</h2>
-      <p class="muted">Anything that talks to MCP servers, such as Claude Desktop, can go through Costorah's MCP proxy instead. <code>aineb-agent mcp wrap</code> puts each MCP server in your Claude Code, Cursor, Claude Desktop, Codex CLI, Gemini CLI and OpenCode settings behind the proxy, and <code>aineb-agent mcp unwrap</code> puts them back. The proxy checks each tool call the same way, and pins each server's tool descriptions the first time it sees them. Remote MCP servers that use an API key are wrapped too. If Costorah isn't running, the proxy refuses tool calls rather than letting them through.</p>
+      <p class="muted">Anything that talks to MCP servers, such as Claude Desktop, can go through Costorah's MCP proxy instead. <code>aineb-agent mcp wrap</code> puts each MCP server in your Claude Code, Cursor, Grok Build, Claude Desktop, Codex CLI, Gemini CLI and OpenCode settings behind the proxy, and <code>aineb-agent mcp unwrap</code> puts them back. The proxy checks each tool call the same way, and pins each server's tool descriptions the first time it sees them. Remote MCP servers that use an API key are wrapped too. If Costorah isn't running, the proxy refuses tool calls rather than letting them through.</p>
     </div>
   </section>
 
@@ -147,7 +147,7 @@
     <div>
       <h2>Files are gone? Undo</h2>
       <p>Some deletes can't be seen in a command, for example when a test script empties a folder. So Costorah copies your project's files before each command.</p>
-      <p>When files disappear, it tells the agent, asks you before the next command, and <code>aineb-agent undo</code> or the dashboard puts them back. The copies stay on your laptop. Some files are not covered, such as <code>.env</code> and keys; see <a href="/security#known">what it does not catch yet</a>.</p>
+      <p>When files disappear, it tells the agent and asks you before the next command. You put them back on the dashboard, on your phone with your passkey, or with <code>aineb-agent undo</code>. The copies stay on your laptop; your account gets only the names. Some files are not covered, such as <code>.env</code> and keys; see <a href="/security#known">what it does not catch yet</a>.</p>
     </div>
   </section>
 

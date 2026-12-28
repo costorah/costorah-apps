@@ -20,6 +20,10 @@
    - **Settings > Advanced Security**: turn on private vulnerability reporting, Dependabot alerts and secret scanning
      with push protection.
 
+   `scripts/protect-github.sh` looks which of these are on, and `scripts/protect-github.sh on` switches on all that can be
+   switched on without a key. It uses your own GitHub login (`gh auth login`). The Mac test is not one of the checks that a
+   pull request must pass, because GitHub often has no free Mac; the release itself tests on one.
+
    The Release workflow stops with a message when a key is missing or wrong. It never makes an unsigned release, and it
    refuses a tag that is not on `main` or does not match the version in `Cargo.toml`.
 4. Licence: PolyForm Strict 1.0.0 (`LICENSE`). It is not on the SPDX list, so the Homebrew formula says
@@ -84,7 +88,8 @@ Agents older than the first version with a recovery key only know the old releas
 
 `manifest.json` carries a signed `expires_at`, 90 days after the release by default (`MANIFEST_DAYS` changes it).
 Agents and `install.sh` refuse a manifest past it, so an old signed manifest served again cannot hold a laptop on an
-old version unnoticed. If no new release is due before then, run the Release workflow again for the latest tag so
+old version unnoticed. If no new release is due before then, run the Release workflow again for the latest tag (under
+"Use workflow from" choose the tag, not `main`: only tags may use the signing key) so
 its manifest is signed with a fresh expiry; otherwise built-in updates and new installs stop with "expired".
 
 ## Done by hand, not by the workflow
