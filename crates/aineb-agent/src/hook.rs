@@ -134,6 +134,10 @@ fn unreachable_answer(cfg: &Config, input: &[u8], why: &str) -> Option<Value> {
 ///   beforeShellExecution {command, cwd}             -> Bash
 ///   beforeMCPExecution   {tool_name, tool_input, mcp_server_name} -> mcp__<server>__<tool>
 ///   beforeReadFile       {file_path, content}       -> Read (no "ask" here: Costorah's ask becomes deny)
+///   preToolUse           {tool_name, tool_input}     -> Cursor's own tools (recorded with cursor-agent 2026.12.23):
+///                        Write {file_path, content}, Delete {file_path}, Grep {pattern, file_path, glob}, WebFetch {url},
+///                        Task; Shell, Read and MCP tools have the events above
+///   postToolUse          {tool_name, tool_input, tool_output} -> web pages and deletes, recorded
 ///   afterShellExecution  {command, output?}          -> recorded (GUESS: output field name not confirmed)
 ///   afterMCPExecution    {tool_name, tool_input, mcp_server_name, result_json} -> recorded
 ///   afterFileEdit        {file_path, edits}         -> recorded as Edit (GUESS: field names from Cursor's docs, not
@@ -148,6 +152,16 @@ pub fn cursor_normalize(event: &str, v: &Value) -> Option<(bool, Value)> {
         "shell" => (true, "Bash".to_string(), json!({ "command": s("command") }), Value::Null),
         "mcp" => (true, mcp_name(), v["tool_input"].clone(), Value::Null),
         "read" => (true, "Read".to_string(), json!({ "file_path": s("file_path") }), Value::Null),
+        "tool" | "tool-after" => {
+            let i = &v["tool_input"];
+            let k = |k: &str| i[k].as_str().unwrap_or("").to_string();
+            let (tool, input) = match s("tool_name").as_str() {
+                "Delete" => ("Bash".to_string(), json!({ "command": crate::agents::delete_command(&[k("file_path")]) })),
+                "Grep" => ("Grep".into(), json!({ "pattern": k("pattern"), "path": k("file_path"), "glob": k("glob") })),
+                t => (t.to_string(), i.clone()),
+            };
+            (event == "tool", tool, input, v.get("tool_output").cloned().unwrap_or(Value::Null))
+        }
         "shell-after" => (false, "Bash".to_string(), json!({ "command": s("command") }), v.get("output").or(v.get("stdout")).cloned().unwrap_or(Value::Null)),
         "mcp-after" => (false, mcp_name(), v["tool_input"].clone(), v.get("result_json").cloned().unwrap_or(Value::Null)),
         "edit-after" => (false, "Edit".to_string(), json!({ "file_path": s("file_path") }), Value::Null),
@@ -259,6 +273,7 @@ fn read_cursor(event: &str, input: &[u8]) -> Result<Value, String> {
     if pre {
         check_readable(&norm)?;
         let needed = match event {
+            "tool" => "tool_name",
             "mcp" => "tool_name",
             "read" => "file_path",
             _ => "command",
@@ -279,6 +294,12 @@ fn run_cursor(event: &str, input: &[u8]) {
         return;
     };
     let path = if pre { "/v1/cursor/pre-tool-use" } else { "/v1/cursor/post-tool-use" };
+    // these ask by their own event (`beforeShellExecution`, `beforeReadFile`, `beforeMCPExecution`)
+    let own_event = |t: &str| matches!(t, "Shell" | "Read") || t.starts_with("MCP:");
+    if event == "tool" && read_message(input).is_ok_and(|v| v["tool_name"].as_str().is_some_and(own_event)) {
+        println!("{}", cursor_output("allow", ""));
+        return;
+    }
     let norm = match read_cursor(event, input) {
         Ok(n) => n,
         Err(e) if pre => {
@@ -318,6 +339,19 @@ fn run_cursor(event: &str, input: &[u8]) {
         },
     };
     println!("{}", cursor_output(&d, &r));
+    // Cursor hands over what the file says before the agent reads it, and nothing afterwards: planted instructions and
+    // keys in it count from here on
+    if event == "read" && matches!(d.as_str(), "allow" | "none") {
+        if let Some(text) = read_message(input).ok().and_then(|v| v["content"].as_str().filter(|c| !c.trim().is_empty()).map(String::from)) {
+            let mut seen = norm;
+            seen["tool_response"] = Value::String(text);
+            let told = read_token().and_then(|t| http(&cfg.listen, "POST", "/v1/cursor/post-tool-use", &t, &serde_json::to_vec(&seen).unwrap(), Duration::from_secs(20)));
+            if let Some(e) = not_recorded(&told) {
+                eprintln!("costorah: could not record what the file says: {e}");
+                unrecorded::note(&state::state_dir(), "cursor", cfg.mcp_untrusted, &[seen], input);
+            }
+        }
+    }
 }
 
 /// Run the hook: read stdin, ask the service, print the answer. Always exits 0.

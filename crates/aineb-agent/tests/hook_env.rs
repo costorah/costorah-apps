@@ -192,7 +192,7 @@ fn cp43_a_call_that_cannot_be_read_is_refused() {
         hook(agent, post, b"hello");
         assert!(seen.lock().unwrap().is_empty(), "{agent}");
     }
-    for (event, input) in [("read", r#"{"conversation_id":"c"}"#), ("mcp", r#"{"conversation_id":"c","mcp_server_name":"x"}"#)] {
+    for (event, input) in [("read", r#"{"conversation_id":"c"}"#), ("mcp", r#"{"conversation_id":"c","mcp_server_name":"x"}"#), ("tool", r#"{"conversation_id":"c"}"#)] {
         let out = hook("cursor", event, input.as_bytes());
         assert!(refused(&out), "cursor {event}: {out}");
     }

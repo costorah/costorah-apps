@@ -233,9 +233,10 @@ fn cursor_event_present(v: &Value, ev: &str, arg: &str) -> bool {
     v["hooks"][ev].as_array().map(|a| a.iter().any(|h| h["command"].as_str().map(|c| c.ends_with(&format!(" hook cursor {arg}"))).unwrap_or(false))).unwrap_or(false)
 }
 
-/// Costorah's checks before a shell command, an MCP call and a file read are all in Cursor's hooks.json.
+/// Costorah's checks before a shell command, an MCP call and a file read are all in Cursor's hooks.json. (An install up
+/// to 0.1.4 has no `preToolUse`: that is an old one, not a changed one.)
 pub fn has_cursor_hooks(v: &Value) -> bool {
-    crate::install::CURSOR_EVENTS.iter().filter(|(_, _, before)| *before).all(|(ev, arg, _)| cursor_event_present(v, ev, arg))
+    crate::install::CURSOR_EVENTS.iter().filter(|(ev, _, before)| *before && *ev != "preToolUse").all(|(ev, arg, _)| cursor_event_present(v, ev, arg))
 }
 
 /// Every hook this version installs is there (an older install lacks the newer after-hooks), with time for the longest wait.
