@@ -344,16 +344,15 @@ pub const AFTER_OUTSIDE: &str = "which is not on your allowed hosts, after this 
 pub fn only_fetches(cmd: &str, windows: bool) -> Option<Vec<String>> {
     const LOOK: &[&str] = &["get-content", "gc", "cat", "echo", "write-host", "write-output", "out-host", "test-path", "grep", "egrep", "head", "tail", "select-string", "sls", "select-object", "select", "out-string", "sort", "uniq", "wc", "tr", "cut", "jq", "measure-object"];
     const PLAIN: &[&str] = &["--silent", "--show-error", "--location", "--fail", "--compressed", "--head", "--include", "-usebasicparsing", "--no-verbose", "--quiet", "-uri", "-q", "-nv"];
-    static PICK: std::sync::OnceLock<[regex::Regex; 4]> = std::sync::OnceLock::new();
-    let [pick, quoted, into, line] = PICK.get_or_init(|| {
+    static PICK: std::sync::OnceLock<[regex::Regex; 3]> = std::sync::OnceLock::new();
+    let [pick, into, line] = PICK.get_or_init(|| {
         let re = |s| regex::Regex::new(s).expect("pattern");
-        // one part of what was found; a text in single quotes; a page's answer is looked at, nothing is handed to the program that fetches
+        // one part of what was found; a page's answer is looked at, nothing is handed to the program that fetches
         // (and PowerShell's line end in a text: "`n--- title ---")
-        [re(r"(?i)\|\s*(?:foreach-object|%)\s*\{\s*\$_(?:\.\w+|\[\d+\])*\s*\}"), re(r"'[^']*'"), re(r"(?i)\|\s*(?:\S*/)?(?:curl|wget|iwr|irm|invoke-\w+)\b"), re(r"`[nrt]([^\w`])")]
+        [re(r"(?i)\|\s*(?:foreach-object|%)\s*\{\s*\$_(?:\.\w+|\[\d+\])*\s*\}"), re(r"(?i)\|\s*(?:\S*/)?(?:curl|wget|iwr|irm|invoke-\w+)\b"), re(r"`[nrt]([^\w`])")]
     });
     let calm = if windows { line.replace_all(&pick.replace_all(cmd, ""), " $1").into_owned() } else { cmd.to_string() };
-    let bare = calm.clone();
-    let bare = if bare.is_ascii() && !bare.contains(['"', '\\']) { quoted.replace_all(&bare, "x").into_owned() } else { bare };
+    let bare = without_texts(&calm).unwrap_or_else(|| calm.clone());
     if cmd.len() > 2000 || bare.contains(['$', '`', '(', '{', '<', '>', '@', '%', '\n']) || into.is_match(cmd) {
         return None;
     }
@@ -381,6 +380,30 @@ pub fn only_fetches(cmd: &str, windows: bool) -> Option<Vec<String>> {
         }
     }
     (!pages.is_empty()).then_some(pages)
+}
+
+/// The line without its quoted texts, in which a sign such as `<` or `(` does nothing. None when a quote could end elsewhere
+/// than it seems, or when a text in double quotes could run something.
+fn without_texts(cmd: &str) -> Option<String> {
+    if !cmd.is_ascii() || cmd.contains("\\\"") || cmd.contains("\\'") {
+        return None;
+    }
+    let (mut out, mut c) = (String::new(), cmd.chars());
+    while let Some(x) = c.next() {
+        if x != '\'' && x != '"' {
+            out.push(x);
+            continue;
+        }
+        loop {
+            match c.next()? {
+                y if y == x => break,
+                '$' | '`' if x == '"' => return None,
+                _ => {}
+            }
+        }
+        out.push('x');
+    }
+    Some(out)
 }
 
 /// An address, the same however its root is written.
