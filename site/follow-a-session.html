@@ -43,6 +43,16 @@
   <section class="wrap page-hero">
     <h1>One coding session, step by step</h1>
     <p class="lead">Sam is working with Claude Code on a laptop with Costorah. Pick a step to see what the agent tried, which of the four checks spoke up, and the exact words Costorah answered with.</p>
+    <div class="live gate mini">
+      <div class="lane" role="img" aria-label="Moving picture: cargo test passes through Costorah and runs. git push --force waits until you say yes. rm -rf ~ is blocked.">
+        <span class="end from">Your agent</span><span class="end to">Your laptop</span>
+        <svg class="ring" viewBox="0 0 200 200"><circle class="ring-c" cx="100" cy="100" r="82" pathLength="100"/></svg>
+        <span class="tag t1">cargo test</span><span class="tag t2">git push --force</span><span class="tag t3">rm -rf ~</span>
+        <span class="verdict v1"><span class="badge">Runs</span></span><span class="verdict v2"><span class="badge warn">Asks you</span></span><span class="verdict v2b"><span class="badge">You said yes</span></span><span class="verdict v3"><span class="badge bad">Blocked</span></span>
+        <span class="tap"><span>Approve</span></span>
+      </div>
+      <label class="pause"><input type="checkbox"><span>Pause</span></label>
+    </div>
   </section>
 
   <div class="wrap tour">

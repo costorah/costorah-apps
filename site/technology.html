@@ -43,6 +43,7 @@
   <section class="wrap page-hero">
     <h1>How each part is built and tested</h1>
     <p class="lead">What each part does in plain words, what it is built on, and the test that checks it. Every test named here is in the public repository.</p>
+    <div class="live term" aria-hidden="true"><p><span class="l1 type">aineb-agent audit verify</span><span class="l2 out">Audit chain OK: 128 records, 4 signed checkpoints.</span><span class="l3 caret"></span></p></div>
   </section>
 
   <section class="wrap block">
@@ -84,65 +85,54 @@
   <section class="wrap block"><div class="rows">
       <div class="card">
         <div class="part"><h3>The check runs on your laptop</h3><p>A small service on your own computer answers every hook call. Nothing about the tool call leaves the machine to make the decision.</p></div>
-        <div class="part">
-        <ul class="list">
+        <div class="part"><p class="tested"><strong>Tested.</strong> <code>bas_tests.rs</code> A4: a request without the local token is refused.</p><details class="inside"><summary>How it works inside</summary><ul class="list">
           <li><code class="nb">aineb-agent serve</code> listens on <code>127.0.0.1:7460</code> only</li>
           <li>Hooks prove themselves with a token in a file only you can read (mode 0600), compared in constant time</li>
           <li>Starts with your login through launchd on macOS, systemd on Linux or Task Scheduler on Windows</li>
         </ul>
-        <p class="tested"><strong>Tested.</strong> <code>bas_tests.rs</code> A4: a request without the local token is refused.</p>
-        </div>
+        </details></div>
       </div>
       <div class="card">
         <div class="part"><h3>Rules for shell commands and files</h3><p>Built-in rules know the commands that destroy data, leak secrets or can't be undone. Your own rules can add to them.</p></div>
-        <div class="part">
-        <ul class="list">
+        <div class="part"><p class="tested"><strong>Tested.</strong> <code>corpus_tests.rs</code>: 132 real commands, 89 pass quietly, 27 ask, 16 are blocked.</p><details class="inside"><summary>How it works inside</summary><ul class="list">
           <li>Regular expressions over the command, including pipes and <code>sudo</code></li>
           <li>Three answers: no objection, ask, block. The strictest answer wins</li>
           <li><code>rules.json</code> on the laptop, plus signed rules from the web that can never lift a block or a question</li>
         </ul>
-        <p class="tested"><strong>Tested.</strong> <code>corpus_tests.rs</code>: 132 real commands, 89 pass quietly, 27 ask, 16 are blocked.</p>
-        </div>
+        </details></div>
       </div>
       <div class="card">
         <div class="part"><h3>Sessions that read something sneaky</h3><p>Costorah remembers what each session has read. After outside content, the session needs your OK for risky actions.</p></div>
-        <div class="part">
-        <ul class="list">
+        <div class="part"><p class="tested"><strong>Tested.</strong> <code>attack_tests.rs</code>: injections in local files, hidden and encoded injections, web content, and the untrusted plus secret plus outbound case.</p><details class="inside"><summary>How it works inside</summary><ul class="list">
           <li>A per-session mark that only goes up and is saved to disk, so a restart doesn't clear it</li>
           <li>Web pages and MCP results always count as outside content; files and command output only when the scan finds something</li>
           <li>After secrets were read: anything outbound needs your OK, and hosts not on your list are refused</li>
           <li>A scan for planted instructions, also in percent-encoded and base64 text</li>
           <li>Planted canary strings: if one leaves, the session is quarantined</li>
         </ul>
-        <p class="tested"><strong>Tested.</strong> <code>attack_tests.rs</code>: injections in local files, hidden and encoded injections, web content, and the untrusted plus secret plus outbound case.</p>
-        </div>
+        </details></div>
       </div>
       <div class="card">
         <div class="part"><h3>Secrets stay on the machine</h3><p>Known API key formats, <code>.env</code> files, SSH keys and cloud credentials are blocked, or held for your OK, when a command tries to send them to the web.</p></div>
-        <div class="part">
-        <ul class="list">
+        <div class="part"><p class="tested"><strong>Tested.</strong> <code>attack_tests.rs</code> exfiltration attempts, and <code>bas_tests.rs</code> A3: known key formats never reach the approval summary. Passwords in commands are removed too.</p><details class="inside"><summary>How it works inside</summary><ul class="list">
           <li>Outbound scan of web requests, uploads, name lookups, raw connections and mail</li>
           <li>Sending a credential file or your environment variables is blocked; reading a credential file asks</li>
           <li>Known secret formats are replaced with <code>[REDACTED:…]</code> before an approval summary goes to your phone</li>
         </ul>
-        <p class="tested"><strong>Tested.</strong> <code>attack_tests.rs</code> exfiltration attempts, and <code>bas_tests.rs</code> A3: known key formats never reach the approval summary. Passwords in commands are removed too.</p>
-        </div>
+        </details></div>
       </div>
       <div class="card">
         <div class="part"><h3>MCP tools are pinned</h3><p>Each MCP server's tools are remembered the first time you use them. If a tool changes later, it is hidden until you approve it.</p></div>
-        <div class="part">
-        <ul class="list">
+        <div class="part"><p class="tested"><strong>Tested.</strong> <code>tests/mcp_proxy.rs</code> against a fake MCP server.</p><details class="inside"><summary>How it works inside</summary><ul class="list">
           <li>SHA-256 of each tool's full definition, trusted on first use</li>
           <li><code class="nb">aineb-agent mcp pins</code> lists them, <code class="nb">mcp approve SERVER TOOL</code> accepts a change</li>
           <li>Tool results from MCP servers count as outside content</li>
         </ul>
-        <p class="tested"><strong>Tested.</strong> <code>tests/mcp_proxy.rs</code> against a fake MCP server.</p>
-        </div>
+        </details></div>
       </div>
       <div class="card">
         <div class="part"><h3>Spending limits</h3><p>Payment tools can spend up to a limit per payment and per day. Above that, or when the amount can't be read, Costorah asks.</p></div>
-        <div class="part">
-        <ul class="list">
+        <div class="part"><p class="tested"><strong>Tested.</strong> <code>spend.rs</code>: reading amounts, per-payment and per-day limits, and web limits on top of local ones.</p><details class="inside"><summary>How it works inside</summary><ul class="list">
           <li>Reads the amount and currency from the tool call</li>
           <li>Daily totals kept on the laptop</li>
           <li>Limits from the web can only make your local ones stricter</li>
@@ -152,78 +142,65 @@
         <pre class="code" tabindex="0"><code>{ "limits": [ { "tool": "mcp__stripe__*",
   "per_call": 50, "per_day": 200, "currency": "USD",
   "minor_units": true } ] }</code></pre>
-        <p class="tested"><strong>Tested.</strong> <code>spend.rs</code>: reading amounts, per-payment and per-day limits, and web limits on top of local ones.</p>
-        </div>
+        </details></div>
       </div>
       <div class="card">
         <div class="part"><h3>Approve with your phone</h3><p>Your phone shows what the agent wants. Approving asks for your passkey, and your laptop checks the signature itself.</p></div>
-        <div class="part">
-        <ul class="list">
+        <div class="part"><p class="tested"><strong>Tested.</strong> <code>costorah-cloud/tests/flow.rs</code>: phone approvals and the remote kill switch, end to end.</p><details class="inside"><summary>How it works inside</summary><ul class="list">
           <li>A WebAuthn passkey signs the laptop, the request and a hash of the exact action</li>
           <li>The laptop verifies that signature with P-256 before the call runs</li>
           <li>Web Push with no content in it: the phone fetches the details after you sign in</li>
           <li>A passkey added later counts only after you confirm it on the laptop (<code class="nb">aineb-agent approvers</code>)</li>
           <li>No answer in a minute: your agent's own prompt asks (Cursor, Codex, Gemini CLI and OpenCode refuse the step instead)</li>
         </ul>
-        <p class="tested"><strong>Tested.</strong> <code>costorah-cloud/tests/flow.rs</code>: phone approvals and the remote kill switch, end to end.</p>
-        </div>
+        </details></div>
       </div>
       <div class="card">
         <div class="part"><h3>The kill switch</h3><p>One command, one button on the dashboard or one tap on your phone stops every tool call.</p></div>
-        <div class="part">
-        <ul class="list">
+        <div class="part"><p class="tested"><strong>Tested.</strong> <code>attack_tests.rs</code>: the agent can't switch its guardrails off, and <code>flow.rs</code>: remote kill.</p><details class="inside"><summary>How it works inside</summary><ul class="list">
           <li>Checked first, before any rule</li>
           <li>Holds with the service stopped and with a full disk</li>
           <li>Remote kill signals are signed with the cloud's key, which the laptop pinned when you connected it</li>
           <li>Switching it back on from the phone needs your passkey</li>
         </ul>
-        <p class="tested"><strong>Tested.</strong> <code>attack_tests.rs</code>: the agent can't switch its guardrails off, and <code>flow.rs</code>: remote kill.</p>
-        </div>
+        </details></div>
       </div>
       <div class="card">
         <div class="part"><h3>A record you can check</h3><p>Every decision is written down with its reason. You can check later whether a record was changed.</p></div>
-        <div class="part">
-        <ul class="list">
+        <div class="part"><p class="tested"><strong>Tested.</strong> <code>attack_tests.rs</code>: every decision lands in a log that verifies.</p><details class="inside"><summary>How it works inside</summary><ul class="list">
           <li>SQLite log on your laptop, each entry chained to the last with SHA-256, and its text protected with HMAC-SHA256</li>
           <li>Checkpoints every 32 entries, signed with your laptop's Ed25519 key. Every entry also has its own seal, and a shortened log is noticed</li>
           <li><code class="nb">aineb-agent audit verify</code> checks the whole chain</li>
         </ul>
-        <p class="tested"><strong>Tested.</strong> <code>attack_tests.rs</code>: every decision lands in a log that verifies.</p>
-        </div>
+        </details></div>
       </div>
       <div class="card">
         <div class="part"><h3>Accounts without passwords</h3><p>You sign up with an e-mail code and a passkey. Your laptop joins with a short code and its own key.</p></div>
-        <div class="part">
-        <ul class="list">
+        <div class="part"><p class="tested"><strong>Tested.</strong> <code>costorah-cloud/tests/bas.rs</code>: guessing codes, replayed and tampered requests, cross-account access, invite abuse.</p><details class="inside"><summary>How it works inside</summary><ul class="list">
           <li>E-mail codes are stored hashed, allow 5 guesses and expire in 15 minutes</li>
           <li>Device login is bound to the laptop's key, and the page shows its fingerprint so you can compare</li>
           <li>Lost a device? Remove its passkey, which also signs out your other browsers. Ten recovery codes get you back in</li>
           <li>Rules and kill signals from the cloud are signed, and their version can only go up</li>
         </ul>
-        <p class="tested"><strong>Tested.</strong> <code>costorah-cloud/tests/bas.rs</code>: guessing codes, replayed and tampered requests, cross-account access, invite abuse.</p>
-        </div>
+        </details></div>
       </div>
       <div class="card">
         <div class="part"><h3>Signed updates</h3><p>Updates are only installed if they are signed with the release key and newer than what you run.</p></div>
-        <div class="part">
-        <ul class="list">
+        <div class="part"><p class="tested"><strong>Tested.</strong> <code>update.rs</code>: only the release key counts, and the release scripts make signatures the code accepts.</p><details class="inside"><summary>How it works inside</summary><ul class="list">
           <li>Signed manifest with a SHA-256 for each file</li>
           <li>Newer versions only, and a manifest older than 90 days is refused</li>
           <li>Package-manager installs are left to the package manager</li>
         </ul>
-        <p class="tested"><strong>Tested.</strong> <code>update.rs</code>: only the release key counts, and the release scripts make signatures the code accepts.</p>
-        </div>
+        </details></div>
       </div>
       <div class="card">
         <div class="part"><h3>The hard lock</h3><p>Hooks only see what an agent reports. <code class="nb">aineb-run</code> starts the agent in a box made by the operating system.</p></div>
-        <div class="part">
-        <ul class="list">
+        <div class="part"><p class="tested"><strong>Tested.</strong> <code>tests/hard_lock.rs</code>, <code>seatbelt_box.rs</code> and <code>mxc_box.rs</code>. Attacked live on Linux and on Windows 11, not on a real Mac.</p><details class="inside"><summary>How it works inside</summary><ul class="list">
           <li>Linux: namespaces, Landlock and a system-call filter. macOS: Seatbelt. Windows 11 24H2 or later: Microsoft Execution Container</li>
           <li>The only way out is Costorah's proxy, to your allowed hosts</li>
           <li>About 100 places where logins are kept are hidden, private network addresses are refused, and Costorah's settings can't be changed from inside</li>
         </ul>
-        <p class="tested"><strong>Tested.</strong> <code>tests/hard_lock.rs</code>, <code>seatbelt_box.rs</code> and <code>mxc_box.rs</code>. Attacked live on Linux and on Windows 11, not on a real Mac.</p>
-        </div>
+        </details></div>
       </div>
   </div>
   </section>

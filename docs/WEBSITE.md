@@ -31,17 +31,22 @@ assets use paths from the site root (`/styles.css`), so the 404 page works at an
 Keep these when you add to a page:
 
 - **Color.** Every page opens on a field of the brand's lime `#CFF26A` (deep green `#1F4A33` in dark mode). The rest is
-  white, ink `#14251B` and forest green `#17402B`, which is also the main button and the one or two full-width bands.
+  soft green `#E1EDCF` with lighter panels `#F1F8E4`, ink `#14251B` and forest green `#17402B` for the main button, code
+  and full-width bands. Never put text on plain white: Khan found it read like a book.
 - **The three answers** look the same everywhere, by shape as well as by color, so they work without color vision: a
   green circle (runs, fixed), an amber diamond (asks, limit remains), a red square (blocked, let through). Use
   `.badge`, `.badge.warn` and `.badge.bad`, and use those colors for nothing else.
 - **Type.** Atkinson Hyperlegible Next for everything and its Mono for commands. It was drawn to keep `l`, `I`, `1`,
   `O` and `0` apart, which matters when people read commands; that is why its zero has a slash.
-- **Layout.** Text sits on the page, not in cards. Use `.rows` for a name and its meaning, `.split` for a heading beside
-  its text, `.steps` or numbers only for things that happen in order. `.panel-tint` is for something to act on.
-- **Leave out** labels in capitals above headings, gradients, shadows, rounded cards and oversized numbers.
+- **Layout.** Show it before you explain it: a scene, a diagram or a panel first, then one or two sentences. Fold long
+  detail into `<details>`. Use `.rows` for a name and its meaning, and numbers only for things that happen in order.
+- **Motion.** All CSS, no JavaScript. The ring from the logo is the gate: it turns to let a command through, waits in
+  amber, closes in red. Other scenes follow the scroll (`animation-timeline: view()`), so browsers without it show the
+  finished picture. A scene that repeats needs the Pause switch, and every animation belongs inside
+  `prefers-reduced-motion: no-preference`.
+- **Leave out** labels in capitals above headings, gradients, shadows, and sections that fade in for no reason.
 
-The commands and answers at the top of the home page come from `aineb-agent check` in v0.1.4. Run them again for each
+The commands and answers in the moving scenes come from `aineb-agent check` in v0.1.4. Run them again for each
 release.
 
 `python3 scripts/check-site.py` checks local links (clean URLs included), anchors across pages, that every page has the
