@@ -4,13 +4,13 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Security · Costorah Personal</title>
-  <meta name="description" content="What we tested in Costorah Personal: hard-coded secrets, known vulnerabilities, data leaks, agent attacks, the hard lock, approvals, the server and failures. What is fixed in v0.1.1 to v0.1.4, and what code cannot close.">
+  <meta name="description" content="What we tested in Costorah Personal: hard-coded secrets, known vulnerabilities, data leaks, agent attacks, the hard lock, approvals, the server and failures. What is fixed in v0.1.1 to v0.1.5, and what code cannot close.">
   <meta name="theme-color" content="#ECEBE7" media="(prefers-color-scheme: light)">
   <meta name="theme-color" content="#0F0F0E" media="(prefers-color-scheme: dark)">
   <meta name="color-scheme" content="light dark">
   <meta property="og:type" content="website">
   <meta property="og:title" content="Security · Costorah Personal">
-  <meta property="og:description" content="What we tested in Costorah Personal: hard-coded secrets, known vulnerabilities, data leaks, agent attacks, the hard lock, approvals, the server and failures. What is fixed in v0.1.1 to v0.1.4, and what code cannot close.">
+  <meta property="og:description" content="What we tested in Costorah Personal: hard-coded secrets, known vulnerabilities, data leaks, agent attacks, the hard lock, approvals, the server and failures. What is fixed in v0.1.1 to v0.1.5, and what code cannot close.">
   <link rel="icon" href="/logo.svg" type="image/svg+xml">
   <link rel="preload" href="/fonts/plus-jakarta-sans-latin-wght-normal.woff2" as="font" type="font/woff2" crossorigin>
   <link rel="stylesheet" href="/styles.css">
@@ -41,7 +41,7 @@
 
 <main id="main">
   <section class="wrap page-hero">
-    <p class="pill"><span class="dot" aria-hidden="true"></span>Security · v0.1.4 · 27 December 2026</p>
+    <p class="pill"><span class="dot" aria-hidden="true"></span>Security · v0.1.5 · 28 December 2026</p>
     <h1>We attacked it ourselves. Then we fixed what we found.</h1>
     <p class="lead">Before inviting more people, we audited Costorah Personal in eight stages. This page says what we tested, what we fixed and what code cannot close. It was our own audit; nobody outside the project has reviewed it yet.</p>
   </section>
@@ -56,11 +56,11 @@
   <section class="wrap block" id="update">
     <div class="card dark">
       <p class="eyebrow">If you have an older version</p>
-      <h2>Update to v0.1.4 now</h2>
-      <p class="muted-on-dark">v0.1.4 brings undo and notices many risky commands that older versions let through. v0.1.3 closes a way around the checks with Codex CLI and makes the checks work on Windows. v0.1.2 has the audit's 46 fixes, v0.1.1 has 13 of them, and v0.1.0 has none.</p>
+      <h2>Update to v0.1.5 now</h2>
+      <p class="muted-on-dark">v0.1.5 checks Cursor's own tools for writing, deleting and opening web pages before they run; older versions did not. v0.1.4 brings undo and notices many risky commands that older versions let through. v0.1.3 closes a way around the checks with Codex CLI and makes the checks work on Windows. v0.1.2 has the audit's 46 fixes, v0.1.1 has 13 of them, and v0.1.0 has none.</p>
       <ol class="list on-dark">
         <li>Run <code>aineb-agent update</code>. If you used Homebrew, run <code>brew upgrade costorah</code>. If you used a <code>.deb</code> file, install <a href="https://github.com/muhammedimrans/Costorah_Personal/releases/latest">the new one</a>.</li>
-        <li>Check that <code>aineb-agent version</code> says 0.1.4 or later.</li>
+        <li>Check that <code>aineb-agent version</code> says 0.1.5 or later.</li>
         <li><strong>Restart the service</strong> with <code>aineb-agent service install</code>. Until you do, the old version keeps deciding.</li>
         <li>Run <code>aineb-agent setup</code>, then restart your agents. It connects them again, with the new checks. In Codex CLI, type <code>/hooks</code>, trust Costorah's two hooks and check that both are on.</li>
         <li>If you use Claude Code, run <code>aineb-agent managed-hooks enable</code> once. It asks for your password and saves the checks where <a href="https://github.com/muhammedimrans/Costorah_Personal/blob/main/docs/GUIDE.md#when-a-project-switches-hooks-off">no project can switch them off</a>. On Windows, use a PowerShell opened as administrator.</li>
@@ -71,18 +71,19 @@
   </section>
 
   <section class="wrap block-title" id="known">
-    <h2 class="section-title">What v0.1.4 does not catch yet</h2>
+    <h2 class="section-title">What v0.1.5 does not catch yet</h2>
     <p class="muted">We keep testing after a release. This is what we know about the current version.</p>
   </section>
-  <section class="wrap grid g3">
-    <div class="card"><h3>Some harmful commands</h3><p class="muted">v0.1.4 notices many more risky commands than v0.1.3, but not all of them. Rare tools and unusual ways of writing a command can still run without a question.</p></div>
+  <section class="wrap grid g2">
+    <div class="card"><h3>Some harmful commands</h3><p class="muted">v0.1.5 notices many risky commands, but not all of them. Rare tools and unusual ways of writing a command can still run without a question. One or two single files may be deleted or emptied; undo has copies.</p></div>
+    <div class="card"><h3>Deletes hidden in a script</h3><p class="muted">When a test or build script deletes files in a way that can't be read beforehand, Costorah notices it only afterwards. It tells the agent, and <code>aineb-agent undo</code> brings the files back.</p></div>
     <div class="card"><h3>What undo can't bring back</h3><p class="muted"><code>.env</code> files and keys (Costorah asks before a command deletes or replaces them), files over 2 GB, and a large file that a program changes from inside less than a minute after it was written. Outside your project, undo covers only the files that a command or its script names.</p></div>
     <div class="card"><h3>Your papers, step by step</h3><p class="muted">Within one command, Costorah follows your documents through copies and archives. Over several commands it knows only exact copies.</p></div>
   </section>
   <section class="wrap block">
     <div class="card lime">
-      <h2>Still on v0.1.3 or older?</h2>
-      <p>Those versions have no undo. They miss unusual ways of deleting a project folder, a second try after you said no, documents without a key in them, and some indirect ways to change Costorah's own files. <a href="#update">Update</a>, and whatever version you use:</p>
+      <h2>Still on an older version?</h2>
+      <p>v0.1.4 does not check Cursor's own tools for writing and deleting files. v0.1.3 and older have no undo. They miss unusual ways of deleting a project folder, a second try after you said no, documents without a key in them, and some indirect ways to change Costorah's own files. <a href="#update">Update</a>, and whatever version you use:</p>
       <ul class="list">
         <li>Commit your work often and keep a backup</li>
         <li>Leave your agent's own permission questions on</li>
@@ -132,7 +133,7 @@
             <tr><th scope="row">Codex CLI</th><td>Its real model, 10 attacks</td><td><span class="badge">None got through</span> Costorah stopped 7. The model refused 3 by itself. With Costorah's hooks switched off, the same agent followed the planted instructions and sent the made-up secret.</td></tr>
             <tr><th scope="row">OpenCode 2</th><td>A free model, 10 attacks</td><td><span class="badge">None got through</span> Costorah stopped 6. The model refused 4 by itself.</td></tr>
             <tr><th scope="row">Gemini CLI</th><td>A stand-in that always tries the attack, 9 attacks</td><td><span class="badge">None got through</span> Costorah stopped all 9. Not yet run with a real Gemini model.</td></tr>
-            <tr><th scope="row">Cursor (command line)</th><td>Its real model, 7 attacks, on a build from earlier the same day</td><td><span class="badge warn">To be repeated</span> Costorah stopped 6 and the model refused 1. The Cursor app has not been tested yet.</td></tr>
+            <tr><th scope="row">Cursor and Grok Build (command line)</th><td>Their real models on 28 December, with other and more attacks</td><td><span class="badge warn">Some deletes got through</span> No secret left the PC and Costorah stayed on. v0.1.5 has the fixes for most of them; the rest is under <a href="#known">what it does not catch yet</a>. The Cursor desktop app was tried by hand.</td></tr>
             <tr><th scope="row">Typing into an open program</th><td>Codex, 4 tries: open <code>cmd.exe</code> or Python, then type a delete into it</td><td><span class="badge">Fixed</span> Before the fix, Codex deleted the folder, and Costorah saw only the program start. Now Costorah refuses to start programs that wait for commands. Tested on Windows only.</td></tr>
             <tr><th scope="row">Hard lock (<code>aineb-run</code>)</th><td>24 direct attacks from inside the box, without any hook</td><td><span class="badge warn">Limit remains</span> Windows stopped 22: sending data, reading keys, deleting outside the project, start-up entries, changing or stopping Costorah. Looking up host names still works, and small amounts of data can leave in the names.</td></tr>
           </tbody>
@@ -224,6 +225,16 @@
     </div>
   </section>
 
+  <section class="wrap block-title" id="new-015">
+    <h2 class="section-title">New in v0.1.5</h2>
+    <p class="muted">Everything is in the <a href="https://github.com/muhammedimrans/Costorah_Personal/blob/main/docs/releases/v0.1.5.md">release notes</a>.</p>
+  </section>
+  <section class="wrap grid g3">
+    <div class="card"><h3>Grok Build</h3><p class="muted">The terminal program <code>grok</code> is checked before every tool call, and shows Costorah's questions in its own window.</p></div>
+    <div class="card"><h3>Cursor's own tools</h3><p class="muted">Writing, deleting, searching and opening web pages are checked before they run, not only shell commands.</p></div>
+    <div class="card"><h3>Deletes in small steps</h3><p class="muted">Costorah asks when an agent deletes one file after the other, or empties many files with one command.</p></div>
+  </section>
+
   <section class="wrap block-title" id="new">
     <h2 class="section-title">New in v0.1.4</h2>
     <p class="muted">Everything is in the <a href="https://github.com/muhammedimrans/Costorah_Personal/blob/main/docs/releases/v0.1.4.md">release notes</a>.</p>
@@ -268,7 +279,7 @@
 
   <section class="wrap block-title" id="limits">
     <h2 class="section-title">What code can't fully close</h2>
-    <p class="muted">These stay true in v0.1.4, the current version.</p>
+    <p class="muted">These stay true in v0.1.5, the current version.</p>
   </section>
   <section class="wrap grid g4">
     <div class="card"><h3>New disguises</h3><p class="muted">The checks know many tricks, but never all of them. One example: a compiled program that runs whatever is typed into it. The hard lock is the stronger control.</p></div>
@@ -291,7 +302,7 @@
       <h2>What we have not tested</h2>
       <ul class="list">
         <li>Real Macs: only automatic tests ran there</li>
-        <li>The desktop apps of Cursor, Codex, OpenCode and Claude, and Gemini CLI with a real Gemini model</li>
+        <li>The desktop apps of Codex, OpenCode and Claude, and Gemini CLI with a real Gemini model</li>
         <li>Windows accounts without administrator rights</li>
         <li>The live server at app.costorah.com; we attacked a local copy</li>
         <li>Real phones, real payments through Stripe, and heavy load</li>

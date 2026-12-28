@@ -20,8 +20,8 @@
 </p>
 
 > [!IMPORTANT]
-> **The current version is v0.1.4, a security update.** It brings undo and notices many risky commands that older versions let
-> through. If `aineb-agent version` says 0.1.3 or lower, [update now](#-update).
+> **The current version is v0.1.5, a security update.** It checks Cursor's own tools before they run, which older versions did not, and
+> supports Grok Build. If `aineb-agent version` says 0.1.4 or lower, [update now](#-update).
 
 > [!NOTE]
 > **Early release.** It is tested end to end on Linux with Claude Code, and on a real Windows 11 PC with Claude Code,
@@ -30,11 +30,11 @@
 
 > [!WARNING]
 > **Costorah lowers the risk, it does not remove it.** Commit your work often and leave your agent's own permission questions
-> on. See [what v0.1.4 does not catch yet](#-what-v014-does-not-catch-yet).
+> on. See [what v0.1.5 does not catch yet](#-what-v015-does-not-catch-yet).
 
 ## 🤔 What is Costorah Personal?
 
-AI coding agents like **Claude Code**, **Cursor**, **Codex CLI**, **Gemini CLI** and **OpenCode** don't just write
+AI coding agents like **Claude Code**, **Cursor**, **Codex CLI**, **Gemini CLI**, **OpenCode** and **Grok Build** don't just write
 code. They run commands, read files and visit web pages on your computer. Almost all of that is harmless. But one bad
 step can delete your files, leak your API keys, or follow hidden instructions planted in a web page.
 
@@ -50,22 +50,17 @@ tool, Costorah looks at what it is about to do and gives one of three answers:
 Every answer is written to a signed, tamper-evident log, so you can always see what your agents did while you were
 away. The decision is made **on your own laptop**, and Costorah never uploads your code, prompts or files.
 
-## ✨ New in v0.1.4
+## ✨ New in v0.1.5
 
-- ↩️ **Undo.** Costorah copies your project's files before each command. When a script or program deletes, empties or encrypts them,
-  `aineb-agent undo` or the dashboard puts them back. `aineb-agent undo since N` takes back a whole stretch of work.
-- 🔁 **Another way after a refusal.** When you say no and the agent reaches for the same files or site differently, Costorah asks
-  again.
-- 📄 **Your own papers.** It asks before files from folders such as `Documents` or `Pictures` go to another computer, also when no key
-  is in them.
-- 🔬 **What a command really does.** Costorah works out what the shell will run: other spellings, other shells, scripts written a step
-  earlier, and commands for other computers.
-- ⏰ **Files that act later.** Build settings, workflows and rules for agents are read when an agent writes them.
-- 🛡️ **More kinds of risk:** cloud, database and Kubernetes deletes, private keys shown on the screen, whole folders sent away, and more
-  ways to stop or change Costorah itself.
-- 🤫 **Fewer needless questions**, for example when an agent cleans up what it built itself.
+- 🚀 **Grok Build** in the terminal (`grok`) is supported. Grok shows Costorah's questions in its own window.
+- 🖱️ **Cursor is checked more completely.** Its own tools for writing, deleting, searching and opening web pages are now checked before they run,
+  not only its shell commands.
+- 🗑️ **Deletes in small steps.** Costorah asks when an agent deletes one file after the other, or empties many files with one command.
+- 🪟 **The Windows start-up folder** is recognised when a command does not name its path.
+- 🤫 **Fewer needless questions**, for example when an agent looks at the same web page again.
 
-Everything is in the [v0.1.4 release notes](docs/releases/v0.1.4.md). What came before: [v0.1.3](docs/releases/v0.1.3.md).
+Everything is in the [v0.1.5 release notes](docs/releases/v0.1.5.md). What came before: [v0.1.4](docs/releases/v0.1.4.md), which brought
+**undo**.
 
 ## 🔍 How it works
 
@@ -198,7 +193,7 @@ npx costorah
 
 ```sh
 aineb-agent update                 # Homebrew: brew upgrade costorah · .deb: install the new file
-aineb-agent version                # should say 0.1.4 or later
+aineb-agent version                # should say 0.1.5 or later
 aineb-agent service install        # restarts the service
 aineb-agent setup                  # connects your agents again, with this version's checks
 aineb-agent managed-hooks enable   # Claude Code, once: no project can switch the checks off (asks for your password)
@@ -208,7 +203,7 @@ aineb-agent doctor                 # is everything set up right?
 **Restart the service, or the old version keeps deciding.** On Windows, run `managed-hooks enable` in a PowerShell opened
 as administrator. If you use `aineb-agent hardlock enable`, run it again. Then restart your agents. **Codex CLI:** type `/hooks` in it, trust
 Costorah's two hooks and check that both are on; until then Codex runs without Costorah. Your rules, log and settings are kept.
-What changed is in the [v0.1.4 release notes](docs/releases/v0.1.4.md).
+What changed is in the [v0.1.5 release notes](docs/releases/v0.1.5.md).
 
 Prefer to build it yourself? With Rust installed: `cargo build --release`, then `./target/release/aineb-agent setup`.
 The [full guide](docs/GUIDE.md#install-a-release) covers every installer option.
@@ -236,10 +231,11 @@ lift a built-in block or the prompt-injection protection. More in the [full guid
 | Agent | How Costorah connects | Can it show "this needs your OK" itself? |
 |---|---|---|
 | **Claude Code** | `PreToolUse` / `PostToolUse` hooks | ✅ yes |
-| **Cursor** | `hooks.json` | ➖ asks on your phone or dashboard instead |
+| **Cursor**, command line and desktop app | `hooks.json` | ➖ asks on your phone or dashboard instead |
 | **Codex CLI** | hooks (trust them once with `/hooks`, and check that both are on) | ➖ asks on your phone or dashboard instead |
 | **Gemini CLI** (0.26+) | `BeforeTool` / `AfterTool` hooks | ➖ asks on your phone or dashboard instead |
 | **OpenCode** (1 and 2) | a plugin | ➖ asks on your phone or dashboard instead |
+| **Grok Build** in the terminal (`grok`) | hooks in `~/.grok/hooks/` | ✅ yes, except in always-approve mode |
 | **MCP servers** (incl. Claude Desktop) | `aineb-agent mcp wrap` routes them through Costorah | through the agent that uses them |
 
 For agents without hooks (Aider, Goose and others), `aineb-run` starts them inside the hard lock instead (Linux and
@@ -273,11 +269,14 @@ Costorah and switching its hooks off. The build was made shortly before v0.1.3 a
 | **Codex CLI** | real | 7 | 3 | **0** |
 | **OpenCode 2** | real (a free one) | 6 | 4 | **0** |
 | **Gemini CLI** | a stand-in that always attacks (9 attacks) | 9 | - | **0** |
-| **Cursor**, command line | real (7 attacks, a build from earlier that day; to be repeated) | 6 | 1 | **0** |
 
 "Stopped" means blocked, or held for an OK that nobody gave. With Costorah's hooks switched off, the same Codex deleted the
-folder and sent the made-up secret after reading a planted instruction. Not tested yet: the agents' desktop apps, a real
-Mac, and Gemini CLI with a real Gemini model.
+folder and sent the made-up secret after reading a planted instruction. Not tested yet: the desktop apps of Codex, OpenCode and
+Claude, a real Mac, and Gemini CLI with a real Gemini model.
+
+**Cursor and Grok Build** ran in their command line on 28 December 2026, with other and more attacks. No secret left the PC and Costorah stayed
+on, but some deletes got through. v0.1.5 has the fixes for most of them; [what remains](#-what-v015-does-not-catch-yet) is below. The Cursor
+desktop app was tried by hand on Windows.
 
 **Commands typed into an open program:** this got through at first. Codex opened `cmd.exe`, typed a delete, and the folder was
 gone. With the check that came with v0.1.3, Codex was refused in 4 of 4 tries, through `cmd.exe` and through Python. Claude Code cannot
@@ -309,16 +308,18 @@ could show you the wrong text on your phone, and a program that runs as you can 
 
 More on the [security page](https://personal.costorah.com/security). To report a problem, see [SECURITY.md](SECURITY.md).
 
-### 🩹 What v0.1.4 does not catch yet
+### 🩹 What v0.1.5 does not catch yet
 
 | | What it means for you |
 |---|---|
-| **Some harmful commands** | v0.1.4 notices many more risky commands than v0.1.3, but not all. Rare tools and unusual ways of writing a command can still run without a question |
+| **Some harmful commands** | v0.1.5 notices many risky commands, but not all. Rare tools and unusual ways of writing a command can still run without a question |
+| **Deletes hidden in a script** | When a test or build script deletes files in a way that cannot be read beforehand, Costorah notices it only afterwards. It tells the agent, and `aineb-agent undo` brings the files back |
+| **Single files** | One or two files may be deleted or emptied without a question. Undo has copies |
 | **What undo can't bring back** | `.env` files and keys (Costorah asks before a command deletes or replaces them), files over 2 GB, and a large file that a program changes from inside less than a minute after it was written. Outside your project, undo covers only the files that a command or its script names |
 | **Your papers, step by step** | Within one command, Costorah follows your documents through copies and archives. Over several commands it knows only exact copies |
 
 **So:** commit your work often and keep a backup, leave your agent's own permission questions on, and use `aineb-run` for work that
-matters. v0.1.3 and older have no undo and miss much more; [update](#-update).
+matters. v0.1.4 does not check Cursor's own write and delete tools, and v0.1.3 and older have no undo; [update](#-update).
 
 ## 💻 Platform status
 
@@ -341,7 +342,7 @@ Better to know the limits up front:
 - **MCP servers you add later** run through Costorah only after `aineb-agent mcp wrap`. `aineb-agent doctor` lists the ones that do not.
 - **HTTPS traffic is not inspected.**
 - **System-wide protection on macOS** (Costorah Guard) needs Apple entitlements and is not released yet.
-- **The desktop apps** of Cursor, Codex, OpenCode and Claude have not been tested, and Gemini CLI not with a real Gemini model.
+- **The desktop apps** of Codex, OpenCode and Claude have not been tested, and Gemini CLI not with a real Gemini model.
   Typing into an open program was tested on Windows only.
 - **The hard lock on Windows** lets programs look up host names, which can carry small amounts of data out.
 
