@@ -296,5 +296,21 @@ label.check { display: flex; flex-direction: row; align-items: flex-start; gap: 
   * { transition: none !important; }
 }
 
+/* deleted files: a whole row is the tick box, wide enough for a thumb */
+.undo-list { list-style: none; margin: 0; padding: 0; }
+.undo-list > li { border-top: 1px solid var(--line); }
+.undo-list > li:first-child { border-top: 0; }
+.undo-list label { display: flex; align-items: center; flex-wrap: wrap; gap: 0.5rem 0.85rem; padding: 0.8rem 0; cursor: pointer; }
+.undo-list label.off { cursor: default; }
+.undo-list input { width: 22px; height: 22px; flex: none; margin: 0; accent-color: var(--go-bg); }
+.undo-text { display: flex; flex-direction: column; gap: 0.1rem; min-width: 0; flex: 1 1 12rem; }
+.undo-name { font-weight: 500; overflow-wrap: anywhere; min-width: 0; }
+.undo-text .quiet { font-size: 14px; }
+#ov-undo-list > li { justify-content: space-between; }
+#ov-undo-list .quiet { flex: none; font-size: 14px; }
+.undo-bar { position: sticky; bottom: 0; padding: 0.75rem 0; background: var(--ink-2); }
+.undo-bar .btn { width: 100%; }
+@media (min-width: 700px) { .undo-bar .btn { width: auto; } }
+
 /* recovery codes: one per line, easy to copy */
 .codes { white-space: pre; font-size: 1em; line-height: 1.7; }

@@ -22,6 +22,7 @@
 <svg class="sprite" aria-hidden="true" xmlns="http://www.w3.org/2000/svg">
   <symbol id="i-grid" viewBox="0 0 24 24"><rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/></symbol>
   <symbol id="i-inbox" viewBox="0 0 24 24"><path d="M22 12h-6l-2 3h-4l-2-3H2"/><path d="M5.45 5.11 2 12v6a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2v-6l-3.45-6.89A2 2 0 0 0 16.76 4H7.24a2 2 0 0 0-1.79 1.11z"/></symbol>
+  <symbol id="i-undo" viewBox="0 0 24 24"><path d="M9 14 4 9l5-5M4 9h10.5a5.5 5.5 0 0 1 0 11H11"/></symbol>
   <symbol id="i-laptop" viewBox="0 0 24 24"><rect x="4" y="4" width="16" height="11" rx="2"/><path d="M2 20h20"/></symbol>
   <symbol id="i-shield" viewBox="0 0 24 24"><path d="M20 13c0 5-3.5 7.5-7.66 8.95a1 1 0 0 1-.67-.01C7.5 20.5 4 18 4 13V6a1 1 0 0 1 1-1c2 0 4.5-1.2 6.24-2.72a1.17 1.17 0 0 1 1.52 0C14.51 3.81 17 5 19 5a1 1 0 0 1 1 1z"/><path d="m9 12 2 2 4-4"/></symbol>
   <symbol id="i-user" viewBox="0 0 24 24"><circle cx="12" cy="8" r="4"/><path d="M4 21v-1a6 6 0 0 1 6-6h4a6 6 0 0 1 6 6v1"/></symbol>
@@ -71,7 +72,7 @@
         <label class="field"><span>Code</span><input id="code" inputmode="numeric" autocomplete="one-time-code" maxlength="7" required></label>
         <button type="submit" class="btn btn-go btn-lg btn-block">Create my passkey</button>
       </form>
-      <p class="note"><svg class="ic ok"><use href="#i-shield"/></svg><span>Your prompts, files and logs stay on your laptop. Your account holds only your e-mail, your passkeys, scrambled copies of your recovery codes and the names and keys of your laptops.</span></p>
+      <p class="note"><svg class="ic ok"><use href="#i-shield"/></svg><span>Your prompts, files and logs stay on your laptop. Your account holds your e-mail, your passkeys, scrambled copies of your recovery codes, the names and keys of your laptops, short summaries of what waits for your OK, and the names of deleted files you can put back.</span></p>
     </section>
     <section class="panel-glow auth-hero" aria-hidden="true">
       <div class="hero-stack">
@@ -121,6 +122,7 @@
       <p class="nav-section">Monitor</p>
       <a href="#/overview" data-nav="overview"><svg class="ic"><use href="#i-grid"/></svg><span>Overview</span></a>
       <a href="#/approvals" data-nav="approvals"><svg class="ic"><use href="#i-inbox"/></svg><span>Approvals</span><b class="badge" data-badge hidden></b></a>
+      <a href="#/undo" data-nav="undo"><svg class="ic"><use href="#i-undo"/></svg><span>Undo</span><b class="badge" data-undo-badge hidden></b></a>
       <a href="#/laptops" data-nav="laptops"><svg class="ic"><use href="#i-laptop"/></svg><span>Laptops</span></a>
       <p class="nav-section">Control</p>
       <a href="#/rules" data-nav="rules"><svg class="ic"><use href="#i-shield"/></svg><span>Rules and limits</span></a>
@@ -153,6 +155,7 @@
     <nav class="tabs" aria-label="Costorah (small screens)">
       <a href="#/overview" data-nav="overview">Overview</a>
       <a href="#/approvals" data-nav="approvals">Approvals<b class="badge" data-badge hidden></b></a>
+      <a href="#/undo" data-nav="undo">Undo<b class="badge" data-undo-badge hidden></b></a>
       <a href="#/laptops" data-nav="laptops">Laptops</a>
       <a href="#/rules" data-nav="rules">Rules</a>
       <a href="#/account" data-nav="account">Account</a>
@@ -212,6 +215,14 @@
           </li>
         </ol>
         <p class="hint">Want to see it work? Ask your agent to read <code>~/.ssh/id_ed25519</code>. Costorah blocks it, and <code>aineb-agent log</code> on the laptop shows why.</p>
+      </section>
+
+      <section class="panel card" id="ov-undo" hidden>
+        <div class="card-head">
+          <div><h2>Deleted files</h2><p class="quiet">You can put them back from here</p></div>
+          <a class="btn btn-plain" href="#/undo">Open</a>
+        </div>
+        <ul class="mini-list" id="ov-undo-list"></ul>
       </section>
 
       <div class="grid grid-top">
@@ -283,9 +294,30 @@
         <ul id="pending" class="req-list"></ul>
         <p id="no-approver" class="callout" hidden>Your passkeys cannot sign approvals (only P-256 and Ed25519 passkeys can). Add a passkey on your phone.</p>
       </section>
+      <section class="panel card" id="undo-cards" hidden>
+        <div class="card-head"><div><h2>Deleted files</h2><p class="quiet">Agents deleted these in the last day. Do you want them back?</p></div><a class="btn btn-plain" href="#/undo">Pick single files</a></div>
+        <ul id="undo-reqs" class="req-list"></ul>
+      </section>
       <section class="panel card">
         <div class="card-head"><div><h2>Recent requests</h2><p class="quiet">The last 50, newest first</p></div></div>
         <ul id="history" class="hist-list"></ul>
+      </section>
+    </section>
+
+    <!-- ---------------------------------------------------- deleted files -->
+    <section class="view" data-view="undo" hidden>
+      <header class="title">
+        <h1>Deleted files</h1>
+        <p class="quiet">Files that agents deleted on your laptops in the last week. Pick the ones you want back.</p>
+      </header>
+      <section class="panel card">
+        <div class="card-head">
+          <div><h2 id="undo-count">Nothing deleted</h2><p class="quiet" id="undo-sub"></p></div>
+          <button type="button" class="btn btn-plain" id="undo-all" hidden>Select all</button>
+        </div>
+        <ul id="undo-files" class="undo-list"></ul>
+        <div class="undo-bar" id="undo-bar" hidden><button type="button" class="btn btn-go btn-lg" id="undo-go"></button></div>
+        <p class="hint">The laptop checks your passkey itself and puts the files back from its own copies. Only the names are listed here, never what is in the files.</p>
       </section>
     </section>
 

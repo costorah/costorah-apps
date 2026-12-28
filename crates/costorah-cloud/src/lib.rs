@@ -357,6 +357,24 @@ impl AppState {
         q.query_map([email], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?))).unwrap().flatten().collect()
     }
 
+    /// Test helper: the deleted files of an account as (device id, offer, file, state).
+    #[doc(hidden)]
+    #[cfg(any(test, feature = "test-helpers"))]
+    pub fn undo_files_for_test(&self, email: &str) -> Vec<(String, String, String, String)> {
+        let c = self.db();
+        let mut q = c.prepare("SELECT u.device_id, u.offer, u.file, u.state FROM undo_files u JOIN accounts x ON x.id=u.account_id WHERE x.email=?1 ORDER BY u.file").unwrap();
+        q.query_map([email], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?))).unwrap().flatten().collect()
+    }
+
+    /// Test helper: everything the cloud holds about deleted files.
+    #[doc(hidden)]
+    #[cfg(any(test, feature = "test-helpers"))]
+    pub fn undo_text_for_test(&self) -> String {
+        let c = self.db();
+        let mut q = c.prepare("SELECT offer||'|'||file||'|'||project||'|'||agent||'|'||why FROM undo_files").unwrap();
+        q.query_map([], |r| r.get::<_, String>(0)).unwrap().flatten().collect::<Vec<_>>().join("\n")
+    }
+
     /// Test helper: set an account's policy as if the person saved it on the web.
     #[doc(hidden)]
     #[cfg(any(test, feature = "test-helpers"))]

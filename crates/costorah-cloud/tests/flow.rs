@@ -456,6 +456,87 @@ async fn phone_approvals_and_remote_kill() {
     assert!(passkey::verify(&approvers, "localhost", ORIGIN, &passkey::kill_off_challenge(&account, 2), &got).is_ok());
 }
 
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn deleted_files_are_put_back_from_the_phone() {
+    use aineb_core::passkey;
+    let mut t = T::new();
+    let mut a = soft();
+    t.signup("khan@example.com", &mut a).await;
+    let (key, other) = (SigningKey::from_bytes(&[11u8; 32]), SigningKey::from_bytes(&[12u8; 32]));
+    let device = t.enroll(&key, "work laptop").await["device_id"].as_str().unwrap().to_string();
+    let second = t.enroll(&other, "second laptop").await["device_id"].as_str().unwrap().to_string();
+    t.post("/v1/push/subscribe", json!({ "endpoint": "https://fcm.googleapis.com/fcm/send/phone1" })).await;
+    let ts = costorah_cloud::now() - 5;
+    let file = |c: char, name: &str| json!({ "offer": c.to_string().repeat(64), "file": name, "project": "shop", "agent": "cursor", "ts": ts });
+    let mut n = 0;
+    let mut nonce = || {
+        n += 1;
+        format!("{n:032x}")
+    };
+
+    // a file somebody deleted on purpose wakes nobody; files that went away unasked do
+    let (s, v) = t.signed(&key, &device, "POST", "/v1/device/undo", Some(json!({ "files": [file('a', "src/a.txt")] })), &nonce()).await;
+    assert_eq!(s, StatusCode::OK, "{v}");
+    tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+    assert!(t.st.pusher.sent().is_empty());
+    t.signed(&key, &device, "POST", "/v1/device/undo", Some(json!({ "files": [file('a', "src/a.txt"), file('b', "src/b\n.txt")], "news": true })), &nonce()).await;
+    for _ in 0..50 {
+        if !t.st.pusher.sent().is_empty() {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+    }
+    assert_eq!(t.st.pusher.sent().len(), 1);
+    // bad lists are refused
+    for bad in [json!({ "files": [file('G', "x")] }), json!({ "files": (0..61).map(|_| file('c', "x")).collect::<Vec<_>>() }), json!({})] {
+        assert_eq!(t.signed(&key, &device, "POST", "/v1/device/undo", Some(bad), &nonce()).await.0, StatusCode::BAD_REQUEST);
+    }
+
+    let (s, v) = t.get("/v1/undo").await;
+    assert_eq!(s, StatusCode::OK);
+    let names: Vec<&str> = v["files"].as_array().unwrap().iter().map(|f| f["file"].as_str().unwrap()).collect();
+    assert_eq!(names, ["src/a.txt", "src/b .txt"]);
+    assert_eq!((v["files"][0]["news"].clone(), v["files"][1]["news"].clone()), (json!(false), json!(true)));
+    let creds: Vec<String> = serde_json::from_value(v["credentials"].clone()).unwrap();
+    let (at, oa) = (v["now"].as_i64().unwrap(), "a".repeat(64));
+    let body = |dev: &str, offers: Vec<String>, x: passkey::Assertion| json!({ "device_id": dev, "offers": offers, "asked_at": at, "assertion": x });
+
+    // signed for another laptop, another file, or not at all
+    let wrong = assert_with(&mut a, &passkey::undo_challenge(&second, at, std::slice::from_ref(&oa)), &creds);
+    assert_eq!(t.post("/v1/undo", body(&device, vec![oa.clone()], wrong)).await.0, StatusCode::FORBIDDEN);
+    let wrong = assert_with(&mut a, &passkey::undo_challenge(&device, at, &["b".repeat(64)]), &creds);
+    assert_eq!(t.post("/v1/undo", body(&device, vec![oa.clone()], wrong)).await.0, StatusCode::FORBIDDEN);
+    assert!(t.post("/v1/undo", json!({ "device_id": device, "offers": [oa], "asked_at": at })).await.0.is_client_error());
+
+    // signed: the waiting laptop hears it at once, another laptop does not
+    let waiter = spawn_signed(&t, &key, &device, "GET", "/v1/device/events?kill=0&policy=999&undo=1&wait=20", &nonce());
+    tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+    let good = assert_with(&mut a, &passkey::undo_challenge(&device, at, std::slice::from_ref(&oa)), &creds);
+    let (s, v) = t.post("/v1/undo", body(&device, vec![oa.clone()], good.clone())).await;
+    assert_eq!(s, StatusCode::OK, "{v}");
+    assert_eq!(t.post("/v1/undo", body(&device, vec![oa.clone()], good)).await.0, StatusCode::CONFLICT, "asked once");
+    let (_, ev, took) = waiter.await.unwrap();
+    assert!(took < std::time::Duration::from_secs(5), "{took:?}");
+    assert_eq!(ev["undo"][0]["offers"], json!([oa]));
+    let id = ev["undo"][0]["id"].as_str().unwrap().to_string();
+    assert_eq!(t.signed(&other, &second, "GET", "/v1/device/events?kill=0&policy=999&undo=1&wait=0", None, &nonce()).await.1["undo"], json!([]));
+    assert_eq!(t.signed(&other, &second, "POST", &format!("/v1/device/undo/{id}/done"), Some(json!({ "back": [oa] })), &nonce()).await.0, StatusCode::NOT_FOUND);
+    // an older laptop, which cannot put files back, is not told and not woken again and again
+    assert_eq!(t.signed(&key, &device, "GET", "/v1/device/events?kill=0&policy=999&wait=0", None, &nonce()).await.1["undo"], json!([]));
+
+    // the laptop's answer shows on the phone, and stays there when the file leaves the list
+    assert_eq!(t.signed(&key, &device, "POST", &format!("/v1/device/undo/{id}/done"), Some(json!({ "back": [oa] })), &nonce()).await.0, StatusCode::OK);
+    t.signed(&key, &device, "POST", "/v1/device/undo", Some(json!({ "files": [] })), &nonce()).await;
+    let (_, v) = t.get("/v1/undo").await;
+    assert_eq!(v["files"].as_array().unwrap().len(), 1, "{v}");
+    assert_eq!((v["files"][0]["state"].as_str(), v["files"][0]["listed"].as_bool()), (Some("back"), Some(false)));
+
+    // another account sees nothing of it
+    let mut b = soft();
+    t.signup("other@example.com", &mut b).await;
+    assert_eq!(t.get("/v1/undo").await.1["files"], json!([]));
+}
+
 #[tokio::test]
 async fn phone_pages_are_served() {
     let mut t = T::new();

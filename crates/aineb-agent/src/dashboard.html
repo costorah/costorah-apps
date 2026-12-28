@@ -150,6 +150,9 @@
   .acts-list .btns { flex-basis: 100%; display: flex; flex-wrap: wrap; gap: 0.4rem; }
   .acts-list > li.empty { display: block; color: var(--quiet); font-size: 14px; }
   .rule-list > li { align-items: center; }
+  .gone-list .btns { flex-basis: auto; }
+  .gone-list .txt > span:nth-child(2) { font-size: 14px; color: var(--quiet); overflow-wrap: anywhere; }
+  .gone-find { display: flex; flex-direction: column; gap: 0.25rem; max-width: 24rem; font-size: 13px; }
   .rule-list .rule-tool { font-weight: 500; }
   .rule-form { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 0.6rem; padding: 1rem; border-radius: 1.1rem; background: var(--ink-3); }
   .rule-form > label { display: flex; flex-direction: column; gap: 0.25rem; flex: 1 1 9rem; font-size: 12px; color: var(--quiet); min-width: 0; }
@@ -205,7 +208,7 @@
       <a href="#/overview" data-nav="overview"><svg class="ic"><use href="#i-grid"/></svg><span>Overview</span><span class="badge" data-waiting-count hidden></span></a>
       <a href="#/activity" data-nav="activity"><svg class="ic"><use href="#i-list"/></svg><span>Activity</span><span class="badge" data-asked hidden></span></a>
       <a href="#/history" data-nav="history"><svg class="ic"><use href="#i-link"/></svg><span>History</span></a>
-      <a href="#/undo" data-nav="undo"><svg class="ic"><use href="#i-undo"/></svg><span>Undo</span></a>
+      <a href="#/undo" data-nav="undo"><svg class="ic"><use href="#i-undo"/></svg><span>Undo</span><span class="badge" data-undo-badge hidden></span></a>
       <p class="nav-section">Control</p>
       <a href="#/rules" data-nav="rules"><svg class="ic"><use href="#i-shield"/></svg><span>Rules</span></a>
       <a href="#/laptop" data-nav="laptop"><svg class="ic"><use href="#i-laptop"/></svg><span>This laptop</span></a>
@@ -233,7 +236,7 @@
       <a href="#/overview" data-nav="overview">Overview <span class="badge" data-waiting-count hidden></span></a>
       <a href="#/activity" data-nav="activity">Activity</a>
       <a href="#/history" data-nav="history">History</a>
-      <a href="#/undo" data-nav="undo">Undo</a>
+      <a href="#/undo" data-nav="undo">Undo <span class="badge" data-undo-badge hidden></span></a>
       <a href="#/rules" data-nav="rules">Rules</a>
       <a href="#/laptop" data-nav="laptop">This laptop</a>
     </nav>
@@ -251,6 +254,15 @@
           <div><h2>Waiting for you</h2><p class="quiet" data-wait-explain></p></div>
         </div>
         <ul class="wait-list" data-wait-list></ul>
+      </section>
+
+      <section id="gone" class="panel card" hidden>
+        <div class="card-head">
+          <div><h2>Deleted files</h2><p class="quiet" data-gone-ask>Do you want them back?</p></div>
+          <a class="btn btn-plain" href="#/undo">See all</a>
+        </div>
+        <ul class="acts-list rule-list gone-list" data-gone-short></ul>
+        <div class="wait-btns"><button type="button" class="btn btn-go" data-gone-yes></button><button type="button" class="btn btn-plain" data-gone-hide></button></div>
       </section>
 
       <section id="intro" class="panel card" hidden>
@@ -427,7 +439,13 @@
         <p>Files that commands deleted or changed in your projects in the last week. Putting them back also works when a program did more than anyone could foresee.</p>
       </div>
       <section class="panel card">
-        <div class="card-head"><div><h2>What changed</h2><p class="quiet">Your present version is kept as well, so putting files back can itself be undone</p></div></div>
+        <div class="card-head"><div><h2>Deleted files</h2><p class="quiet" data-gone-count></p></div>
+          <button type="button" class="btn btn-plain" data-gone-all hidden>Put all of them back</button></div>
+        <label class="gone-find" data-gone-find hidden><span class="quiet">Find a file</span><input type="search" autocomplete="off" spellcheck="false" placeholder="name or folder"></label>
+        <ul class="acts-list rule-list gone-list" data-gone></ul>
+      </section>
+      <section class="panel card">
+        <div class="card-head"><div><h2>Command by command</h2><p class="quiet">Your present version is kept as well, so putting files back can itself be undone</p></div></div>
         <ul class="acts-list rule-list" data-undo></ul>
       </section>
       <p class="hint">Not copied: files with secrets (such as <code>.env</code>), files over 2 GB, folders that tools make again (such as <code>node_modules</code>), and everything outside the project folder. A large file (over 20 MB) that a program changes from inside may have no copy; one that is deleted or replaced has. The copies stay on this computer. The same from the terminal: <code>aineb-agent undo</code>.</p>
@@ -726,6 +744,7 @@
       setText('[data-per200]', st.calls ? st.asks_per_200.toFixed(2) + ' questions per 200 steps.' : 'No agent steps yet this week.');
     }).catch(function () {});
     api('GET', '/v1/history').then(historyCard).catch(function () {});
+    api('GET', '/v1/undo/files').then(goneCards).catch(function () {});
     if (!one('[data-view="undo"]').hidden) api('GET', '/v1/undo').then(undoCard).catch(function () {});
     if (!one('[data-view="history"]').hidden) api('GET', '/v1/history/log').then(historyLog).catch(function () {});
     api('GET', '/v1/audit?n=100').then(function (rows) {
@@ -816,6 +835,71 @@
     });
     if (!n) ul.appendChild(el('li', 'No files are marked.', 'empty'));
     if (n > 8) ul.appendChild(el('li', 'And ' + (n - 8) + ' more: aineb-agent history', 'empty'));
+  }
+
+  // deleted files one by one: on the overview (the last day), on the Undo page, and as a number in the menu
+  var goneAll = [], goneShown = {};
+  function goneMark(k) { try { return Number(localStorage.getItem(k)) || 0; } catch (e) { return 0; } }
+  function goneSet(k) { try { localStorage.setItem(k, String(Math.max(goneMark(k), goneAll.length ? goneAll[0].ts : 0))); } catch (e) {} }
+  function goneCards(u) {
+    goneAll = u.files || [];
+    var missing = goneAll.filter(function (f) { return !f.back && !f.there; }), can = missing.filter(function (f) { return f.copy; });
+    var open = !one('[data-view="undo"]').hidden;
+    if (open) goneSet('costorah-undo-seen');
+    var fresh = can.filter(function (f) { return f.ts > goneMark('costorah-undo-seen'); }).length, day = Date.now() / 1000 - 86400;
+    each('[data-undo-badge]', function (b) { b.hidden = !fresh; b.textContent = fresh; b.title = fresh + ' deleted file(s) you can put back'; });
+    var recent = can.filter(function (f) { return f.ts > day && f.ts > goneMark('costorah-undo-hidden'); });
+    $('gone').hidden = !recent.length;
+    goneList(one('[data-gone-short]'), recent.slice(0, 5), '');
+    var many = recent.length !== 1;
+    setText('[data-gone-ask]', 'Agents deleted ' + (many ? 'these' : 'this') + ' in the last day' + (recent.length > 5 ? ' (the newest 5 of ' + recent.length + ')' : '') + '. Do you want ' + (many ? 'them' : 'it') + ' back?');
+    setText('[data-gone-yes]', many ? 'Put all ' + recent.length + ' back' : 'Put it back');
+    setText('[data-gone-hide]', many ? 'Keep them deleted' : 'Keep it deleted');
+    one('[data-gone-yes]').onclick = function () { putBack(recent); };
+    setText('[data-gone-count]', !u.on ? 'Undo is off (undo_mb is 0 in config.json)' : !missing.length ? 'No file is missing' : can.length + ' can be put back' + (missing.length > can.length ? ', ' + (missing.length - can.length) + ' cannot (no copy)' : ''));
+    one('[data-gone-find]').hidden = goneAll.length < 8;
+    var word = one('[data-gone-find] input').value.trim().toLowerCase();
+    var list = goneAll.filter(function (f) { return !word || (f.root + '/' + f.file).toLowerCase().indexOf(word) >= 0; });
+    var pick = list.filter(function (f) { return f.copy && !f.back && !f.there; });
+    var all = one('[data-gone-all]');
+    all.hidden = pick.length < 2;
+    if (!all.hasAttribute('data-sure')) all.textContent = 'Put ' + (pick.length === can.length ? 'all ' : '') + pick.length + ' back';
+    all.onclick = function () {
+      if (!all.hasAttribute('data-sure')) { all.setAttribute('data-sure', ''); all.textContent = 'Really put ' + pick.length + ' back?'; setTimeout(function () { all.removeAttribute('data-sure'); refresh(); }, 6000); return; }
+      all.removeAttribute('data-sure'); putBack(pick);
+    };
+    goneList(one('[data-gone]'), list.slice(0, 100), word ? 'No deleted file has that in its name.' : 'No command deleted a file this week.');
+    if (list.length > 100) one('[data-gone]').appendChild(el('li', 'And ' + (list.length - 100) + ' more. Type a part of the name to find one.', 'empty'));
+  }
+  function goneList(ul, files, none) {
+    // drawn again only when something changed, so that a click is not lost
+    var key = ul.hasAttribute('data-gone') ? 'all' : 'short', print = JSON.stringify([none, files.map(function (f) { return [f.id, f.root, f.file, f.back, f.there, ago(f.ts)]; })]);
+    if (goneShown[key] === print) return;
+    goneShown[key] = print; ul.textContent = '';
+    files.forEach(function (f) {
+      var li = el('li'), txt = el('span', null, 'txt');
+      txt.appendChild(el('span', f.file, 'what'));
+      txt.appendChild(el('span', 'in ' + f.root));
+      txt.appendChild(el('span', ago(f.ts) + (f.agent ? ' by ' + f.agent : ''), 'when'));
+      li.appendChild(txt);
+      var btns = el('div', null, 'btns');
+      if (f.there) btns.appendChild(el('span', f.back ? 'File is back' : 'There again', 'chip chip-lime'));
+      else if (!f.copy) btns.appendChild(el('span', 'No copy', 'chip'));
+      else {
+        var b = el('button', 'Put back', 'btn btn-plain'); b.type = 'button'; b.setAttribute('aria-label', 'Put back ' + f.file);
+        b.onclick = function () { b.disabled = true; putBack([f]); };
+        btns.appendChild(b);
+      }
+      li.appendChild(btns); ul.appendChild(li);
+    });
+    if (!files.length && none) ul.appendChild(el('li', none, 'empty'));
+  }
+  function putBack(files) {
+    goneShown = {};
+    api('POST', '/v1/undo', { files: files.map(function (f) { return { id: f.id, file: f.file }; }) }).then(function (x) {
+      toast((x.back.length === 1 ? x.back[0] + ' is back.' : x.back.length + ' files are back.') + (x.not.length ? ' Not put back: ' + x.not.map(function (n) { return n[0] + ' (' + n[1] + ')'; }).slice(0, 3).join(', ') : ''), x.not.length > 0);
+      refresh();
+    }).catch(function (e) { toast(e.message, true); refresh(); });
   }
 
   // what commands did to the projects' files, newest first; the second click puts them back
@@ -969,6 +1053,8 @@
     if (on && !confirm('Stop every agent tool call now?')) return;
     api('POST', '/v1/kill', { on: on }).then(function (r) { toast(!on ? 'Agents can run again.' : r.saved === false ? 'All agents stopped, but this could not be saved: a restart would let them run again. Free some disk space.' : 'All agents stopped.', on && r.saved === false); refresh(); }).catch(function (e) { toast(e.message, true); });
   };
+  one('[data-gone-hide]').onclick = function () { goneSet('costorah-undo-hidden'); goneSet('costorah-undo-seen'); refresh(); };
+  one('[data-gone-find] input').oninput = function () { goneShown = {}; refresh(); };
   refresh();
   setInterval(refresh, 3000);
 })();

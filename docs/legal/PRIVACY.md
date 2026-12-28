@@ -15,7 +15,7 @@ what we collect, why, and what you can do about it.
   receive them.
 - If you create an account, we keep your e-mail address, your passkeys' public keys, your devices' names and public
   keys, the rules and limits you set on the web, short summaries of requests you approve or deny on your phone (kept
-  30 days), and your plan.
+  30 days), the names of deleted files that you can put back from your phone (kept 8 days), and your plan.
 - Payments are handled by Stripe. We never see your card number.
 - We don't sell your data and we don't use it for advertising.
 
@@ -34,6 +34,7 @@ host (currently GitHub), which sees your IP address like any download.
 | Each device's name, platform, public key, and when it last checked in | to show your devices and send them your rules | until you remove the device or delete your account |
 | Rules and spending limits you set on the web | to send them to your devices | until you change them or delete your account |
 | Approval requests: the tool, a short summary (up to 480 characters, for example the command), a hash of the action, your answer | so your phone can show what you are approving | 30 days |
+| Deleted files that can be put back: the file's name, the project folder's name, the agent and the time, and which ones you asked for. Never what is in a file | so you can put them back from your phone | 8 days |
 | Kill-switch state | to stop your agents everywhere | until you delete your account |
 | Push notification addresses of your browsers | to wake your phone; the notification itself carries no details | until you turn notifications off or delete your account |
 | Plan, Stripe customer and subscription ids, subscription status | billing | until you delete your account; Stripe keeps payment records as long as tax and accounting law requires [CHECK] |
@@ -41,7 +42,7 @@ host (currently GitHub), which sees your IP address like any download.
 | Server logs (IP address, time, request path without the part after `?`) | security and running the service | [N] days [CHECK] |
 
 Note that a summary can contain things from your command, such as a file path or a host name. Turn phone approvals off
-(`phone_approvals: false`) if you don't want any summary to leave your computer.
+(`phone_approvals: false`) if you don't want any summary to leave your computer, or only the names of deleted files (`phone_undo: false`).
 
 ## Who else processes data
 

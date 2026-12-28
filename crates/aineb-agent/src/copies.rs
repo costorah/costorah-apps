@@ -85,6 +85,28 @@ pub struct Record {
     /// files of the person are gone or ruined (not only edited, and not only what an agent had made): dropped last
     #[serde(default)]
     pub heavy: bool,
+    /// the lost files that somebody may miss: not moved, and not made by the same conversation
+    #[serde(default)]
+    pub gone: Vec<String>,
+    /// files put back one by one
+    #[serde(default)]
+    pub back: std::collections::BTreeSet<String>,
+}
+
+/// One deleted file, for the list on the dashboard and on the phone.
+#[derive(Clone, Debug)]
+pub struct Gone {
+    pub id: u64,
+    pub ts: u64,
+    pub root: String,
+    pub file: String,
+    pub agent: String,
+    pub call: String,
+    /// Costorah holds a copy
+    pub copy: bool,
+    /// put back, or there again some other way
+    pub back: bool,
+    pub there: bool,
 }
 
 /// The folders of `.git/objects`, with their time of change and their files: what is in them never changes, it only
@@ -136,7 +158,13 @@ pub struct Copies {
     /// `tidy`), and which kept files are only second names
     held: std::sync::atomic::AtomicU64,
     links: Mutex<HashSet<String>>,
+    /// how many records were written, and the list of deleted files made from them
+    wrote: std::sync::atomic::AtomicU64,
+    gone: Mutex<Option<(Seen, Vec<Gone>)>>,
 }
+
+/// Tells whether the records changed since they were read.
+type Seen = (u64, Option<SystemTime>);
 
 /// What a command did to the project.
 #[derive(Debug, Default, Clone)]
@@ -195,7 +223,7 @@ pub fn root_of(cwd: &str) -> Option<PathBuf> {
 impl Copies {
     pub fn open(state_dir: &Path, most_mb: u64) -> Copies {
         let dir = state_dir.join("copies");
-        let c = Copies { dir, most: most_mb.saturating_mul(1024 * 1024), state: Mutex::new(State::default()), held: std::sync::atomic::AtomicU64::new(0), links: Mutex::new(HashSet::new()) };
+        let c = Copies { dir, most: most_mb.saturating_mul(1024 * 1024), state: Mutex::new(State::default()), held: std::sync::atomic::AtomicU64::new(0), links: Mutex::new(HashSet::new()), wrote: Default::default(), gone: Mutex::new(None) };
         if c.on() {
             c.state.lock().unwrap_or_else(std::sync::PoisonError::into_inner).next = c.records().iter().map(|r| r.id + 1).max().unwrap_or(1).max(1);
             c.tidy(&HashSet::new());
@@ -532,7 +560,7 @@ impl Copies {
         let away = really.iter().filter_map(|k| lost.get(k).map(|c| (k, c))).chain(ruined.iter().filter_map(|k| changed.get(k).map(|c| (k, c)))).any(|(k, c)| Path::new(k).is_absolute() && old(c));
         let heavy = away || !ruined.is_empty() || really.iter().any(|k| lost.get(k).is_some_and(|c| !c.made));
         let e = Effect { id, changed: changed.len(), lost: really, no_copy, ruined, away };
-        let r = Record { id, ts: crate::service::now(), root: root.to_string_lossy().into_owned(), agent, call, lost, changed, undone: false, before: std::mem::replace(&mut p.record, id), heavy };
+        let r = Record { id, ts: crate::service::now(), root: root.to_string_lossy().into_owned(), agent, call, lost, changed, undone: false, before: std::mem::replace(&mut p.record, id), heavy, gone: e.lost.iter().filter(|k| !k.starts_with(".git/")).cloned().collect(), back: Default::default() };
         let _ = self.write(&r);
         if id % 20 == 0 {
             let used = st.projects.values().flat_map(|p| p.files.values().chain(p.objects.values().flat_map(|o| o.1.iter().map(|x| &x.1)))).map(|c| c.sha.clone()).collect();
@@ -746,7 +774,9 @@ impl Copies {
     fn write(&self, r: &Record) -> std::io::Result<()> {
         let d = self.dir.join("records");
         crate::state::ensure_dir(&d)?;
-        crate::state::write_private(&d.join(format!("{}.json", r.id)), &serde_json::to_vec(r)?)
+        let done = crate::state::write_private(&d.join(format!("{}.json", r.id)), &serde_json::to_vec(r)?);
+        self.wrote.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        done
     }
 
     /// What can be undone, oldest first.
@@ -779,6 +809,83 @@ impl Copies {
         r.undone = true;
         let _ = self.write(&r);
         Ok((back, not))
+    }
+
+    /// The files that commands deleted, newest first, each once: with its newest record.
+    pub fn gone(&self) -> Vec<Gone> {
+        // the dashboard asks every few seconds: the records are read again only when one was written or dropped
+        let at = (self.wrote.load(std::sync::atomic::Ordering::Relaxed), fs::metadata(self.dir.join("records")).and_then(|m| m.modified()).ok());
+        let mut kept = self.gone.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        if kept.as_ref().is_none_or(|k| k.0 != at) {
+            *kept = Some((at, self.read_gone()));
+        }
+        let mut l = kept.as_ref().map(|k| k.1.clone()).unwrap_or_default();
+        drop(kept);
+        for g in &mut l {
+            let at = if Path::new(&g.file).is_absolute() { PathBuf::from(&g.file) } else { Path::new(&g.root).join(&g.file) };
+            g.there = fs::symlink_metadata(&at).is_ok();
+        }
+        l
+    }
+
+    fn read_gone(&self) -> Vec<Gone> {
+        let mut seen: HashSet<(String, String)> = HashSet::new();
+        let mut out = vec![];
+        for r in self.records().into_iter().rev().filter(|r| r.agent != "you") {
+            // (records of older versions do not say which of the lost files were only moved)
+            let files: Vec<String> = if r.gone.is_empty() && r.heavy { r.lost.keys().filter(|k| !k.starts_with(".git/")).cloned().collect() } else { r.gone.clone() };
+            for f in files {
+                let Some(c) = r.lost.get(&f) else { continue };
+                if !seen.insert((r.root.clone(), f.clone())) {
+                    continue;
+                }
+                if out.len() >= 1000 {
+                    return out;
+                }
+                out.push(Gone { id: r.id, ts: r.ts, root: r.root.clone(), agent: r.agent.clone(), call: r.call.clone(), copy: !c.sha.is_empty() || c.link.is_some(), back: r.undone || r.back.contains(&f), there: false, file: f });
+            }
+        }
+        out
+    }
+
+    /// Put single deleted files back. A file that is there now is left alone, whatever is in it.
+    pub fn undo_files(&self, picks: &[(u64, String)]) -> Vec<(u64, String, Result<(), String>)> {
+        let mut out = vec![];
+        let ids: std::collections::BTreeSet<u64> = picks.iter().map(|p| p.0).collect();
+        for mut r in self.records().into_iter().filter(|r| ids.contains(&r.id)) {
+            let root = PathBuf::from(&r.root);
+            if let Err(e) = fs::create_dir_all(&root) {
+                out.extend(picks.iter().filter(|p| p.0 == r.id).map(|p| (p.0, p.1.clone(), Err(format!("{}: {e}", root.display())))));
+                continue;
+            }
+            if let Some(p) = self.state.lock().unwrap_or_else(std::sync::PoisonError::into_inner).projects.get_mut(&root) {
+                p.looked = None;
+            }
+            self.compare(&root, None, 0, vec![], &HashSet::new());
+            let mut did = vec![];
+            for (_, f) in picks.iter().filter(|p| p.0 == r.id) {
+                let at = if Path::new(f).is_absolute() { PathBuf::from(f) } else { root.join(f) };
+                let res = match r.lost.get(f) {
+                    None => Err("this command did not delete it".into()),
+                    Some(_) if fs::symlink_metadata(&at).is_ok() => Err("a file with this name is there now".into()),
+                    Some(c) => self.put_back(&root, f, c),
+                };
+                if res.is_ok() {
+                    r.back.insert(f.clone());
+                    did.push(f.clone());
+                }
+                out.push((r.id, f.clone(), res));
+            }
+            if did.is_empty() {
+                continue;
+            }
+            self.compare(&root, Some(("you", &format!("undo {} {}", r.id, did.join(" ")).chars().take(300).collect::<String>())), 0, vec![], &HashSet::new());
+            r.undone = r.lost.keys().chain(r.changed.keys()).all(|k| r.back.contains(k));
+            let _ = self.write(&r);
+        }
+        let known: HashSet<u64> = out.iter().map(|o| o.0).collect();
+        out.extend(picks.iter().filter(|p| !known.contains(&p.0)).map(|p| (p.0, p.1.clone(), Err("Costorah does not keep this one any more".into()))));
+        out
     }
 
     /// Put a project back as it was before record `id`: that one and everything after it. For each file the oldest copy counts;
@@ -999,7 +1106,7 @@ mod tests {
         let c = Copies::open(&t.path().join("state"), 100);
         fs::create_dir_all(c.dir.join("records")).unwrap();
         for id in 1..=MOST_RECORDS as u64 + 50 {
-            c.write(&Record { id, ts: crate::service::now(), root: "/w".into(), agent: "a".into(), call: "x".into(), lost: BTreeMap::new(), changed: BTreeMap::new(), undone: false, before: 0, heavy: id == 1 }).unwrap();
+            c.write(&Record { id, ts: crate::service::now(), root: "/w".into(), agent: "a".into(), call: "x".into(), lost: BTreeMap::new(), changed: BTreeMap::new(), undone: false, before: 0, heavy: id == 1, gone: vec![], back: Default::default() }).unwrap();
         }
         c.tidy(&HashSet::new());
         let l = c.records();
