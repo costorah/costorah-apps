@@ -19,15 +19,30 @@ cloud server that testers sign in to (`app.costorah.com`, which runs `costorah-c
 | `site/_headers` | Security and cache headers that Cloudflare Pages adds to every response (CSP allows only the site's own files) |
 | `site/_redirects` | Short install addresses: `/install.sh` and `/install.ps1` redirect (302) to the latest GitHub release's installers |
 | `site/logo.svg` | Logo and favicon |
-| `site/fonts/` | Plus Jakarta Sans, self-hosted (SIL Open Font License, `OFL.txt`) |
+| `site/fonts/` | Atkinson Hyperlegible Next and Mono, self-hosted (SIL Open Font License, `OFL.txt`) |
 
 The pages, their order in the header and the footer follow costorah.com (Home, How it works, Technology, Follow a
 request, Deploy, Docs, Log in), with Personal's own content: "Follow a request" became "Follow a session" and "Deploy"
 became "Install". Links between pages use clean URLs (`/how-it-works`), which Pages serves from `how-it-works.html`;
 assets use paths from the site root (`/styles.css`), so the 404 page works at any depth.
 
-The look follows costorah.com: background `#ECEBE7`, white cards, ink `#141414`, lime `#CFF26A`, soft grey `#F2F1EE`,
-green `#2FA36B`, and the warm gradient `#FFA45C → #FED46B → #D2F06A`.
+### The look
+
+Keep these when you add to a page:
+
+- **Color.** Every page opens on a field of the brand's lime `#CFF26A` (deep green `#1F4A33` in dark mode). The rest is
+  white, ink `#14251B` and forest green `#17402B`, which is also the main button and the one or two full-width bands.
+- **The three answers** look the same everywhere, by shape as well as by color, so they work without color vision: a
+  green circle (runs, fixed), an amber diamond (asks, limit remains), a red square (blocked, let through). Use
+  `.badge`, `.badge.warn` and `.badge.bad`, and use those colors for nothing else.
+- **Type.** Atkinson Hyperlegible Next for everything and its Mono for commands. It was drawn to keep `l`, `I`, `1`,
+  `O` and `0` apart, which matters when people read commands; that is why its zero has a slash.
+- **Layout.** Text sits on the page, not in cards. Use `.rows` for a name and its meaning, `.split` for a heading beside
+  its text, `.steps` or numbers only for things that happen in order. `.panel-tint` is for something to act on.
+- **Leave out** labels in capitals above headings, gradients, shadows, rounded cards and oversized numbers.
+
+The commands and answers at the top of the home page come from `aineb-agent check` in v0.1.4. Run them again for each
+release.
 
 `python3 scripts/check-site.py` checks local links (clean URLs included), anchors across pages, that every page has the
 same header navigation and footer and marks its own nav item, image alt text and sizes, and that there are no scripts
