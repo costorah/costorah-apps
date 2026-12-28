@@ -7,8 +7,11 @@
 - every page has the same header navigation and footer, and marks its own nav item as the current page
 - every image has alt text and width/height (no layout shift); no inline style attributes (the CSP forbids them)
 - no scripts, no inline event handlers, no plain-http links (the CSP in site/_headers allows none)
+- every page asks for the stylesheet by its present version (/styles.css?v=...), so that browsers which saved an older one
+  fetch the new one
 - external links go only to the hosts listed below
 """
+import hashlib
 import pathlib
 import re
 import sys
@@ -122,6 +125,14 @@ for html in sorted(SITE.glob("*.html")):
 for p in pages.values():
     for _tag, ref in p.refs:
         check_ref(p, ref)
+
+# browsers keep the stylesheet for hours, but always fetch the pages again: the version in the link is what makes them
+# fetch a changed stylesheet together with the changed page
+version = hashlib.sha256((SITE / "styles.css").read_bytes().replace(b"\r\n", b"\n")).hexdigest()[:10]
+for p in pages.values():
+    sheets = [ref for tag, ref in p.refs if tag == "link" and urlparse(ref).path == "/styles.css"]
+    if sheets != [f"/styles.css?v={version}"]:
+        problems.append(f"{p.name}: links to {sheets}; styles.css has changed, so link to /styles.css?v={version}")
 
 # the same header navigation and footer everywhere
 if "index.html" in pages:
