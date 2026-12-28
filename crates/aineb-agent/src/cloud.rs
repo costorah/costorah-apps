@@ -527,6 +527,56 @@ pub struct Events {
     pub kill: Option<bool>,
     /// the account's policy is newer than the one applied here
     pub policy_changed: bool,
+    /// files the person asked for on the phone (the signature is not checked yet: [`check_undo`])
+    pub undo: Vec<UndoAsk>,
+}
+
+/// "Put these files back", from the phone.
+#[derive(Clone, Debug, PartialEq, serde::Deserialize)]
+pub struct UndoAsk {
+    pub id: String,
+    pub asked_at: i64,
+    pub offers: Vec<String>,
+    pub assertion: Value,
+}
+
+/// How long a request from the phone counts: the laptop may have been asleep.
+pub const UNDO_ASK_SECS: i64 = 86400;
+
+/// The name of one deleted file for the cloud: a hash, so that a signature over it can mean only this file and this deletion.
+pub fn undo_offer(device: &str, id: u64, ts: u64, root: &str, file: &str) -> String {
+    use sha2::Digest;
+    aineb_core::canary::hex(&sha2::Sha256::digest([b"costorah-undo-offer", device.as_bytes(), &id.to_le_bytes(), &ts.to_le_bytes(), root.as_bytes(), file.as_bytes()].join(&0u8)))
+}
+
+/// Tell the cloud which deleted files can be put back (names only). `Ok(false)`: this cloud does not know about it yet.
+pub fn offer_undo(dir: &Path, keys: &Keys, files: &[Value], news: bool) -> Result<bool, String> {
+    let e = load(dir).ok_or("not connected")?;
+    match signed(&e, keys, "POST", "/v1/device/undo", Some(&json!({ "files": files, "news": news })))? {
+        (200, _) => Ok(true),
+        (404 | 405, _) => Ok(false),
+        (_, v) => Err(format!("cloud: {}", err_text(&v))),
+    }
+}
+
+/// Did the person sign for exactly these files on this laptop, not long ago? Returns the passkey.
+pub fn check_undo(dir: &Path, u: &UndoAsk, now: i64) -> Result<String, String> {
+    let e = load(dir).ok_or("not connected")?;
+    if u.asked_at + UNDO_ASK_SECS < now || u.asked_at > now + 3600 {
+        return Err("the request is too old".into());
+    }
+    let a: Assertion = serde_json::from_value(u.assertion.clone()).map_err(|_| "no passkey signature")?;
+    let (rp_id, origin) = rp(&e);
+    passkey::verify(&approvers(dir), &rp_id, &origin, &passkey::undo_challenge(&e.device_id, u.asked_at, &u.offers), &a).map_err(|why| untrusted_signer(dir, &a.cred_id).unwrap_or(why))
+}
+
+/// Tell the phone how it went: the files that are back, and why others are not.
+pub fn undo_done(dir: &Path, keys: &Keys, id: &str, back: &[String], not: &[(String, String)]) -> Result<(), String> {
+    let e = load(dir).ok_or("not connected")?;
+    match signed(&e, keys, "POST", &format!("/v1/device/undo/{id}/done"), Some(&json!({ "back": back, "not": not })))? {
+        (200, _) => Ok(()),
+        (_, v) => Err(format!("cloud: {}", err_text(&v))),
+    }
 }
 
 /// Check a remote kill switch state against what this laptop trusts. "On" needs the cloud's signature; "off" also
@@ -554,11 +604,12 @@ pub fn check_kill(dir: &Path, e: &Enrollment, k: &Value) -> Result<(i64, bool), 
 /// the caller waits before asking again.
 pub fn events(dir: &Path, keys: &Keys, wait: u64) -> Result<Events, String> {
     let mut e = load(dir).ok_or("not connected")?;
-    let (code, v) = signed(&e, keys, "GET", &format!("/v1/device/events?kill={}&policy={}&wait={wait}", e.kill_seq, e.policy_version), None)?;
+    let (code, v) = signed(&e, keys, "GET", &format!("/v1/device/events?kill={}&policy={}&undo=1&wait={wait}", e.kill_seq, e.policy_version), None)?;
     if code != 200 {
         return Err(format!("cloud: {}", err_text(&v)));
     }
-    let mut out = Events { kill: None, policy_changed: v["policy_version"].as_i64().unwrap_or(0) > e.policy_version };
+    let mut out = Events { kill: None, policy_changed: v["policy_version"].as_i64().unwrap_or(0) > e.policy_version, undo: vec![] };
+    out.undo = v["undo"].as_array().into_iter().flatten().take(20).filter_map(|u| serde_json::from_value(u.clone()).ok()).collect();
     if v["kill"].is_object() && v["kill"]["seq"].as_i64().unwrap_or(0) > e.kill_seq {
         let (seq, on) = check_kill(dir, &e, &v["kill"])?;
         e.kill_seq = seq;
@@ -783,6 +834,51 @@ mod tests {
         let answer = svc_off.pre_tool_use("claude-code", &json!({ "session_id": "s2", "tool_name": "Bash", "tool_input": { "command": "git push --force-with-lease" } }));
         assert!(matches!(answer, crate::service::Answer::Ask(_)), "{answer:?}");
         drop((svc, svc_off));
+
+        // deleted files: the phone sees the names, signs for the ones it wants, and the laptop checks that and puts them back
+        let w = tempfile::tempdir().unwrap();
+        let w = crate::state::plain_path(w.path().canonicalize().unwrap());
+        std::fs::create_dir_all(w.join("src")).unwrap();
+        std::fs::create_dir_all(w.join(".git")).unwrap();
+        for f in ["a", "b", "c"] {
+            std::fs::write(w.join(format!("src/{f}.txt")), format!("text {f}\n")).unwrap();
+        }
+        let svc = crate::service::Service::open(d.path().to_path_buf(), Default::default()).unwrap();
+        for f in ["a", "b"] {
+            let c = json!({ "session_id": "u", "tool_use_id": f, "tool_name": "Bash", "tool_input": { "command": format!("rm src/{f}.txt") }, "cwd": w, "tool_response": "ok" });
+            assert!(matches!(svc.pre_tool_use("grok", &c), crate::service::Answer::NoObjection));
+            std::fs::remove_file(w.join(format!("src/{f}.txt"))).unwrap();
+            svc.post_tool_use("grok", &c);
+        }
+        svc.send_undo_offers(false);
+        let list = st.undo_files_for_test("khan@example.com");
+        assert_eq!(list.iter().map(|f| (f.2.as_str(), f.3.as_str())).collect::<Vec<_>>(), [("src/a.txt", "offered"), ("src/b.txt", "offered")]);
+        assert!(!st.undo_text_for_test().contains("text a"), "names only");
+        let (device, offer) = (list[0].0.clone(), list[0].1.clone());
+        let ask = |offers: Vec<String>, at: i64, signed: &[String]| {
+            let a = pk.sign(&rp_id, &web, &aineb_core::passkey::undo_challenge(&device, at, signed), 0x05);
+            costorah_cloud::phone::ask_undo(&st, &account, costorah_cloud::phone::UndoAsk { device_id: device.clone(), offers, asked_at: at, assertion: a }).map_err(|e| e.1)
+        };
+        let t = crate::service::now() as i64;
+        assert!(ask(vec![offer.clone()], t, &[list[1].1.clone()]).is_err(), "signed for another file");
+        assert!(ask(vec![offer.clone()], t - 7200, &[offer.clone()]).is_err(), "too old");
+        assert!(ask(vec!["0".repeat(64)], t, &["0".repeat(64)]).is_err(), "not on the list");
+        ask(vec![offer.clone()], t, &[offer.clone()]).unwrap();
+        // the laptop checks for itself: a cloud that swaps the file or the time gets nothing
+        let u = events(d.path(), &keys, 0).unwrap().undo.remove(0);
+        assert!(check_undo(d.path(), &u, t).is_ok());
+        assert!(check_undo(d.path(), &UndoAsk { offers: vec![list[1].1.clone()], ..u.clone() }, t).is_err());
+        assert!(check_undo(d.path(), &UndoAsk { asked_at: t + 5, ..u.clone() }, t).is_err());
+        assert!(check_undo(d.path(), &u, t + UNDO_ASK_SECS + 1).is_err());
+        assert!(check_undo(d.path(), &UndoAsk { assertion: Value::Null, ..u.clone() }, t).is_err());
+        svc.cloud_events(0).unwrap();
+        assert_eq!(std::fs::read_to_string(w.join("src/a.txt")).unwrap(), "text a\n");
+        assert!(!w.join("src/b.txt").exists(), "only what was asked for");
+        assert!(events(d.path(), &keys, 0).unwrap().undo.is_empty(), "answered");
+        svc.send_undo_offers(true);
+        assert_eq!(st.undo_files_for_test("khan@example.com").iter().map(|f| (f.2.as_str(), f.3.as_str())).collect::<Vec<_>>(), [("src/a.txt", "back"), ("src/b.txt", "offered")]);
+        assert!(svc.recent(5).to_string().contains("on your phone (passkey checked)"));
+        drop(svc);
 
         // remote kill: on needs only the cloud's signature, off also needs the passkey
         costorah_cloud::phone::set_kill(&st, &account, true, None).map_err(|e| e.1).unwrap();

@@ -13,11 +13,11 @@ replacement for it. Items marked **open** are known gaps.
 | The device key (Ed25519) | laptop: Keychain / Secret Service, file fallback | signs cloud requests and audit checkpoints |
 | The cloud signing key | cloud: key file, mode 0600 | signs every policy and kill signal laptops act on |
 | Passkeys | the person's phone and laptop (private keys never leave them) | approve risky calls and turn agents back on |
-| Account data (e-mail, device public keys, rules set on the web, approval summaries for 30 days, plan) | cloud | what a cloud breach would expose |
+| Account data (e-mail, device public keys, rules set on the web, approval summaries for 30 days, names of deleted files for 8 days, plan) | cloud | what a cloud breach would expose |
 | The release signing key | maintainer only, offline | signs the manifest that every built-in update trusts |
 | Stripe secrets | cloud environment | let the cloud create checkout pages and trust webhooks |
 
-What the cloud never holds: prompts, files, tool input or output, the audit log, card details.
+What the cloud never holds: prompts, what is in files, tool input or output, the audit log, card details.
 
 ## Who we defend against
 
@@ -87,6 +87,7 @@ compromised phone or passkey provider.
 | Stolen device code during login | the code is bound to the laptop's key; only that key can collect the result; the approval page shows the key fingerprint | `flow.rs` |
 | **Cloud breach: approve calls** | approvals are passkey assertions over the exact device, request and action hash, checked again on the laptop. A breached cloud cannot make one | `cloud.rs`, `flow.rs` |
 | **Cloud breach: show one action and have another approved** | **open, cannot be closed while the page comes from the server**: the signature covers the exact call, not the text the person reads, and only a call the laptop is waiting on can be approved. `phone_risky_calls: false` keeps payments and steps that cannot be undone on the laptop | `service.rs` |
+| **Cloud breach: change files on the laptop through undo** | a request to put files back is a passkey assertion over the device, the time and the exact deletions, checked on the laptop, valid for a day. It can only bring a deleted file back as it was, and never replaces a file. The names shown on the phone come from the cloud | `cloud.rs`, `flow.rs` (`deleted_files_are_put_back_from_the_phone`) |
 | A stolen or old web session removes a laptop or changes rules | needs a sign-in in the last 10 minutes, the owner gets an e-mail, and the laptop says that the account no longer knows it | `flow.rs` (`cp37_...`) |
 | **Cloud breach: add its own approver passkey** | the laptop keeps its own list of trusted approvers (`approvers-trusted.json`). The passkeys on the account when the laptop is connected are trusted then (trust on first use, while the person is at the laptop); any passkey added later is only offered: it counts once the person confirms its fingerprint on the laptop (`aineb-agent approvers confirm`, or the dashboard; agents are refused both). A signature from a trusted passkey is not enough, because a breached server chooses what a sign-in signs. Removing a passkey on the web still removes it here. A breach before or during `aineb-agent login` is not covered | `a_passkey_added_in_the_cloud_needs_the_laptop`, `updating_pins_the_passkeys_already_in_use`, `a_new_passkey_is_offered_to_laptops` |
 | **Cloud breach: push looser rules** | **partly open**: signed by the same key. Web rules and web spending limits can only add questions and blocks, so the worst case is that rules set on the web are removed. Built-in protection stays | — |

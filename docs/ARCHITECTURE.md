@@ -47,6 +47,7 @@ The phone signs each approval with the person's passkey, so the cloud can relay 
 | Account (e-mail, passkey public keys) | Cloud | Costorah |
 | Device public keys, device names | Cloud | Costorah |
 | Approval requests: agent, one-line summary, amount, action hash | Cloud, short retention | Costorah, the person |
+| Deleted files that can be put back: names, project folder, agent, time | Cloud, 8 days | Costorah, the person |
 | Usage counts for plans | Cloud | Costorah |
 
 ## Components

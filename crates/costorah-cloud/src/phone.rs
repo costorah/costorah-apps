@@ -6,7 +6,8 @@
 //! only the cloud's signature (stopping is always safe); "off" also needs a passkey assertion, checked on the laptop.
 //!
 //! What the cloud stores here: approval summaries (tool, a short description, the action's hash, the outcome) for 30
-//! days, the kill switch state, and push subscription addresses.
+//! days, the names of deleted files that can be put back (8 days; never what is in them), the kill switch state, and push
+//! subscription addresses.
 //!
 //! | Method | Path | Who | What |
 //! |---|---|---|---|
@@ -16,6 +17,10 @@
 //! | GET  | /v1/device/events?kill=SEQ&policy=V&wait=N | signed device request | kill switch and policy changes (waits) |
 //! | GET  | /v1/approvals | web session | waiting requests and recent history |
 //! | POST | /v1/approvals/{id} `{decision, assertion}` | web session | approve (passkey needed) or deny |
+//! | POST | /v1/device/undo `{files, news}` | signed device request | the deleted files that can be put back (names only) |
+//! | POST | /v1/device/undo/{id}/done `{back, not}` | signed device request | how a request from the phone went |
+//! | GET  | /v1/undo | web session | the deleted files of all laptops |
+//! | POST | /v1/undo `{device_id, offers, asked_at, assertion}` | web session | put files back (passkey needed) |
 //! | GET/POST | /v1/kill `{on, assertion?}` | web session | remote kill switch for every device |
 //! | GET  | /v1/push/key | anyone | the VAPID public key |
 //! | POST/DELETE | /v1/push/subscribe `{endpoint}` | web session | this phone's push subscription |
@@ -179,6 +184,9 @@ struct EventsQ {
     kill: i64,
     #[serde(default)]
     policy: i64,
+    /// this laptop can put files back
+    #[serde(default)]
+    undo: i64,
     #[serde(default)]
     wait: u64,
 }
@@ -204,7 +212,8 @@ async fn device_events(State(st): St, method: Method, uri: Uri, headers: HeaderM
         let kill = kill_state(&c, &d.account)?;
         let pv: i64 = c.query_row("SELECT policy_version FROM accounts WHERE id=?1", [&d.account], |r| r.get(0)).map_err(internal)?;
         let kseq = kill.as_ref().and_then(|k| k["seq"].as_i64()).unwrap_or(0);
-        Ok((kseq > q.kill || pv > q.policy, json!({ "kill": kill, "policy_version": pv })))
+        let undo = if q.undo > 0 { undo_asked(&c, &d.id)? } else { vec![] };
+        Ok((kseq > q.kill || pv > q.policy || !undo.is_empty(), json!({ "kill": kill, "policy_version": pv, "undo": undo })))
     })
     .await
 }
@@ -287,6 +296,190 @@ pub fn decide(st: &AppState, account: &str, id: &str, decision: &str, assertion:
         if n == 0 {
             return Err(ApiError(StatusCode::CONFLICT, "this request was answered meanwhile".into()));
         }
+    }
+    st.bump();
+    Ok(())
+}
+
+// ---------- deleted files ----------
+
+/// How many deleted files of one laptop are listed.
+pub const MAX_UNDO_FILES: usize = 60;
+/// The laptop keeps copies for a week.
+pub const UNDO_KEEP_SECS: i64 = 8 * 86400;
+/// A request waits this long for a laptop that is asleep.
+pub const UNDO_ASK_SECS: i64 = 86400;
+/// "Files were deleted" is news for this long.
+const UNDO_NEWS_SECS: i64 = 900;
+
+#[derive(Deserialize)]
+struct UndoFile {
+    offer: String,
+    file: String,
+    #[serde(default)]
+    project: String,
+    #[serde(default)]
+    agent: String,
+    ts: i64,
+}
+
+#[derive(Deserialize)]
+struct UndoList {
+    files: Vec<UndoFile>,
+    #[serde(default)]
+    news: bool,
+}
+
+fn valid_offer(s: &str) -> bool {
+    s.len() == 64 && s.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
+}
+
+/// The whole list of one laptop. What it no longer names is gone from the list, except what was asked for or answered.
+async fn device_undo_list(State(st): St, method: Method, uri: Uri, headers: HeaderMap, body: Bytes) -> R<Json<Value>> {
+    let d = device_auth(&st, &method, &uri, &headers, &body)?;
+    let r: UndoList = serde_json::from_slice(&body).map_err(|e| bad(&format!("bad request: {e}")))?;
+    if r.files.len() > MAX_UNDO_FILES || r.files.iter().any(|f| !valid_offer(&f.offer)) {
+        return Err(bad("too many files, or a bad id"));
+    }
+    let t = now();
+    let mut fresh = 0;
+    {
+        let mut c = st.db();
+        billing::check_phone(&st, &c, &d.account)?;
+        let tx = c.transaction().map_err(internal)?;
+        tx.execute("UPDATE undo_files SET listed=0 WHERE device_id=?1", [&d.id]).map_err(internal)?;
+        for f in &r.files {
+            let old = tx.execute("UPDATE undo_files SET listed=1 WHERE device_id=?1 AND offer=?2", params![d.id, f.offer]).map_err(internal)?;
+            if old == 0 {
+                fresh += tx
+                    .execute(
+                        "INSERT INTO undo_files (device_id, offer, account_id, file, project, agent, ts, added_at, news, listed) VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,1)",
+                        params![d.id, f.offer, d.account, clean(&f.file, 200), clean(&f.project, 80), clean(&f.agent, 40), f.ts.clamp(0, t), t, r.news as i64],
+                    )
+                    .map_err(internal)?;
+            }
+        }
+        tx.execute("DELETE FROM undo_files WHERE device_id=?1 AND listed=0 AND state='offered'", [&d.id]).map_err(internal)?;
+        tx.commit().map_err(internal)?;
+    }
+    if r.news && fresh > 0 {
+        notify_phones(st.clone(), d.account.clone());
+    }
+    Ok(Json(json!({ "ok": true })))
+}
+
+/// What the person asked for and this laptop has not answered yet.
+fn undo_asked(c: &Connection, device: &str) -> R<Vec<Value>> {
+    let mut q = c.prepare("SELECT id, asked_at, offers_json, assertion_json FROM undo_asks WHERE device_id=?1 AND asked_at>?2 ORDER BY asked_at LIMIT 20").map_err(internal)?;
+    let rows = q
+        .query_map(params![device, now() - UNDO_ASK_SECS], |r| Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)?, r.get::<_, String>(2)?, r.get::<_, String>(3)?)))
+        .map_err(internal)?
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(internal)?;
+    Ok(rows.into_iter().map(|(id, at, o, a)| json!({ "id": id, "asked_at": at, "offers": serde_json::from_str::<Value>(&o).unwrap_or(Value::Null), "assertion": serde_json::from_str::<Value>(&a).unwrap_or(Value::Null) })).collect())
+}
+
+#[derive(Deserialize)]
+struct UndoDone {
+    #[serde(default)]
+    back: Vec<String>,
+    #[serde(default)]
+    not: Vec<(String, String)>,
+}
+
+async fn device_undo_done(State(st): St, method: Method, uri: Uri, headers: HeaderMap, Path(id): Path<String>, body: Bytes) -> R<Json<Value>> {
+    let d = device_auth(&st, &method, &uri, &headers, &body)?;
+    let r: UndoDone = serde_json::from_slice(&body).map_err(|e| bad(&format!("bad request: {e}")))?;
+    {
+        let mut c = st.db();
+        let tx = c.transaction().map_err(internal)?;
+        let offers: Option<String> = tx.query_row("SELECT offers_json FROM undo_asks WHERE id=?1 AND device_id=?2", params![id, d.id], |r| r.get(0)).optional().map_err(internal)?;
+        let offers: Vec<String> = offers.and_then(|o| serde_json::from_str(&o).ok()).ok_or_else(|| ApiError(StatusCode::NOT_FOUND, "no such request".into()))?;
+        for o in &offers {
+            let why = r.not.iter().find(|n| n.0 == *o).map(|n| clean(&n.1, 160));
+            let state = if why.is_none() && r.back.contains(o) { "back" } else { "failed" };
+            tx.execute("UPDATE undo_files SET state=?1, why=?2, answered_at=?3 WHERE device_id=?4 AND offer=?5", params![state, why.unwrap_or_default(), now(), d.id, o]).map_err(internal)?;
+        }
+        tx.execute("DELETE FROM undo_asks WHERE id=?1", [&id]).map_err(internal)?;
+        tx.commit().map_err(internal)?;
+    }
+    st.bump();
+    Ok(Json(json!({ "ok": true })))
+}
+
+async fn undo_list(State(st): St, headers: HeaderMap) -> R<Json<Value>> {
+    let account = session_account(&st, &headers)?;
+    let c = st.db();
+    let t = now();
+    let mut q = c
+        .prepare(
+            "SELECT u.device_id, d.name, d.last_seen, u.offer, u.file, u.project, u.agent, u.ts, \
+             CASE WHEN u.state='asked' AND u.answered_at<?2 THEN 'offered' ELSE u.state END, u.why, u.news=1 AND u.added_at>?3 AND u.state='offered', u.listed \
+             FROM undo_files u JOIN devices d ON d.id=u.device_id WHERE u.account_id=?1 AND (u.state NOT IN ('back','failed') OR u.answered_at>?4) ORDER BY u.ts DESC, u.file LIMIT 300",
+        )
+        .map_err(internal)?;
+    let rows = q
+        .query_map(params![account, t - UNDO_ASK_SECS, t - UNDO_NEWS_SECS, t - 86400], |r| {
+            Ok(json!({
+                "device_id": r.get::<_, String>(0)?, "device": r.get::<_, String>(1)?, "last_seen": r.get::<_, Option<i64>>(2)?, "offer": r.get::<_, String>(3)?,
+                "file": r.get::<_, String>(4)?, "project": r.get::<_, String>(5)?, "agent": r.get::<_, String>(6)?, "ts": r.get::<_, i64>(7)?,
+                "state": r.get::<_, String>(8)?, "why": r.get::<_, String>(9)?, "news": r.get::<_, i64>(10)? != 0, "listed": r.get::<_, i64>(11)? != 0,
+            }))
+        })
+        .map_err(internal)?
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(internal)?;
+    let keys = approver_keys(&c, &account)?;
+    Ok(Json(json!({ "files": rows, "now": t, "rp_id": rp_id(&st), "credentials": keys.iter().map(|k| k.cred_id.clone()).collect::<Vec<_>>(), "can_approve": !keys.is_empty() })))
+}
+
+#[derive(Deserialize)]
+pub struct UndoAsk {
+    pub device_id: String,
+    pub offers: Vec<String>,
+    pub asked_at: i64,
+    pub assertion: Assertion,
+}
+
+async fn undo_ask(State(st): St, headers: HeaderMap, Json(r): Json<UndoAsk>) -> R<Json<Value>> {
+    let account = session_write(&st, &headers)?;
+    ask_undo(&st, &account, r)?;
+    Ok(Json(json!({ "ok": true })))
+}
+
+/// Hand the person's signed wish to the laptop, which checks the signature again and puts the files back.
+pub fn ask_undo(st: &AppState, account: &str, mut r: UndoAsk) -> R<()> {
+    r.offers.sort_unstable();
+    r.offers.dedup();
+    let t = now();
+    if r.offers.is_empty() || r.offers.len() > MAX_UNDO_FILES || !r.offers.iter().all(|o| valid_offer(o)) {
+        return Err(bad("choose the files to put back"));
+    }
+    if (r.asked_at - t).abs() > 600 {
+        return Err(bad("this request is too old; try again"));
+    }
+    {
+        let mut c = st.db();
+        verify_assertion(st, &c, account, &passkey::undo_challenge(&r.device_id, r.asked_at, &r.offers), &r.assertion)?;
+        let tx = c.transaction().map_err(internal)?;
+        for o in &r.offers {
+            let n = tx
+                .execute(
+                    "UPDATE undo_files SET state='asked', why='', answered_at=?1 WHERE device_id=?2 AND offer=?3 AND account_id=?4 AND (state IN ('offered','failed') OR state='asked' AND answered_at<?5)",
+                    params![t, r.device_id, o, account, t - UNDO_ASK_SECS],
+                )
+                .map_err(internal)?;
+            if n == 0 {
+                return Err(ApiError(StatusCode::CONFLICT, "one of these files is not on the list any more, or was asked for already".into()));
+            }
+        }
+        let id = format!("undo_{}", b64(&rand::random::<[u8; 12]>()));
+        tx.execute(
+            "INSERT INTO undo_asks (id, account_id, device_id, asked_at, offers_json, assertion_json) VALUES (?1,?2,?3,?4,?5,?6)",
+            params![id, account, r.device_id, r.asked_at, serde_json::to_string(&r.offers).map_err(internal)?, serde_json::to_string(&r.assertion).map_err(internal)?],
+        )
+        .map_err(internal)?;
+        tx.commit().map_err(internal)?;
     }
     st.bump();
     Ok(())
@@ -426,6 +619,9 @@ pub fn routes() -> Router<Arc<AppState>> {
         .route("/v1/device/events", get(device_events))
         .route("/v1/approvals", get(approvals_list))
         .route("/v1/approvals/{id}", post(approval_decide))
+        .route("/v1/device/undo", post(device_undo_list))
+        .route("/v1/device/undo/{id}/done", post(device_undo_done))
+        .route("/v1/undo", get(undo_list).post(undo_ask))
         .route("/v1/kill", get(kill_get).post(kill_post))
         .route("/v1/push/key", get(push_key))
         .route("/v1/push/subscribe", post(push_subscribe).delete(push_unsubscribe))

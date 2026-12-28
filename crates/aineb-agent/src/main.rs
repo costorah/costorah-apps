@@ -841,7 +841,7 @@ fn main() {
                 let some: Vec<&str> = ["lost", "changed"].iter().flat_map(|k| r[k].as_array().into_iter().flatten()).filter_map(|x| x.as_str()).take(3).collect();
                 println!("{:>5}  {}  {} deleted, {} changed in {}{}\n       {}: {}\n       {}", r["id"], when(r["ts"].as_u64().unwrap_or(0)), r["lost_count"], r["changed_count"], r["root"].as_str().unwrap_or(""), if r["undone"] == true { "  (undone)" } else { "" }, r["agent"].as_str().filter(|a| !a.is_empty()).unwrap_or("unknown"), r["call"].as_str().unwrap_or(""), some.join(", "));
             }
-            println!("\nPut the files of one back: aineb-agent undo N\nPut the project back as it was before number N: aineb-agent undo since N");
+            println!("\nPut the files of one back: aineb-agent undo N\nOnly one of its deleted files: aineb-agent undo N src/file.txt\nPut the project back as it was before number N: aineb-agent undo since N");
         }
         ["undo", n] | ["undo", "since", n] => {
             let id: u64 = n.parse().unwrap_or_else(|_| die("give the number from `aineb-agent undo`"));
@@ -849,6 +849,15 @@ fn main() {
             person_at_terminal(&format!("undo {}{id}", if since { "everything since " } else { "" })).unwrap_or_else(|e| die(&e));
             let v = call("POST", "/v1/undo", serde_json::json!({ "id": id, "since": since }).to_string().as_bytes()).unwrap_or_else(|e| die(&e));
             println!("{} file(s) are as they were.", v["back"].as_array().map(Vec::len).unwrap_or(0));
+            for x in v["not"].as_array().into_iter().flatten() {
+                println!("  not {}: {}", x[0].as_str().unwrap_or(""), x[1].as_str().unwrap_or(""));
+            }
+        }
+        ["undo", n, files @ ..] => {
+            let id: u64 = n.parse().unwrap_or_else(|_| die("give the number from `aineb-agent undo`, then the files"));
+            person_at_terminal(&format!("undo {id} for {} file(s)", files.len())).unwrap_or_else(|e| die(&e));
+            let v = call("POST", "/v1/undo", serde_json::json!({ "id": id, "files": files }).to_string().as_bytes()).unwrap_or_else(|e| die(&e));
+            println!("{} file(s) are back.", v["back"].as_array().map(Vec::len).unwrap_or(0));
             for x in v["not"].as_array().into_iter().flatten() {
                 println!("  not {}: {}", x[0].as_str().unwrap_or(""), x[1].as_str().unwrap_or(""));
             }

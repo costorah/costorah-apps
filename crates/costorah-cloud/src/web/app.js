@@ -129,7 +129,7 @@ function show(id) {
   for (const s of ["welcome", "device", "home"]) $(s).hidden = s !== id;
 }
 
-const VIEWS = ["overview", "approvals", "laptops", "rules", "account"];
+const VIEWS = ["overview", "approvals", "undo", "laptops", "rules", "account"];
 function currentView() {
   if (location.pathname === "/approve" && !location.hash) return "approvals";
   const m = /^#\/([a-z]+)/.exec(location.hash);
@@ -877,6 +877,133 @@ async function answer(p, decision) {
   loadApprovals();
 }
 
+// ---------- deleted files ----------
+
+let undo = null;                 // what the server lists
+const undoPicked = new Set();    // offers with a tick
+let undoShown = "";
+const undoKey = (f) => f.device_id + "/" + f.offer;
+const undoFree = (f) => f.listed && (f.state === "offered" || f.state === "failed");
+
+async function loadUndo() {
+  if (!me || $("home").hidden) return;
+  try { undo = await api("GET", "/v1/undo"); } catch (_) { return; }
+  undo.skew = undo.now - Math.floor(Date.now() / 1000);   // a phone's clock may be off
+  renderUndo();
+}
+
+// The same as an approval: a card for each laptop, project and agent, with a yes (passkey) and a no.
+let undoCardsShown = "";
+function undoKept() { try { return new Set(JSON.parse(localStorage.getItem("costorah-undo-kept")) || []); } catch (_) { return new Set(); } }
+function undoKeep(files) {
+  const k = [...undoKept(), ...files.map(undoKey)].slice(-500);
+  try { localStorage.setItem("costorah-undo-kept", JSON.stringify(k)); } catch (_) {}
+  renderUndo();
+}
+function renderUndoCards(files) {
+  const kept = undoKept(), groups = new Map();
+  for (const f of files) {
+    if (undo.now - f.ts > 86400 || f.state === "back" || kept.has(undoKey(f)) || !(undoFree(f) || f.state === "asked")) continue;
+    const k = JSON.stringify([f.device_id, f.project, f.agent]);
+    groups.set(k, (groups.get(k) || []).concat(f));
+  }
+  $("undo-cards").hidden = !groups.size;
+  const print = JSON.stringify([...groups.values()].map((g) => g.map((f) => [f.offer, f.state, f.why]).concat(ago(g[0].ts)))) + undo.can_approve;
+  if (print === undoCardsShown) return;
+  undoCardsShown = print;
+  $("undo-reqs").replaceChildren(...[...groups.values()].map((g) => {
+    const free = g.filter(undoFree), n = g.length, failed = g.find((f) => f.state === "failed" && f.why);
+    return el("li", {},
+      el("div", { class: "req-head" }, el("strong", { text: (g[0].agent || "An agent") + " deleted " + (n === 1 ? "a file" : n + " files") + " on " + g[0].device }), el("span", { class: "hint", text: ago(g[0].ts) })),
+      el("code", { text: g.slice(0, 8).map((f) => (f.project ? f.project + ": " : "") + f.file).join("\n") + (n > 8 ? "\nand " + (n - 8) + " more" : "") }),
+      failed ? el("p", { class: "hint", text: "Not put back: " + failed.why }) : null,
+      free.length ? el("div", { class: "row" },
+        el("button", { type: "button", class: "btn btn-go", text: "Put back with passkey", disabled: !undo.can_approve, onclick: (e) => { e.target.disabled = true; undoSign(free); } }),
+        el("button", { type: "button", class: "btn btn-plain", text: "Keep deleted", onclick: () => undoKeep(free) }))
+        : el("span", { class: "chip chip-orange", text: "Asked the laptop" }));
+  }));
+}
+
+function undoSeen() { try { return Number(localStorage.getItem("costorah-undo-seen")) || 0; } catch (_) { return 0; } }
+
+function renderUndo() {
+  if (!undo) return;
+  const files = undo.files, free = files.filter(undoFree), open = currentView() === "undo";
+  for (const k of Array.from(undoPicked)) if (!free.some((f) => undoKey(f) === k)) undoPicked.delete(k);
+  if (open && files.length) { try { localStorage.setItem("costorah-undo-seen", String(Math.max(undoSeen(), files[0].ts))); } catch (_) {} }
+  const fresh = free.filter((f) => f.ts > undoSeen()).length;
+  for (const b of $$("[data-undo-badge]")) { b.hidden = !fresh; b.textContent = String(fresh); }
+  renderUndoCards(files);
+  $("ov-undo").hidden = !free.length;
+  $("ov-undo-list").replaceChildren(...free.slice(0, 4).map((f) => el("li", {}, el("span", { class: "undo-name", text: f.file }), el("span", { class: "quiet", text: ago(f.ts) }))));
+
+  $("undo-count").textContent = !free.length ? "Nothing to put back" : free.length === 1 ? "1 file can be put back" : free.length + " files can be put back";
+  $("undo-sub").textContent = files.length ? "" : "When an agent deletes files on a laptop, they are listed here within seconds.";
+  $("undo-all").hidden = free.length < 2;
+  $("undo-all").textContent = undoPicked.size === free.length && free.length ? "Select none" : "Select all";
+  // the rows are only drawn again when something changed, so that a tick is not lost under the finger
+  const print = JSON.stringify(files.map((f) => [f.offer, f.state, f.why, f.listed, ago(f.ts)]));
+  if (print !== undoShown) {
+    undoShown = print;
+    const many = new Set(files.map((f) => f.device_id)).size > 1;
+    $("undo-files").replaceChildren(...files.map((f) => {
+      const id = "u-" + f.offer.slice(0, 16), can = undoFree(f);
+      const box = el("input", { type: "checkbox", id, disabled: !can, onchange: (e) => { if (e.target.checked) undoPicked.add(undoKey(f)); else undoPicked.delete(undoKey(f)); undoButton(); } });
+      box.checked = undoPicked.has(undoKey(f));
+      const off = f.last_seen && undo.now - f.last_seen > ONLINE_SECS;
+      const state = f.state === "asked" ? el("span", { class: "chip chip-orange", text: off ? "Waiting for the laptop to come online" : "Asked the laptop" })
+        : f.state === "back" ? el("span", { class: "chip chip-lime", text: "File is back" })
+        : f.state === "failed" ? el("span", { class: "chip chip-red", text: "Not put back" }) : null;
+      return el("li", {}, el("label", { for: id, class: can ? "" : "off" }, can ? box : null,
+        el("span", { class: "undo-text" }, el("span", { class: "undo-name", text: f.file }),
+          el("span", { class: "quiet", text: [f.project, f.agent, many ? f.device : "", ago(f.ts)].filter(Boolean).join(", ") }),
+          f.state === "failed" && f.why ? el("span", { class: "quiet", text: f.why }) : null), state));
+    }));
+  }
+  undoButton();
+}
+
+function undoButton() {
+  const n = undoPicked.size, free = undo ? undo.files.filter(undoFree).length : 0;
+  $("undo-bar").hidden = !free;
+  $("undo-go").disabled = !n || !undo.can_approve;
+  $("undo-go").textContent = undo && !undo.can_approve ? "Add a passkey that can approve first" : !n ? "Select files to put back" : "Put " + n + (n === 1 ? " file" : " files") + " back with passkey";
+  $("undo-all").textContent = n && n === free ? "Select none" : "Select all";
+}
+
+function undoAll() {
+  const free = undo.files.filter(undoFree), all = undoPicked.size === free.length;
+  undoPicked.clear();
+  if (!all) for (const f of free) undoPicked.add(undoKey(f));
+  for (const f of free) { const b = $("u-" + f.offer.slice(0, 16)); if (b) b.checked = undoPicked.has(undoKey(f)); }
+  undoButton();
+}
+
+function undoGo() {
+  $("undo-go").disabled = true;
+  return undoSign(undo.files.filter((f) => undoPicked.has(undoKey(f))));
+}
+
+async function undoSign(files) {
+  say("");
+  const by = new Map();
+  for (const f of files) by.set(f.device_id, (by.get(f.device_id) || []).concat(f.offer));
+  try {
+    // one passkey check for each laptop: the signature names that laptop and exactly these files
+    for (const [device, offers] of by) {
+      offers.sort();
+      const at = Math.floor(Date.now() / 1000) + undo.skew;
+      const ch = await sha256(["costorah-undo-v1", device, String(at), offers.join(",")]);
+      const assertion = await passkeySign(ch, undo.rp_id, undo.credentials);
+      await api("POST", "/v1/undo", { device_id: device, offers, asked_at: at, assertion });
+      for (const o of offers) undoPicked.delete(device + "/" + o);
+    }
+    say("Asked the laptop to put the files back.");
+  } catch (e) { say(e.message, true); }
+  undoShown = undoCardsShown = "";
+  loadUndo();
+}
+
 async function killOn() {
   if (!confirm("Stop every AI agent on all your laptops now? Turning them back on needs your passkey.")) return;
   try { await api("POST", "/v1/kill", { on: true }); say("Stopping agents on all your laptops."); } catch (e) { say(e.message, true); }
@@ -947,8 +1074,16 @@ document.addEventListener("DOMContentLoaded", () => {
   const billingParam = new URLSearchParams(location.search).get("billing");
   if (billingParam === "done") say("Thanks. Your plan changes as soon as Stripe confirms the payment.");
   if ("serviceWorker" in navigator) navigator.serviceWorker.register("/sw.js").catch(() => {});
-  setInterval(() => { if (document.visibilityState === "visible") loadApprovals(); }, 3000);
-  document.addEventListener("visibilitychange", loadApprovals);
+  let beat = 0;
+  setInterval(() => {
+    if (document.visibilityState !== "visible") return;
+    loadApprovals();
+    if (currentView() === "undo" || currentView() === "approvals" || beat++ % 5 === 0) loadUndo();
+  }, 3000);
+  document.addEventListener("visibilitychange", () => { loadApprovals(); loadUndo(); });
+  window.addEventListener("hashchange", loadUndo);
+  $("undo-all").addEventListener("click", undoAll);
+  $("undo-go").addEventListener("click", undoGo);
   const inv = new URLSearchParams(location.search).get("invite");
   if (inv) $("invite").value = inv;
   loadSignupMode();

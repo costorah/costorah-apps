@@ -10,6 +10,8 @@
 //!   device_codes   pending `aineb-agent login` requests (RFC 8628 device grant), 10 minutes
 //!   nonces         recently used request nonces of signed device requests (replay guard), 10 minutes
 //!   approvals      phone approval requests: tool, a short summary, the action's hash and the answer, 30 days
+//!   undo_files     names of deleted files that a laptop can put back (project folder, file, agent, time), 8 days
+//!   undo_asks      which of them the person asked for, with the passkey's signature, until the laptop answered (1 day)
 //!   kill_state     the remote kill switch, signed
 //!   push_subs      Web Push addresses of the person's phones
 //!   invites        beta invite codes, hashed, with uses left and an expiry (Phase 6)
@@ -17,7 +19,7 @@
 //!   stripe_events  ids of Stripe webhook events already handled, 30 days (accounts also hold the plan and the
 //!                  Stripe customer and subscription ids; card details never reach this server)
 //!
-//! No prompt, file, tool input or output, or audit record is ever stored here.
+//! No prompt, content of a file, tool input or output, or audit record is ever stored here.
 
 use rusqlite::Connection;
 
@@ -112,6 +114,30 @@ CREATE TABLE IF NOT EXISTS approvals (
   cred_id       TEXT
 );
 CREATE INDEX IF NOT EXISTS approvals_account ON approvals(account_id, created_at);
+CREATE TABLE IF NOT EXISTS undo_files (
+  device_id     TEXT NOT NULL REFERENCES devices(id) ON DELETE CASCADE,
+  offer         TEXT NOT NULL,
+  account_id    TEXT NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
+  file          TEXT NOT NULL,
+  project       TEXT NOT NULL,
+  agent         TEXT NOT NULL,
+  ts            INTEGER NOT NULL,
+  added_at      INTEGER NOT NULL,
+  news          INTEGER NOT NULL DEFAULT 0,
+  listed        INTEGER NOT NULL DEFAULT 1,
+  state         TEXT NOT NULL DEFAULT 'offered',
+  why           TEXT NOT NULL DEFAULT '',
+  answered_at   INTEGER NOT NULL DEFAULT 0,
+  PRIMARY KEY (device_id, offer)
+);
+CREATE TABLE IF NOT EXISTS undo_asks (
+  id            TEXT PRIMARY KEY,
+  account_id    TEXT NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
+  device_id     TEXT NOT NULL REFERENCES devices(id) ON DELETE CASCADE,
+  asked_at      INTEGER NOT NULL,
+  offers_json   TEXT NOT NULL,
+  assertion_json TEXT NOT NULL
+);
 CREATE TABLE IF NOT EXISTS kill_state (
   account_id    TEXT PRIMARY KEY REFERENCES accounts(id) ON DELETE CASCADE,
   seq           INTEGER NOT NULL,
@@ -171,6 +197,8 @@ pub fn sweep(c: &Connection, now: i64) {
     }
     let _ = c.execute("UPDATE approvals SET status='expired' WHERE status='pending' AND expires_at < ?1", [now]);
     let _ = c.execute("DELETE FROM approvals WHERE created_at < ?1", [now - APPROVAL_KEEP_SECS]);
+    let _ = c.execute("DELETE FROM undo_files WHERE added_at < ?1", [now - crate::phone::UNDO_KEEP_SECS]);
+    let _ = c.execute("DELETE FROM undo_asks WHERE asked_at < ?1", [now - crate::phone::UNDO_ASK_SECS]);
     let _ = c.execute("DELETE FROM email_sends WHERE sent_at < ?1", [now - 86400]);
     let _ = c.execute("DELETE FROM stripe_events WHERE received_at < ?1", [now - 30 * 86400]);
     let _ = c.execute("DELETE FROM invites WHERE expires_at < ?1", [now - 90 * 86400]);

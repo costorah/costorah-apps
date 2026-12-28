@@ -7,23 +7,34 @@ self.addEventListener("push", (e) => {
   e.waitUntil((async () => {
     let title = "Costorah: an agent needs your OK";
     let body = "Open Costorah to approve or deny.";
+    let tag = "costorah-approval", url = "/approve", stay = true;
     try {
       const r = await fetch("/v1/approvals", { credentials: "same-origin" });
       if (r.ok) {
         const p = (await r.json()).pending || [];
         if (p.length === 1) { title = "Costorah: " + p[0].device + " needs your OK"; body = p[0].tool + ". Open to approve or deny."; }
         else if (p.length > 1) { title = "Costorah: " + p.length + " requests need your OK"; }
-        else { title = "Costorah"; body = "Nothing is waiting any more."; }
+        else {
+          title = "Costorah"; body = "Nothing is waiting any more.";
+          const u = await fetch("/v1/undo", { credentials: "same-origin" });
+          const gone = u.ok ? ((await u.json()).files || []).filter((f) => f.news) : [];
+          if (gone.length) {
+            title = "Costorah: " + (gone.length === 1 ? "a file was" : gone.length + " files were") + " deleted on " + gone[0].device;
+            body = "You were not asked about it. Open to put " + (gone.length === 1 ? "it" : "them") + " back.";
+            tag = "costorah-undo"; url = "/#/undo"; stay = false;
+          }
+        }
       }
     } catch (_) {}
-    await self.registration.showNotification(title, { body, tag: "costorah-approval", renotify: true, requireInteraction: true, icon: "/icon-192.png", badge: "/badge-96.png" });
+    await self.registration.showNotification(title, { body, tag, data: { url }, renotify: true, requireInteraction: stay, icon: "/icon-192.png", badge: "/badge-96.png" });
   })());
 });
 self.addEventListener("notificationclick", (e) => {
   e.notification.close();
   e.waitUntil((async () => {
+    const url = (e.notification.data && e.notification.data.url) || "/approve";
     const all = await self.clients.matchAll({ type: "window" });
-    for (const c of all) { if ("focus" in c) { c.navigate("/approve"); return c.focus(); } }
-    return self.clients.openWindow("/approve");
+    for (const c of all) { if ("focus" in c) { c.navigate(url); return c.focus(); } }
+    return self.clients.openWindow(url);
   })());
 });
