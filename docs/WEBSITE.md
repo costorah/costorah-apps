@@ -34,8 +34,8 @@ the page. Only the logo and lime come from costorah.com. Keep to these:
 - Lime `#CFF26A` is for the logo, small marks and the closing band on Home. Main buttons are white.
 - Green, amber and red mean allowed, asked and blocked, and nothing else.
 - Instrument Sans for all text, Geist Mono for commands. No capital labels above headings.
-- Home opens with one drawing: three calls fall towards a laptop, and Costorah's layer lets one through, holds one and
-  stops one. It is an inline SVG in `index.html`, moved by CSS (the `.g-` classes and the 9 s keyframes). It has a Pause
+- Home opens with one drawing: four calls fall towards a laptop, and Costorah's layer lets two through, holds one
+  and stops one. It is an inline SVG in `index.html`, moved by CSS (the `.g-` classes and the 9 s keyframes). It has a Pause
   switch, and visitors who ask for reduced motion see the finished picture. Everywhere else, show the real product.
 
 The pictures in `site/img/` are screenshots of the real v0.1.4 dashboard (`aineb-agent dashboard`) and the web app's

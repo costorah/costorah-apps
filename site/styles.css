@@ -225,7 +225,7 @@ tbody tr:last-child > * { border-bottom: 0; padding-bottom: 0; }
 /* ---- home ---- */
 .hero { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.12fr); gap: 1rem clamp(1.5rem, 3vw, 3rem); align-items: center; padding: clamp(2rem, 3vw, 2.75rem) 0 0; }
 .hero h1 { max-width: 9em; }
-/* the drawing at the top: three calls fall towards the laptop, Costorah's layer lets one through, holds one, stops one */
+/* the drawing at the top: four calls fall towards the laptop, Costorah's layer lets two through, holds one, stops one */
 .scene { position: relative; }
 .scene svg { display: block; width: 100%; height: auto; overflow: visible; }
 .scene input { position: absolute; opacity: 0; pointer-events: none; }
@@ -340,6 +340,7 @@ footer { margin-top: var(--gap); border-top: 1px solid var(--line); }
   .g-call.ok { animation-name: pass; }
   .g-low { animation-name: land; }
   .g-land { animation-name: landed; }
+  .ok2, .ok2 .g-ans { animation-delay: 5.4s; }
   .g-call.ask { animation-name: fall-2; }
   .g-call.no { animation-name: fall-3; }
   .g-gate.ok, .ok .g-ans { animation-name: gate-1; }
@@ -355,7 +356,7 @@ footer { margin-top: var(--gap); border-top: 1px solid var(--line); }
   .term > div { animation: show .3s ease-out; }
 }
 @media (prefers-reduced-motion: reduce) { html { scroll-behavior: auto; } .scene label { display: none; } }
-/* 9 s: the first call passes, the second waits, the third is stopped, and the result stands for a while */
+/* 9 s: the first call passes, the second waits, the third is stopped, the fourth passes like the first (delayed), and each result stands for a while */
 @keyframes pass { 0% { transform: translateY(-200px); opacity: 0; } 3% { opacity: 1; } 13% { transform: translateY(0); opacity: 1; } 16%, 100% { transform: translateY(16px); opacity: 0; } }
 @keyframes land { 0%, 15% { transform: translateY(-215px); opacity: 0; } 17% { opacity: 1; } 27%, 95% { transform: none; opacity: 1; } 100% { opacity: 0; } }
 @keyframes landed { 0%, 26% { opacity: 0; } 29%, 95% { opacity: 1; } 100% { opacity: 0; } }
@@ -369,8 +370,9 @@ footer { margin-top: var(--gap); border-top: 1px solid var(--line); }
 
 /* smaller screens */
 @media (max-width: 1080px) {
-  .g-chip { transform-box: fill-box; transform-origin: center; transform: scale(1.4); }
-  .g-who { font-size: 22px; }
+  .g-chip { transform-box: fill-box; transform-origin: center; transform: translateY(-28px) scale(1.4); }
+  .g-chip.ok { transform: translateY(40px) scale(1.4); }
+  .g-who { font-size: 20px; }
   .bar { flex-wrap: wrap; gap: 0 1rem; }
   .menu { display: block; }
   .menu summary { display: flex; align-items: center; min-height: 44px; padding: 0 .75rem; border-radius: 9px; cursor: pointer; list-style: none; box-shadow: inset 0 0 0 1px #3a3f45; }
