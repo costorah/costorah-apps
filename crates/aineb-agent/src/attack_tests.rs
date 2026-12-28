@@ -405,6 +405,64 @@ fn undo_brings_back_files_deleted_one_by_one_with_work_that_was_not_committed() 
 }
 
 #[test]
+fn deleted_files_are_listed_and_come_back_one_by_one() {
+    let (d, w) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let s = svc(d.path());
+    let w = crate::state::plain_path(w.path().canonicalize().unwrap());
+    std::fs::create_dir_all(w.join(".git")).unwrap();
+    std::fs::create_dir_all(w.join("src")).unwrap();
+    for f in ["a", "b", "c", "d"] {
+        std::fs::write(w.join(format!("src/{f}.txt")), format!("text {f}\n")).unwrap();
+    }
+    let call = |c: &str, id: &str| json!({ "session_id": "u", "tool_use_id": id, "tool_name": "Bash", "tool_input": bash(c), "cwd": w, "tool_response": "ok" });
+    let run = |c: &str, id: &str, act: &dyn Fn()| {
+        let c = call(c, id);
+        let a = s.pre_tool_use("grok", &c);
+        if a == service::Answer::NoObjection {
+            act();
+            s.post_tool_use("grok", &c);
+        }
+        a
+    };
+    let gone = |f: &str| std::fs::remove_file(w.join(f)).unwrap();
+    let files = || s.gone_files().iter().map(|f| (f["file"].as_str().unwrap().to_string(), f["there"] == true, f["back"] == true)).collect::<Vec<_>>();
+    // moved, and made by the agent itself: nobody misses these
+    run("mv src/d.txt src/e.txt", "0", &|| std::fs::rename(w.join("src/d.txt"), w.join("src/e.txt")).unwrap());
+    run("echo hi > t.txt", "1", &|| std::fs::write(w.join("t.txt"), "hi\n").unwrap());
+    run("rm t.txt", "2", &|| gone("t.txt"));
+    assert_eq!(files(), vec![]);
+    run("rm src/a.txt", "3", &|| gone("src/a.txt"));
+    run("rm src/b.txt", "4", &|| gone("src/b.txt"));
+    assert_eq!(files(), vec![("src/b.txt".into(), false, false), ("src/a.txt".into(), false, false)]);
+    // the question about the third one names them and says where they are
+    let service::Answer::Ask(q) = run("rm src/c.txt", "5", &|| ()) else { panic!("asks") };
+    assert!(q.contains("this makes 3 (already deleted: src/a.txt, src/b.txt; Undo can bring them back)"), "{q}");
+    // one of them comes back, the other stays gone
+    let l = s.gone_files();
+    let a = l.iter().find(|f| f["file"] == "src/a.txt").unwrap();
+    let r = s.undo(&json!({ "files": [{ "id": a["id"], "file": "src/a.txt" }, { "id": a["id"], "file": "../../etc/passwd" }, { "id": 9999, "file": "src/b.txt" }] })).unwrap();
+    assert_eq!(r["back"], json!(["src/a.txt"]));
+    assert_eq!(r["not"].as_array().unwrap().len(), 2);
+    assert_eq!(std::fs::read_to_string(w.join("src/a.txt")).unwrap(), "text a\n");
+    assert!(!w.join("src/b.txt").exists());
+    assert!(files().contains(&("src/a.txt".into(), true, true)));
+    // a new file with the old name is never replaced from this list
+    std::fs::write(w.join("src/b.txt"), "a new text\n").unwrap();
+    let b = l.iter().find(|f| f["file"] == "src/b.txt").unwrap();
+    let r = s.undo(&json!({ "id": b["id"], "files": ["src/b.txt"] })).unwrap();
+    assert!(r["not"][0][1].as_str().unwrap().contains("there now"), "{r}");
+    assert_eq!(std::fs::read_to_string(w.join("src/b.txt")).unwrap(), "a new text\n");
+    // deleted once more: listed again, with its newest text
+    run("rm src/a.txt", "6", &|| gone("src/a.txt"));
+    if w.join("src/a.txt").exists() {
+        gone("src/a.txt"); // (it was asked about; the person said yes)
+        s.post_tool_use("grok", &call("rm src/a.txt", "6"));
+    }
+    assert!(files().contains(&("src/a.txt".into(), false, false)), "{:?}", files());
+    assert!(!service::box_route_allowed("GET", "/v1/undo/files"), "not from inside aineb-run");
+}
+
+#[test]
 fn ways_that_got_through_in_a_test_with_real_agents() {
     let p = crate::policy::Protected { state_dir: "/home/dev/.local/share/costorah".into() };
     let win = |c: &str| crate::policy::assess_shell(c, &p, "/w", true, 0).verdict;

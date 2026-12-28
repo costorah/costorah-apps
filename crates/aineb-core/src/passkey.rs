@@ -65,6 +65,15 @@ pub fn kill_off_challenge(account: &str, seq: i64) -> [u8; 32] {
     h(&["costorah-kill-off-v1", account, &seq.to_string()])
 }
 
+/// The challenge for putting deleted files back on one device. An offer's id is a hash that the laptop made of the deletion and
+/// the file's name, so the signature names exact files and not the text that the page showed.
+pub fn undo_challenge(device: &str, asked_at: i64, offers: &[String]) -> [u8; 32] {
+    let mut l: Vec<&str> = offers.iter().map(String::as_str).collect();
+    l.sort_unstable();
+    l.dedup();
+    h(&["costorah-undo-v1", device, &asked_at.to_string(), &l.join(",")])
+}
+
 const FLAG_UP: u8 = 0x01;
 const FLAG_UV: u8 = 0x04;
 

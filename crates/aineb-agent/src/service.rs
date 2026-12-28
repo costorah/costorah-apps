@@ -149,6 +149,10 @@ pub struct Service {
     bit_by_bit: Mutex<HashMap<[u8; 32], (u64, usize)>>,
     /// files each conversation emptied with its edit tool, in the last minutes
     cleared: Mutex<HashMap<[u8; 32], (u64, std::collections::BTreeSet<String>)>>,
+    /// the phone's list of deleted files: out of date; files went away unasked; what was sent last, and not before when again
+    undo_dirty: AtomicBool,
+    undo_news: AtomicBool,
+    undo_sent: Mutex<(Option<String>, u64)>,
     /// files each conversation deleted by their names, in the last minutes
     deleted: Mutex<HashMap<[u8; 32], (u64, std::collections::BTreeSet<String>)>>,
     /// the scripts behind the person's allow rules, as they were
@@ -322,6 +326,9 @@ impl Service {
             bit_by_bit: Mutex::new(HashMap::new()),
             cleared: Mutex::new(HashMap::new()),
             deleted: Mutex::new(HashMap::new()),
+            undo_dirty: AtomicBool::new(true),
+            undo_news: AtomicBool::new(false),
+            undo_sent: Mutex::new((None, 0)),
             fetched: Mutex::new(vec![]),
             pages: Mutex::new(Default::default()),
             asked: Mutex::new(Default::default()),
@@ -603,7 +610,7 @@ impl Service {
 
     /// The third file and those after it, when they go by single calls. `rm a b c` in one call is seen in one piece, and undo
     /// brings it back; what is spread over calls never looks like much.
-    fn deleted_so_far(&self, sess: &[u8; 32], tool: &str, input: &Value, cwd: &str) -> Option<usize> {
+    fn deleted_so_far(&self, sess: &[u8; 32], tool: &str, input: &Value, cwd: &str) -> Option<(usize, String)> {
         if !matches!(tool, "Bash" | "PowerShell") {
             return None;
         }
@@ -622,8 +629,10 @@ impl Service {
             *x = (now(), Default::default());
         }
         let before = x.1.len();
+        let gone: Vec<String> = x.1.iter().filter(|f| !files.contains(f) && !std::path::Path::new(f).exists()).map(|f| std::path::Path::new(f).strip_prefix(&root).map(|r| r.to_string_lossy().replace('\\', "/")).unwrap_or(f.clone())).collect();
         x.1.extend(files);
-        (before > 0 && x.1.len() > 2).then_some(x.1.len())
+        let named = format!("{}{}", gone.iter().take(3).cloned().collect::<Vec<_>>().join(", "), if gone.len() > 3 { format!(" and {} more", gone.len() - 3) } else { String::new() });
+        (before > 0 && x.1.len() > 2).then_some((x.1.len(), named))
     }
 
     /// What a call did to the project's files goes to the log. Files nobody was asked about that are gone, emptied or
@@ -639,6 +648,9 @@ impl Service {
             self.deleted.lock().unwrap_or_else(std::sync::PoisonError::into_inner).remove(&sess);
         }
         let root = crate::copies::root_of(cwd).unwrap_or_default();
+        if !e.lost.is_empty() {
+            self.offer_undo(false);
+        }
         // folders of its own that it was let to delete: what else is gone is still a surprise
         let own = self.own.lock().unwrap_or_else(std::sync::PoisonError::into_inner).remove(&call_key(&sess, input)).unwrap_or_default();
         let mut e = e.clone();
@@ -701,6 +713,7 @@ impl Service {
         if expected {
             return None;
         }
+        self.offer_undo(!e.lost.is_empty());
         self.surprised.lock().unwrap_or_else(std::sync::PoisonError::into_inner).insert(sess, format!("comes right after a command that did more than it seemed: {what}"));
         Some(format!("Costorah security note: after this command {what}. If the user did not want that, stop, tell the user, and let the user run it. Do not try to repair it yourself."))
     }
@@ -719,10 +732,41 @@ impl Service {
         })).collect::<Vec<_>>() })
     }
 
+    /// The deleted files by themselves, newest first.
+    pub fn gone_files(&self) -> Vec<Value> {
+        self.copies.gone().into_iter().take(300).map(|g| json!({ "id": g.id, "ts": g.ts, "root": g.root, "file": g.file, "agent": g.agent, "call": g.call, "copy": g.copy, "back": g.back, "there": g.there })).collect()
+    }
+
+    /// Single files: `{"files": [{"id": 12, "file": "src/a.txt"}]}`, or the names of one number: `{"id": 12, "files": ["src/a.txt"]}`.
+    fn undo_files(&self, v: &Value) -> Result<Value, String> {
+        let picks: Vec<(u64, String)> = v["files"].as_array().into_iter().flatten().take(500).filter_map(|f| match f {
+            Value::String(n) => Some((v["id"].as_u64()?, n.clone())),
+            f => Some((f["id"].as_u64()?, f["file"].as_str()?.to_string())),
+        }).collect();
+        if picks.is_empty() {
+            return Err("which files? give their number and name".into());
+        }
+        Ok(self.put_files_back(&picks, "you"))
+    }
+
+    fn put_files_back(&self, picks: &[(u64, String)], how: &str) -> Value {
+        let done = self.copies.undo_files(picks);
+        let back: Vec<&String> = done.iter().filter(|d| d.2.is_ok()).map(|d| &d.1).collect();
+        let not: Vec<(&String, &String)> = done.iter().filter_map(|d| d.2.as_ref().err().map(|e| (&d.1, e))).collect();
+        let some = back.iter().take(5).map(|s| s.as_str()).collect::<Vec<_>>().join(", ");
+        self.audit_plain("person", "files", "undone", &format!("{how} put {} file(s) back{}{}, {} not", back.len(), if back.is_empty() { "" } else { ": " }, some, not.len()));
+        self.offer_undo(false);
+        json!({ "back": back, "not": not })
+    }
+
     pub fn undo(&self, v: &Value) -> Result<Value, String> {
+        if v["files"].is_array() {
+            return self.undo_files(v);
+        }
         let id = v["id"].as_u64().ok_or("which one? give its number")?;
         let since = v["since"] == true;
         let (back, not) = if since { self.copies.undo_since(id) } else { self.copies.undo(id) }?;
+        self.offer_undo(false);
         self.audit_plain("person", "files", "undone", &format!("undo {}{id}: {} file(s) are as they were, {} not", if since { "everything since " } else { "" }, back.len(), not.len()));
         Ok(json!({ "back": back, "not": not }))
     }
@@ -997,8 +1041,8 @@ impl Service {
         }
         // files deleted by one call after the other, the ones this conversation made and what tools make again left out
         if a.verdict == Verdict::Allow {
-            if let Some(n) = self.deleted_so_far(&sess, tool, &tool_input, cwd) {
-                a.raise(Verdict::Ask, format!("deletes files of this project one after the other: this makes {n}"));
+            if let Some((n, gone)) = self.deleted_so_far(&sess, tool, &tool_input, cwd) {
+                a.raise(Verdict::Ask, format!("deletes files of this project one after the other: this makes {n}{}", if gone.is_empty() { String::new() } else { format!(" (already deleted: {gone}; Undo can bring them back)") }));
             }
         }
         if may_change_files(input).is_some() && (!a_file_tool(tool) || clears) {
@@ -1621,7 +1665,89 @@ impl Service {
         if ev.policy_changed {
             self.cloud_tick();
         }
+        for u in ev.undo {
+            self.undo_from_phone(&keys, &u)?;
+        }
         Ok(())
+    }
+
+    /// The deleted files the phone may put back: those of the person that are still gone and have a copy. Only names leave this
+    /// computer: the project's folder, the file below it and the agent.
+    fn undo_offers(&self) -> Vec<(String, u64, String, Value)> {
+        const MOST: usize = 60;
+        let Some(e) = crate::cloud::load(&self.dir) else { return vec![] };
+        let short = |s: &str, n: usize| redact_summary(s).chars().map(|c| if c.is_control() { ' ' } else { c }).take(n).collect::<String>();
+        let name = |p: &str| std::path::Path::new(p).file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+        self.copies.gone().into_iter().filter(|g| g.copy && !g.back && !g.there).take(MOST).map(|g| {
+            let outside = std::path::Path::new(&g.file).is_absolute();
+            let offer = crate::cloud::undo_offer(&e.device_id, g.id, g.ts, &g.root, &g.file);
+            let v = json!({ "offer": offer, "file": short(&if outside { name(&g.file) } else { g.file.clone() }, 200), "project": if outside { "outside a project".to_string() } else { short(&name(&g.root), 80) }, "agent": short(&g.agent, 40), "ts": g.ts });
+            (offer, g.id, g.file, v)
+        }).collect()
+    }
+
+    /// Something was deleted or put back: the phone's list is out of date. `news`: files went away that nobody was asked about.
+    fn offer_undo(&self, news: bool) {
+        if news {
+            self.undo_news.store(true, SeqCst);
+        }
+        self.undo_dirty.store(true, SeqCst);
+    }
+
+    /// Send the phone's list when it changed. Called every few seconds; does nothing most of the time.
+    pub fn send_undo_offers(&self, look: bool) {
+        if !self.undo_dirty.swap(false, SeqCst) && !look || !self.cfg.phone_undo || self.phone_ready().is_err() {
+            return;
+        }
+        let mut sent = self.undo_sent.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        if sent.1 > now() {
+            return;
+        }
+        let files: Vec<Value> = self.undo_offers().into_iter().map(|o| o.3).collect();
+        let print = serde_json::to_string(&files).unwrap_or_default();
+        if sent.0.as_deref() == Some(print.as_str()) {
+            return;
+        }
+        let news = self.undo_news.swap(false, SeqCst);
+        match Keys::load_or_create(&self.dir).and_then(|k| crate::cloud::offer_undo(&self.dir, &k, &files, news)) {
+            Ok(true) => sent.0 = Some(print),
+            // a cloud of an older version: look again later
+            Ok(false) => sent.1 = now() + 6 * 3600,
+            Err(_) => {
+                sent.1 = now() + 30;
+                self.undo_dirty.store(true, SeqCst);
+                self.undo_news.fetch_or(news, SeqCst);
+            }
+        }
+    }
+
+    /// The person asked on the phone for deleted files. The passkey's signature is checked here, over the exact files.
+    fn undo_from_phone(&self, keys: &Keys, u: &crate::cloud::UndoAsk) -> Result<(), String> {
+        let refuse = |why: &str| {
+            self.audit_plain("cloud", "files", "error", &format!("a request from your phone to put files back was not followed: {why}"));
+            crate::cloud::undo_done(&self.dir, keys, &u.id, &[], &u.offers.iter().map(|o| (o.clone(), why.to_string())).collect::<Vec<_>>())
+        };
+        if !self.cfg.phone_undo {
+            return refuse("turned off on this laptop (phone_undo in config.json)");
+        }
+        if let Err(why) = crate::cloud::check_undo(&self.dir, u, now() as i64) {
+            return refuse(&why);
+        }
+        let known = self.undo_offers();
+        let picks: Vec<&(String, u64, String, Value)> = known.iter().filter(|k| u.offers.contains(&k.0)).collect();
+        let done = self.put_files_back(&picks.iter().map(|p| (p.1, p.2.clone())).collect::<Vec<_>>(), "you, on your phone (passkey checked),");
+        let why = |file: &str| done["not"].as_array().into_iter().flatten().find(|n| n[0] == file).and_then(|n| n[1].as_str().map(|w| redact_summary(w).chars().take(160).collect::<String>()));
+        let (mut back, mut not) = (vec![], vec![]);
+        for o in &u.offers {
+            match picks.iter().find(|p| p.0 == *o) {
+                None => not.push((o.clone(), "it is there again, or its copy is gone".to_string())),
+                Some(p) => match why(&p.2) {
+                    Some(w) => not.push((o.clone(), w)),
+                    None => back.push(o.clone()),
+                },
+            }
+        }
+        crate::cloud::undo_done(&self.dir, keys, &u.id, &back, &not)
     }
 
     /// Phase 4: apply a remote kill switch signal (already checked against the cloud key and, to turn it off, a
@@ -1799,6 +1925,7 @@ impl Service {
             },
             ("GET", "/v1/status") => (200, self.status()),
             ("GET", "/v1/undo") => (200, self.undo_list()),
+            ("GET", "/v1/undo/files") => (200, json!({ "on": self.copies.on(), "files": self.gone_files() })),
             ("POST", "/v1/undo") => match body() {
                 Ok(v) => match self.undo(&v) {
                     Ok(r) => (200, r),
@@ -2021,6 +2148,14 @@ pub fn spawn_guard(svc: Arc<Service>) {
 pub fn spawn_cloud(svc: Arc<Service>) {
     let every = Duration::from_secs(svc.cfg.cloud_sync_secs.max(10));
     let s2 = svc.clone();
+    let s3 = svc.clone();
+    // the phone's list of deleted files: soon after a change, and now and then for files that came back another way
+    std::thread::spawn(move || {
+        for n in 0u64.. {
+            s3.send_undo_offers(n % 30 == 0);
+            std::thread::sleep(Duration::from_secs(2));
+        }
+    });
     std::thread::spawn(move || loop {
         svc.cloud_tick();
         std::thread::sleep(every);

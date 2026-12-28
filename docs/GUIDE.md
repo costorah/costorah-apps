@@ -261,10 +261,21 @@ files. So Costorah looks at your project before and after each command of an age
 ```bash
 aineb-agent undo          # what commands deleted or changed in the last week
 aineb-agent undo 12       # put the files of number 12 back (asks you to type a number; an agent cannot do it)
+aineb-agent undo 12 src/a.txt  # only this one of its deleted files
 aineb-agent undo since 12 # put the project back as it was before number 12: that command and all after it
 ```
 
-The dashboard has the same on its **Undo** page.
+**On the dashboard.** When an agent deleted files, the Overview shows them under "Deleted files", right below the questions: **Put back**
+for one file, **Put all back**, or **Keep them deleted**. The **Undo** page lists every deleted file of the last week, with a search, and
+below that the same command by command. A number in the menu tells that there are new ones.
+
+**On your phone.** With an account and phone approvals, the Approvals page shows a card for deleted files, like a question: **Put back
+with passkey** or **Keep deleted**. On the Undo page you can pick single files. If files went away that nobody was asked about, your phone
+gets a notification. Your laptop checks the passkey's signature itself, over exactly these files, and puts them back from its own copies; if
+it is asleep, it does so when it is back, for up to a day. Your account gets the names for this (project folder, file, agent and time, 60 files at
+most), never what is in the files. `"phone_undo": false` in `config.json` switches it off.
+
+From both lists a file comes back only where none stands now: a new file with the same name is never replaced.
 
 - When a command removes, empties or encrypts files and nobody was asked about it, the log says so, the agent is told, and the next
   command of that conversation needs your OK.

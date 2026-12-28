@@ -377,6 +377,8 @@ pub struct Config {
     /// may the phone also approve payments and steps that cannot be undone? The page on your phone comes from the
     /// server, so with `false` those are answered on this computer only
     pub phone_risky_calls: bool,
+    /// may the phone list the names of deleted files and put them back? The names go to your account for that
+    pub phone_undo: bool,
     /// how long a call that needs your OK waits for your phone and the local dashboard, whichever answers first,
     /// before the agent's own prompt asks (seconds, 5 to 120; the hook is given this plus a margin)
     pub phone_wait_secs: u64,
@@ -395,7 +397,7 @@ pub struct Config {
 
 impl Default for Config {
     fn default() -> Self {
-        Config { listen: DEFAULT_LISTEN.into(), fail_mode: FailMode::Ask, auto_allow: false, mcp_untrusted: true, hide_keys: true, history: Default::default(), mcp_ask: "auto".into(), cloud_sync_secs: 60, phone_approvals: true, phone_risky_calls: true, phone_wait_secs: 60, dashboard_wait_secs: 60, update_check: true, auto_update: false, update_url: crate::update::DEFAULT_URL.into(), undo_mb: 500 }
+        Config { listen: DEFAULT_LISTEN.into(), fail_mode: FailMode::Ask, auto_allow: false, mcp_untrusted: true, hide_keys: true, history: Default::default(), mcp_ask: "auto".into(), cloud_sync_secs: 60, phone_approvals: true, phone_risky_calls: true, phone_undo: true, phone_wait_secs: 60, dashboard_wait_secs: 60, update_check: true, auto_update: false, update_url: crate::update::DEFAULT_URL.into(), undo_mb: 500 }
     }
 }
 
