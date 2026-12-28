@@ -218,7 +218,7 @@ th:last-child, td:last-child { padding-right: 0; }
 .versions + .versions, .table-wrap + .table-wrap { margin-top: 2.5rem; }
 
 /* one mark for each attack or weakness */
-.marks { width: 100%; max-width: 44rem; height: auto; display: block; margin-block: 1.25rem; }
+.marks { overflow: visible; width: 100%; max-width: 44rem; height: auto; display: block; margin-block: 1.25rem; }
 .marks .a { fill: var(--runs); }
 .marks .b { fill: none; stroke: currentColor; stroke-width: 2; }
 .marks .c { fill: var(--asks); }
