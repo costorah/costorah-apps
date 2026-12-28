@@ -5,26 +5,25 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Docs · Costorah Personal</title>
   <meta name="description" content="Costorah Personal docs: quick start, guides, every command, the answers you'll see, the words we use, what's been tested, and common questions.">
-  <meta name="theme-color" content="#ECEBE7" media="(prefers-color-scheme: light)">
-  <meta name="theme-color" content="#0F0F0E" media="(prefers-color-scheme: dark)">
-  <meta name="color-scheme" content="light dark">
+  <meta name="theme-color" content="#121315">
+  <meta name="color-scheme" content="dark">
   <meta property="og:type" content="website">
   <meta property="og:title" content="Docs · Costorah Personal">
   <meta property="og:description" content="Costorah Personal docs: quick start, guides, every command, the answers you'll see, the words we use, what's been tested, and common questions.">
   <link rel="icon" href="/logo.svg" type="image/svg+xml">
-  <link rel="preload" href="/fonts/plus-jakarta-sans-latin-wght-normal.woff2" as="font" type="font/woff2" crossorigin>
-  <link rel="stylesheet" href="/styles.css">
+  <link rel="preload" href="/fonts/instrument-sans-latin-wght-normal.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="stylesheet" href="/styles.css?v=dd30016743">
 </head>
 <body>
 <a class="skip" href="#main">Skip to content</a>
 
-<header class="wrap">
-  <div class="bar">
+<header class="top">
+  <div class="wrap bar">
     <a class="brand" href="/" aria-label="Costorah Personal home">
       <img src="/logo.svg" alt="" width="34" height="34">
       <span>Costorah <span class="brand-sub">Personal</span></span>
     </a>
-    <nav aria-label="Main">
+    <nav id="menu" aria-label="Main">
       <a href="/how-it-works">How it works</a>
       <a href="/technology">Technology</a>
       <a href="/follow-a-session">Follow a session</a>
@@ -33,15 +32,15 @@
       <a href="/docs" aria-current="page">Docs</a>
     </nav>
     <div class="bar-actions">
-      <a class="btn btn-soft" href="/login">Log in</a>
+      <a class="btn btn-soft login" href="/login">Log in</a>
       <a class="btn btn-dark" href="https://app.costorah.com/">Join the beta</a>
+      <details class="menu"><summary>Menu</summary></details>
     </div>
   </div>
 </header>
 
 <main id="main">
   <section class="wrap page-hero">
-    <p class="pill"><span class="dot" aria-hidden="true"></span>Docs</p>
     <h1>Everything you need to use Costorah Personal.</h1>
     <p class="lead">Start with the install, look up a command, or read what each answer means.</p>
   </section>
@@ -133,7 +132,7 @@
     <div class="card"><h3>Everyday commands</h3><dl class="defs"><dt>Quiet</dt><dd>89</dd><dt>Ask</dt><dd>27</dd><dt>Blocked</dt><dd>16</dd></dl><p class="small muted"><code>corpus_tests.rs</code></p></div>
     <div class="card"><h3>Attacks on the laptop</h3><ul class="list"><li>Planted and encoded instructions</li><li>Secret exfiltration</li><li>Switching off the guardrails</li><li>Hidden destructive commands</li><li>A log that verifies</li></ul><p class="small muted"><code>attack_tests.rs</code>, <code>bas_tests.rs</code></p></div>
     <div class="card"><h3>Attacks on the cloud</h3><ul class="list"><li>Stolen sessions adding a passkey</li><li>Guessing e-mail codes</li><li>Replayed and tampered requests</li><li>Cross-account access</li><li>Invite abuse</li></ul><p class="small muted"><code>costorah-cloud/tests/bas.rs</code></p></div>
-    <div class="card"><h3>Not tested yet</h3><ul class="list"><li>Real Macs (automatic tests only)</li><li>The agents' desktop apps, and Gemini CLI with a real Gemini model</li><li>Real phones: a virtual passkey was used in the audit</li><li>Heavy load</li><li>An outside penetration test</li></ul></div>
+    <div class="card"><h3>Not tested yet</h3><ul class="list"><li>Real Macs (automatic tests only)</li><li>The desktop apps of Codex, OpenCode and Claude, and Gemini CLI with a real Gemini model</li><li>Real phones: a virtual passkey was used in the audit</li><li>Heavy load</li><li>An outside penetration test</li></ul></div>
   </section>
 
   <section class="wrap block-title"><h2 class="section-title">Questions</h2></section>
@@ -151,8 +150,8 @@
   </section>
 </main>
 
-<footer class="wrap">
-  <div class="card foot">
+<footer>
+  <div class="wrap foot">
     <div class="foot-brand">
       <a class="brand" href="/"><img src="/logo.svg" alt="" width="30" height="30"><span>Costorah <span class="brand-sub">Personal</span></span></a>
       <p class="muted small">A local guard for the AI agents on your own laptop. Early release for Linux and macOS, with Windows in preview.</p>

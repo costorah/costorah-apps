@@ -5,26 +5,25 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Technology · Costorah Personal</title>
   <meta name="description" content="The technology behind Costorah Personal in plain words: local checks, rules, session marking, secret scanning, MCP pinning, phone approvals with passkeys, a signed log, and the tests behind each.">
-  <meta name="theme-color" content="#ECEBE7" media="(prefers-color-scheme: light)">
-  <meta name="theme-color" content="#0F0F0E" media="(prefers-color-scheme: dark)">
-  <meta name="color-scheme" content="light dark">
+  <meta name="theme-color" content="#121315">
+  <meta name="color-scheme" content="dark">
   <meta property="og:type" content="website">
   <meta property="og:title" content="Technology · Costorah Personal">
   <meta property="og:description" content="The technology behind Costorah Personal in plain words: local checks, rules, session marking, secret scanning, MCP pinning, phone approvals with passkeys, a signed log, and the tests behind each.">
   <link rel="icon" href="/logo.svg" type="image/svg+xml">
-  <link rel="preload" href="/fonts/plus-jakarta-sans-latin-wght-normal.woff2" as="font" type="font/woff2" crossorigin>
-  <link rel="stylesheet" href="/styles.css">
+  <link rel="preload" href="/fonts/instrument-sans-latin-wght-normal.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="stylesheet" href="/styles.css?v=dd30016743">
 </head>
 <body>
 <a class="skip" href="#main">Skip to content</a>
 
-<header class="wrap">
-  <div class="bar">
+<header class="top">
+  <div class="wrap bar">
     <a class="brand" href="/" aria-label="Costorah Personal home">
       <img src="/logo.svg" alt="" width="34" height="34">
       <span>Costorah <span class="brand-sub">Personal</span></span>
     </a>
-    <nav aria-label="Main">
+    <nav id="menu" aria-label="Main">
       <a href="/how-it-works">How it works</a>
       <a href="/technology" aria-current="page">Technology</a>
       <a href="/follow-a-session">Follow a session</a>
@@ -33,15 +32,15 @@
       <a href="/docs">Docs</a>
     </nav>
     <div class="bar-actions">
-      <a class="btn btn-soft" href="/login">Log in</a>
+      <a class="btn btn-soft login" href="/login">Log in</a>
       <a class="btn btn-dark" href="https://app.costorah.com/">Join the beta</a>
+      <details class="menu"><summary>Menu</summary></details>
     </div>
   </div>
 </header>
 
 <main id="main">
   <section class="wrap page-hero">
-    <p class="pill"><span class="dot" aria-hidden="true"></span>Technology</p>
     <h1>The technology, in plain words.</h1>
     <p class="lead">What each part does, what it's built on, and the test that checks it. Every test named here is in the public repository.</p>
   </section>
@@ -120,7 +119,7 @@
       </div>
       <div class="card">
         <h3>Secrets stay on the machine</h3>
-        <p class="muted">Known API key formats, <code>.env</code> files, SSH keys and cloud credentials are stopped when a command tries to send them to the web.</p>
+        <p class="muted">Known API key formats, SSH keys and cloud credentials are stopped when a command tries to send them to the web. A <code>.env</code> file needs your OK first.</p>
         <h4>Under the hood</h4>
         <ul class="list">
           <li>Outbound scan of web requests, uploads, name lookups, raw connections and mail</li>
@@ -254,8 +253,8 @@
   </section>
 </main>
 
-<footer class="wrap">
-  <div class="card foot">
+<footer>
+  <div class="wrap foot">
     <div class="foot-brand">
       <a class="brand" href="/"><img src="/logo.svg" alt="" width="30" height="30"><span>Costorah <span class="brand-sub">Personal</span></span></a>
       <p class="muted small">A local guard for the AI agents on your own laptop. Early release for Linux and macOS, with Windows in preview.</p>

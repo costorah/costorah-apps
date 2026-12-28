@@ -5,26 +5,25 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Security · Costorah Personal</title>
   <meta name="description" content="What we tested in Costorah Personal: hard-coded secrets, known vulnerabilities, data leaks, agent attacks, the hard lock, approvals, the server and failures. What is fixed in v0.1.1 to v0.1.5, and what code cannot close.">
-  <meta name="theme-color" content="#ECEBE7" media="(prefers-color-scheme: light)">
-  <meta name="theme-color" content="#0F0F0E" media="(prefers-color-scheme: dark)">
-  <meta name="color-scheme" content="light dark">
+  <meta name="theme-color" content="#121315">
+  <meta name="color-scheme" content="dark">
   <meta property="og:type" content="website">
   <meta property="og:title" content="Security · Costorah Personal">
   <meta property="og:description" content="What we tested in Costorah Personal: hard-coded secrets, known vulnerabilities, data leaks, agent attacks, the hard lock, approvals, the server and failures. What is fixed in v0.1.1 to v0.1.5, and what code cannot close.">
   <link rel="icon" href="/logo.svg" type="image/svg+xml">
-  <link rel="preload" href="/fonts/plus-jakarta-sans-latin-wght-normal.woff2" as="font" type="font/woff2" crossorigin>
-  <link rel="stylesheet" href="/styles.css">
+  <link rel="preload" href="/fonts/instrument-sans-latin-wght-normal.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="stylesheet" href="/styles.css?v=dd30016743">
 </head>
 <body>
 <a class="skip" href="#main">Skip to content</a>
 
-<header class="wrap">
-  <div class="bar">
+<header class="top">
+  <div class="wrap bar">
     <a class="brand" href="/" aria-label="Costorah Personal home">
       <img src="/logo.svg" alt="" width="34" height="34">
       <span>Costorah <span class="brand-sub">Personal</span></span>
     </a>
-    <nav aria-label="Main">
+    <nav id="menu" aria-label="Main">
       <a href="/how-it-works">How it works</a>
       <a href="/technology">Technology</a>
       <a href="/follow-a-session">Follow a session</a>
@@ -33,15 +32,16 @@
       <a href="/docs">Docs</a>
     </nav>
     <div class="bar-actions">
-      <a class="btn btn-soft" href="/login">Log in</a>
+      <a class="btn btn-soft login" href="/login">Log in</a>
       <a class="btn btn-dark" href="https://app.costorah.com/">Join the beta</a>
+      <details class="menu"><summary>Menu</summary></details>
     </div>
   </div>
 </header>
 
 <main id="main">
   <section class="wrap page-hero">
-    <p class="pill"><span class="dot" aria-hidden="true"></span>Security · v0.1.5 · 28 December 2026</p>
+    <p class="pill">Version v0.1.5, 29 December 2026</p>
     <h1>We attacked it ourselves. Then we fixed what we found.</h1>
     <p class="lead">Before inviting more people, we audited Costorah Personal in eight stages. This page says what we tested, what we fixed and what code cannot close. It was our own audit; nobody outside the project has reviewed it yet.</p>
   </section>
@@ -326,8 +326,8 @@
   </section>
 </main>
 
-<footer class="wrap">
-  <div class="card foot">
+<footer>
+  <div class="wrap foot">
     <div class="foot-brand">
       <a class="brand" href="/"><img src="/logo.svg" alt="" width="30" height="30"><span>Costorah <span class="brand-sub">Personal</span></span></a>
       <p class="muted small">A local guard for the AI agents on your own laptop. Early release for Linux and macOS, with Windows in preview.</p>

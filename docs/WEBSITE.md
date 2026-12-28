@@ -15,24 +15,46 @@ cloud server that testers sign in to (`app.costorah.com`, which runs `costorah-c
 | `site/docs.html` | Docs (`/docs`): guides on GitHub, commands, answers, words, tests, questions |
 | `site/login.html` | Log in (`/login`): sends visitors on to `app.costorah.com` |
 | `site/404.html` | Served by Pages for any unknown address |
-| `site/styles.css` | Styles for every page, light and dark (follows the visitor's system setting) |
+| `site/styles.css` | Styles for every page (one dark look) |
 | `site/_headers` | Security and cache headers that Cloudflare Pages adds to every response (CSP allows only the site's own files) |
 | `site/_redirects` | Short install addresses: `/install.sh` and `/install.ps1` redirect (302) to the latest GitHub release's installers |
 | `site/logo.svg` | Logo and favicon |
-| `site/fonts/` | Plus Jakarta Sans, self-hosted (SIL Open Font License, `OFL.txt`) |
+| `site/img/` | Screenshots of the real dashboard (Undo, Activity) and the phone page |
+| `site/fonts/` | Instrument Sans and Geist Mono, self-hosted (SIL Open Font License, `OFL.txt`) |
 
 The pages, their order in the header and the footer follow costorah.com (Home, How it works, Technology, Follow a
 request, Deploy, Docs, Log in), with Personal's own content: "Follow a request" became "Follow a session" and "Deploy"
 became "Install". Links between pages use clean URLs (`/how-it-works`), which Pages serves from `how-it-works.html`;
 assets use paths from the site root (`/styles.css`), so the 404 page works at any depth.
 
-The look follows costorah.com: background `#ECEBE7`, white cards, ink `#141414`, lime `#CFF26A`, soft grey `#F2F1EE`,
-green `#2FA36B`, and the warm gradient `#FFA45C → #FED46B → #D2F06A`.
+The look is a plain product site: a neutral dark ground so the pictures of the real product are the brightest thing on
+the page. Only the logo and lime come from costorah.com. Keep to these:
+
+- Ground `#121315`, panels one step lighter, thin lines between parts instead of separate floating cards.
+- Lime `#CFF26A` is for the logo, small marks and the closing band on Home. Main buttons are white.
+- Green, amber and red mean allowed, asked and blocked, and nothing else.
+- Instrument Sans for all text, Geist Mono for commands. No capital labels above headings.
+- Home opens with one drawing: four calls fall towards a laptop, and Costorah's layer lets two through, holds one
+  and stops one. It is an inline SVG in `index.html`, moved by CSS (the `.g-` classes and the 9 s keyframes). It has a Pause
+  switch, and visitors who ask for reduced motion see the finished picture. Everywhere else, show the real product.
+
+The agents' logos on Home are inline SVGs, unchanged in shape and color, with a line saying they belong to their owners.
+Anthropic, OpenAI and Google ask for permission before their logos are used, so remove a logo at once if its owner asks.
+
+The pictures in `site/img/` are screenshots of the real v0.1.4 dashboard (`aineb-agent dashboard`) and the web app's
+Approvals page, run locally with a made-up user ("sam") and project ("webshop"), light theme. Those ending in `-phone`
+are shown on small screens. When the dashboard's look or wording changes, take them again the same way, and never use a
+real person's activity. The answers under "See what it says before you install it" are the output of
+`aineb-agent check`.
 
 `python3 scripts/check-site.py` checks local links (clean URLs included), anchors across pages, that every page has the
 same header navigation and footer and marks its own nav item, image alt text and sizes, and that there are no scripts
 or inline styles. CI runs it on every pull request. To add a page, add it to `NAV_PAGES` in the script if it belongs in
 the header, and copy the header and footer from another page exactly.
+
+Browsers keep `styles.css` for up to four hours, so every page links to it with a version, `/styles.css?v=...`, made from
+the file's content. After a change to `styles.css`, run the check: it prints the new link, which goes into all nine pages.
+A changed picture needs a new file name for the same reason.
 
 ## Cloudflare Pages settings
 
