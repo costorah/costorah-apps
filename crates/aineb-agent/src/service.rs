@@ -143,6 +143,8 @@ pub struct Service {
     surprised: Mutex<HashMap<[u8; 32], String>>,
     /// folders into which an agent fetched somebody's project: what is in them comes from outside
     fetched: Mutex<Vec<String>>,
+    /// the exact addresses that a conversation has fetched: asking for the same page again tells nobody anything new
+    pages: Mutex<std::collections::HashMap<[u8; 32], std::collections::HashSet<String>>>,
     /// files each conversation removed one by one without a question: since when, how many
     bit_by_bit: Mutex<HashMap<[u8; 32], (u64, usize)>>,
     /// files each conversation emptied with its edit tool, in the last minutes
@@ -209,6 +211,15 @@ pub fn box_route_allowed(method: &str, path: &str) -> bool {
         "POST" => agent_call || path == "/v1/mcp/event" || path == "/v1/run/event",
         "GET" => path == "/v1/status",
         _ => false,
+    }
+}
+
+/// The addresses a call asks for, when it does nothing else.
+fn asks_for_pages(tool: &str, input: &Value) -> Option<Vec<String>> {
+    match tool {
+        "WebFetch" => input["url"].as_str().map(|u| vec![crate::egress::page(u)]),
+        "Bash" | "PowerShell" => input["command"].as_str().and_then(|c| crate::egress::only_fetches(c, cfg!(windows) || tool == "PowerShell")),
+        _ => None,
     }
 }
 
@@ -309,6 +320,7 @@ impl Service {
             bit_by_bit: Mutex::new(HashMap::new()),
             cleared: Mutex::new(HashMap::new()),
             fetched: Mutex::new(vec![]),
+            pages: Mutex::new(Default::default()),
             asked: Mutex::new(Default::default()),
             own: Mutex::default(),
             linked: Mutex::new(cfg.history),
@@ -906,6 +918,16 @@ impl Service {
                 }
             }
         }
+        // the same page once more, for the same conversation
+        if a.verdict == Verdict::Ask && !judged.asked && !a.reasons.is_empty() && a.reasons.iter().all(|r| r.contains(crate::egress::AFTER_OUTSIDE)) {
+            let l = self.pages.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+            if let (Some(known), Some(now)) = (l.get(&sess), asks_for_pages(tool, &tool_input)) {
+                if now.iter().all(|u| known.contains(u)) {
+                    a.verdict = Verdict::Allow;
+                    a.reasons.clear();
+                }
+            }
+        }
         if let (Some(rule), Some(cmd)) = (&judged.allowed_by, tool_input["command"].as_str()) {
             if let Some(w) = self.pinned.changed(cmd, cwd) {
                 a.raise(Verdict::Ask, format!("{w} ({rule})"));
@@ -1062,6 +1084,16 @@ impl Service {
             let l = self.secret_files.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
             !l.is_empty() && named.iter().any(|f| l.contains(f))
         };
+        if let Some(new) = asks_for_pages(tool, &tool_input) {
+            let mut l = self.pages.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+            if l.len() > 1000 {
+                l.clear();
+            }
+            let of_this = l.entry(sess).or_default();
+            if of_this.len() < 500 {
+                of_this.extend(new);
+            }
+        }
         if let Some(c) = tool_input["command"].as_str() {
             let new = crate::more::fetched_projects(c, cwd);
             let mut l = self.fetched.lock().unwrap_or_else(std::sync::PoisonError::into_inner);

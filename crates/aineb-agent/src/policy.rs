@@ -1431,6 +1431,27 @@ fn start_file(commands: &[Vec<String>]) -> bool {
     })
 }
 
+/// `mv src /tmp/x`, `Move-Item src "$env:TEMP\\gone"`: still there, until the system tidies up.
+fn put_aside(commands: &[Vec<String>]) -> Option<&'static str> {
+    commands.iter().any(|c| {
+        if !matches!(c[0].to_ascii_lowercase().as_str(), "mv" | "move" | "move-item" | "mi") {
+            return false;
+        }
+        let to = c.iter().position(|a| a.len() > 4 && "-destination".starts_with(&a.to_ascii_lowercase()) || a == "-t").and_then(|i| c.get(i + 1));
+        let files: Vec<&String> = c[1..].iter().filter(|a| !a.starts_with('-')).collect();
+        let Some(to) = to.or(files.last().copied()) else { return false };
+        let folder = |t: &str| of_hand(t) && !t.trim_end_matches('/').rsplit('/').next().unwrap_or("").contains('.');
+        files.len() > 1 && into_temporary(to) && files.iter().any(|t| *t != to && !into_temporary(t) && folder(t))
+    })
+    .then_some("moves a folder of your work into the temporary folder, which the system empties by itself")
+}
+
+/// The folder for temporary files itself, or something in it, also where the name of what is in it is made up on the spot.
+fn into_temporary(t: &str) -> bool {
+    let t = t.replace('\\', "/").to_ascii_lowercase();
+    ["/tmp/", "/private/tmp/", "/var/tmp/", "/dev/shm/", "$tmpdir", "${tmpdir", "$env:temp", "$env:tmp", "${env:temp", "%temp%", "%tmp%"].iter().any(|d| t.starts_with(d)) || t == "/tmp" || t.contains("/appdata/local/temp")
+}
+
 /// Outside the project, everything in it, or a folder that people fill by hand. `rimraf` is made to clean what a build leaves
 /// (`rimraf lib types *.d.ts`), so other names in the project are not asked about.
 fn of_hand(t: &str) -> bool {
@@ -1452,6 +1473,9 @@ fn rsync_only_shows(args: &[String]) -> bool {
 /// Does one of these commands delete a folder, or whatever a search finds? `rm -r`, `find -delete`, `rsync --delete`, ...
 fn mass_delete(commands: &[Vec<String>]) -> Option<&'static str> {
     use crate::clear::UNKNOWN;
+    if let Some(why) = put_aside(commands) {
+        return Some(why);
+    }
     const TREE: &str = "deletes folders without the trash (rm -r)";
     const ALL: &str = "deletes every file in a folder";
     const FOUND: &str = "deletes everything a search finds";
@@ -2075,6 +2099,9 @@ fn only_new_temporary(text: &str) -> bool {
 }
 
 fn mass_delete_windows(commands: &[Vec<String>]) -> Option<&'static str> {
+    if let Some(why) = put_aside(commands) {
+        return Some(why);
+    }
     const FOLDER: &str = "deletes folders without the Recycle Bin (Remove-Item -Recurse)";
     let lists = |c: &[String]| matches!(c[0].as_str(), "gci" | "get-childitem" | "ls" | "dir");
     commands.iter().enumerate().find_map(|(i, c)| {
@@ -2321,7 +2348,7 @@ fn program_in_a_name(cmd: &str) -> Option<(String, Vec<String>)> {
     (!texts.is_empty()).then_some((line, texts))
 }
 
-fn assess_shell(cmd: &str, p: &Protected, cwd: &str, windows: bool, depth: u8) -> Assessment {
+pub(crate) fn assess_shell(cmd: &str, p: &Protected, cwd: &str, windows: bool, depth: u8) -> Assessment {
     use crate::inside::{self, Kind};
     if cmd.len() > LONGEST {
         // reading it would take longer than some agents wait for an answer, and no person writes such a line
