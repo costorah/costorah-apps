@@ -7,6 +7,8 @@
 //!   email_sends    which address was sent a code or asked for one, 24 hours (for the limits)
 //!   sessions       web sign-in sessions, hashed tokens
 //!   ceremonies     in-flight passkey ceremonies (server-side state, 5 minutes), with a scrambled client address
+//!   app_ceremonies passkey steps the Android app started in a browser tab: whose, what for, what the page shows, the
+//!                  passkey's answer until the app collects it, and hashes of the app's secret and one-time code, 5 minutes
 //!   device_codes   pending `aineb-agent login` requests (RFC 8628 device grant), 10 minutes
 //!   nonces         recently used request nonces of signed device requests (replay guard), 10 minutes
 //!   approvals      phone approval requests: tool, a short summary, the action's hash and the answer, 30 days
@@ -168,6 +170,7 @@ pub fn open(path: &str) -> Result<Connection, String> {
     c.execute_batch(SCHEMA).map_err(|e| format!("schema: {e}"))?;
     c.execute_batch(crate::beta::SCHEMA).map_err(|e| format!("schema: {e}"))?;
     c.execute_batch(crate::recovery::SCHEMA).map_err(|e| format!("schema: {e}"))?;
+    c.execute_batch(crate::app_passkey::SCHEMA).map_err(|e| format!("schema: {e}"))?;
     // the server and `costorah-cloud invite ...` may use the file at the same time
     let _ = c.busy_timeout(std::time::Duration::from_secs(5));
     // Phase 4 column on a Phase 3 database (fails harmlessly when it is already there)
@@ -192,7 +195,7 @@ pub fn open(path: &str) -> Result<Connection, String> {
 
 /// Drop expired short-lived rows. Called on a timer and opportunistically.
 pub fn sweep(c: &Connection, now: i64) {
-    for t in ["email_codes", "sessions", "ceremonies", "device_codes", "nonces"] {
+    for t in ["email_codes", "sessions", "ceremonies", "app_ceremonies", "device_codes", "nonces"] {
         let _ = c.execute(&format!("DELETE FROM {t} WHERE expires_at < ?1"), [now]);
     }
     let _ = c.execute("UPDATE approvals SET status='expired' WHERE status='pending' AND expires_at < ?1", [now]);

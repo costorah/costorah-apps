@@ -673,9 +673,9 @@ Without the setting the address answers 404. Check it with `curl -i https://YOUR
 must answer 200 with `content-type: application/json` and no redirect. Google's servers and phones may keep an older
 answer for a while.
 
-This file alone does not make passkeys work in the Android app. Google documents that a passkey used in an Android app,
-also in its WebView, names the app (`android:apk-key-hash:...`) as its origin, and the cloud and the laptop agent accept
-only the cloud's own web address there.
+The app does its passkey steps on a page of your cloud, in a browser tab, and the browser hands the result only to an app
+that this file names. Without the setting the app cannot sign in. How it works and what it protects against is in
+[ANDROID_PASSKEYS.md](ANDROID_PASSKEYS.md). It has not been tried on a phone yet.
 
 ## What it does
 

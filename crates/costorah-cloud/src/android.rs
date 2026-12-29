@@ -1,6 +1,6 @@
 //! Digital Asset Links: `/.well-known/assetlinks.json` tells Android that the Costorah phone app belongs to this cloud's
-//! domain. Android asks for it before it lets the app use a passkey of that domain. It does not change which passkey
-//! answers the cloud or the laptops accept.
+//! domain. The browser asks for it before it hands the result of a passkey step back to the app (`app_passkey.rs`). It does
+//! not change which passkey answers the cloud or the laptops accept.
 //!
 //! The file names the app's signing certificates, so it is served only when `COSTORAH_ANDROID_CERT_SHA256` is set;
 //! until then the address answers 404.

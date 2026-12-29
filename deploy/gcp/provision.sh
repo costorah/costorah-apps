@@ -275,7 +275,7 @@ server {
     proxy_read_timeout 75s;  # phone approvals long-poll for up to 30 s
 
     location /.well-known/acme-challenge/ { root /var/www/certbot; }
-    location ~ ^/v1/(signup/|login/|recover/|device/code\$) {
+    location ~ ^/v1/(signup/|login/|recover/|device/code\$|app/start\$) {
         limit_req zone=costorah_auth burst=10 nodelay;
         proxy_pass http://127.0.0.1:8787;
     }
