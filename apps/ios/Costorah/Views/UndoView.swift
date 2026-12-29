@@ -94,7 +94,7 @@ struct UndoView: View {
         case "asked":
             Text("Asked the laptop").font(.caption2).padding(6).background(Theme.orange.opacity(0.2)).clipShape(Capsule())
         case "back":
-            Text("File is back").font(.caption2).padding(6).background(Theme.lime.opacity(0.5)).clipShape(Capsule())
+            Text("File is back").font(.caption2).padding(6).background(Theme.limeSoft).clipShape(Capsule())
         case "failed":
             Text("Not put back").font(.caption2).padding(6).background(Theme.deny.opacity(0.15)).clipShape(Capsule())
         default:

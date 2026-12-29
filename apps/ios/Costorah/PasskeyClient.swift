@@ -2,11 +2,19 @@ import AuthenticationServices
 import Foundation
 import UIKit
 
+@MainActor
+protocol Passkeys {
+    func register(options: PublicKeyInner) async throws -> [String: Any]
+    func authenticate(options: PublicKeyInner) async throws -> [String: Any]
+    func assert(challenge: Data, rpId: String, credentialIds: [String]) async throws -> AssertionBody
+    func link(to host: String) async -> PasskeyLink
+}
+
 /// Native WebAuthn against the current cloud. iOS only completes this when the
 /// relying party host publishes an apple-app-site-association file that names
 /// this app, and the app is signed with the matching associated domain.
 @MainActor
-final class PasskeyClient: NSObject, ASAuthorizationControllerDelegate, ASAuthorizationControllerPresentationContextProviding {
+final class PasskeyClient: NSObject, Passkeys, ASAuthorizationControllerDelegate, ASAuthorizationControllerPresentationContextProviding {
     private var continuation: CheckedContinuation<ASAuthorization, Error>?
     private var controller: ASAuthorizationController?
 
@@ -30,7 +38,7 @@ final class PasskeyClient: NSObject, ASAuthorizationControllerDelegate, ASAuthor
                 return ASAuthorizationPlatformPublicKeyCredentialDescriptor(credentialID: id)
             }
         }
-        let auth = try await perform(request)
+        let auth = try await prompt(request)
         guard let cred = auth.credential as? ASAuthorizationPlatformPublicKeyCredentialRegistration else {
             throw CloudError.message("The passkey registration did not return a platform credential.")
         }
@@ -85,7 +93,7 @@ final class PasskeyClient: NSObject, ASAuthorizationControllerDelegate, ASAuthor
                 return ASAuthorizationPlatformPublicKeyCredentialDescriptor(credentialID: data)
             }
         }
-        let auth = try await perform(request)
+        let auth = try await prompt(request)
         guard let cred = auth.credential as? ASAuthorizationPlatformPublicKeyCredentialAssertion else {
             throw CloudError.message("The passkey assertion did not return a platform credential.")
         }
@@ -97,14 +105,59 @@ final class PasskeyClient: NSObject, ASAuthorizationControllerDelegate, ASAuthor
         )
     }
 
-    private func perform(_ request: ASAuthorizationRequest) async throws -> ASAuthorization {
+    /// Asks iOS, without showing anything, whether this app may use passkeys for `host`. The request names a passkey
+    /// that does not exist: a linked host answers "no credentials", any other host is refused before that.
+    ///
+    /// iOS also refuses for a moment while it fetches a host's file for the first time, so a refusal counts only
+    /// once it has lasted a few seconds.
+    func link(to host: String) async -> PasskeyLink {
+        var refusal = PasskeyLink.linked
+        for pause in [0, 1, 2, 3] as [UInt64] {
+            if pause > 0 { try? await Task.sleep(nanoseconds: pause * 1_000_000_000) }
+            refusal = await askOnce(host)
+            if refusal == .linked { return .linked }
+        }
+        return refusal
+    }
+
+    private func askOnce(_ host: String) async -> PasskeyLink {
+        let platform = ASAuthorizationPlatformPublicKeyCredentialProvider(relyingPartyIdentifier: host)
+        let request = platform.createCredentialAssertionRequest(challenge: Self.random32())
+        request.allowedCredentials = [ASAuthorizationPlatformPublicKeyCredentialDescriptor(credentialID: Self.random32())]
+        do {
+            _ = try await perform(request, options: .preferImmediatelyAvailableCredentials)
+            return .linked
+        } catch {
+            let ns = error as NSError
+            guard ns.domain == ASAuthorizationError.errorDomain, ns.code == ASAuthorizationError.failed.rawValue else { return .linked }
+            return .refused(namesHost: (ns.localizedFailureReason ?? "").contains(host))
+        }
+    }
+
+    private static func random32() -> Data {
+        Data((0..<32).map { _ in UInt8.random(in: .min ... .max) })
+    }
+
+    private func prompt(_ request: ASAuthorizationRequest) async throws -> ASAuthorization {
+        do {
+            return try await perform(request, options: [])
+        } catch {
+            let ns = error as NSError
+            if ns.domain == ASAuthorizationError.errorDomain, ns.code == ASAuthorizationError.canceled.rawValue {
+                throw CloudError.cancelled
+            }
+            throw CloudError.message(passkeyFailure(error))
+        }
+    }
+
+    private func perform(_ request: ASAuthorizationRequest, options: ASAuthorizationController.RequestOptions) async throws -> ASAuthorization {
         try await withCheckedThrowingContinuation { cont in
             self.continuation = cont
             let controller = ASAuthorizationController(authorizationRequests: [request])
             controller.delegate = self
             controller.presentationContextProvider = self
             self.controller = controller
-            controller.performRequests()
+            controller.performRequests(options: options)
         }
     }
 
@@ -123,12 +176,7 @@ final class PasskeyClient: NSObject, ASAuthorizationControllerDelegate, ASAuthor
     }
 
     func authorizationController(controller: ASAuthorizationController, didCompleteWithError error: Error) {
-        let ns = error as NSError
-        if ns.domain == ASAuthorizationError.errorDomain, ns.code == ASAuthorizationError.canceled.rawValue {
-            continuation?.resume(throwing: CloudError.cancelled)
-        } else {
-            continuation?.resume(throwing: CloudError.message(passkeyFailure(error)))
-        }
+        continuation?.resume(throwing: error)
         continuation = nil
         self.controller = nil
     }

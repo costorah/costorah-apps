@@ -18,7 +18,7 @@ struct ApprovalsView: View {
                     }
                     pendingSection
                     undoCards
-                    historySection
+                    if model.approvals != nil { historySection }
                 }
                 .padding(16)
             }
@@ -32,7 +32,20 @@ struct ApprovalsView: View {
         VStack(alignment: .leading, spacing: 10) {
             Text("Waiting for you").font(.title3.weight(.medium))
             let pending = model.approvals?.pending ?? []
-            if pending.isEmpty {
+            if let why = model.approvalsError {
+                VStack(alignment: .leading, spacing: 8) {
+                    Text("Can't read your requests").font(.headline)
+                    Text("Something may be waiting that this app cannot see. It keeps trying. (\(why))")
+                        .font(.footnote)
+                    Button("Try again now") { Task { await model.refreshPhone() } }
+                        .buttonStyle(PlainBlockButton())
+                }
+                .padding(14)
+                .background(Theme.orange.opacity(0.15))
+                .clipShape(RoundedRectangle(cornerRadius: 18))
+            } else if model.approvals == nil {
+                Text("Asking the cloud what is waiting.").foregroundStyle(Theme.quiet)
+            } else if pending.isEmpty {
                 Text("Nothing is waiting. When a laptop asks, the request appears here within seconds.")
                     .foregroundStyle(Theme.quiet)
             }
@@ -47,7 +60,7 @@ struct ApprovalsView: View {
                         .font(.system(.footnote, design: .monospaced))
                         .padding(8)
                         .frame(maxWidth: .infinity, alignment: .leading)
-                        .background(Color.black.opacity(0.04))
+                        .background(Color.primary.opacity(0.06))
                         .clipShape(RoundedRectangle(cornerRadius: 8))
                     HStack {
                         Button("Approve with passkey") {

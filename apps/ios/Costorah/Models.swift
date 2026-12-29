@@ -41,6 +41,18 @@ struct ApprovalsPayload: Decodable {
     var kill: KillBrief?
 }
 
+/// The kill switch as this app knows it. Only a fresh answer from the cloud makes it `on` or `off`.
+enum KillSwitch: Equatable {
+    case checking, unknown, on, off
+
+    init(on: Bool) { self = on ? .on : .off }
+}
+
+struct RecoveryStatus: Decodable {
+    var left: Int
+    var total: Int
+}
+
 struct KillBrief: Decodable {
     var on: Bool
     var seq: Int64

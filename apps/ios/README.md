@@ -29,7 +29,18 @@ cd apps/ios
 xcodegen generate
 ```
 
+Run it again after you add, move or remove a Swift file.
+
 In Xcode, pick an iPhone simulator and press Run.
+
+## Run the tests
+
+```sh
+cd apps/ios
+xcodebuild test -scheme Costorah -destination 'platform=iOS Simulator,name=iPhone 27.2'
+```
+
+The unit tests are in `CostorahTests`. They cover the app's logic with canned cloud answers and a stand-in for the passkey prompt. They do not open the screens, contact a cloud or make a real passkey. CI does not build this app or run these tests yet, so run them before you open a pull request.
 
 ## Point the app at a cloud origin
 
@@ -47,20 +58,26 @@ The origin must match `COSTORAH_CLOUD_ORIGIN` on the server. Passkeys are bound 
 | Screen | What you can do |
 |---|---|
 | Sign in | Passkey sign-in, create an account, recover with a recovery code |
+| Recovery codes | Full screen after sign-up, until you confirm that you saved them: copy or share |
 | Approvals | Waiting requests: **Approve with passkey** or **Deny**. Deleted-file cards from the last day: **Put back with passkey** or **Keep deleted**. Recent history |
 | Undo | Pick files and put them back with a passkey |
-| Stop | Kill switch on (no passkey). Off needs a passkey |
-| Account | E-mail, passkeys, laptops, recovery codes after sign-up, sign out, change origin |
+| Stop | Kill switch on (no passkey). Off needs a passkey. If the cloud does not answer, the screen says the state is unknown, and you can still stop all agents |
+| Account | E-mail, passkeys, laptops, how many recovery codes are left, make new codes, sign out, change origin. Removing a passkey is only in the web app |
 
 The app uses the existing cloud HTTP API:
 
 - Session: `POST /v1/login/start`, `POST /v1/login/finish`, `GET /v1/me`, `POST /v1/logout`
 - Sign-up and recovery: `/v1/signup/*`, `/v1/recover/*`
+- Recovery codes: `GET /v1/recovery`, `POST /v1/recovery/codes`
 - Approvals: `GET /v1/approvals`, `POST /v1/approvals/{id}` with `{decision, assertion}`
 - Undo: `GET /v1/undo`, `POST /v1/undo` with a passkey assertion
 - Kill switch: `GET /v1/kill`, `POST /v1/kill`
 
 Approving, putting files back, and turning the kill switch off always ask for a passkey. Deny and turning the kill switch on do not. There is no path that approves without a passkey assertion.
+
+The cloud shows recovery codes once. Until you confirm that you saved them, the app keeps them in this phone's Keychain (never synced or moved to another device), so closing the app does not lose them. They are removed when you confirm, sign out, change the origin, or sign in to another account.
+
+If the cloud does not answer when the app opens, you stay signed in, and the app keeps trying.
 
 The session is the same cookie the web app uses (`__Host-costorah` on HTTPS, `costorah_session` on HTTP localhost). Write requests send `Origin` equal to the configured cloud origin, because the server currently rejects cookie-authenticated changes whose `Origin` header is missing or different.
 
@@ -89,5 +106,7 @@ The client is implemented against the current API. Completing a native passkey c
 5. **Self-hosted or localhost origins.** A host other than `app.costorah.com` needs its associated domain in the entitlement, a matching AASA file, and HTTPS (passkeys do not run on plain HTTP except some localhost browser cases). `http://localhost` is useful for API checks; native passkeys against a local HTTP origin will not match the production RP.
 
 Until (1)–(3) are in place, the UI still runs: you can set the origin, open every screen, and the app will call the real passkey APIs. Sign-in and passkey-signed actions will show the AuthenticationServices error instead of a fake approval.
+
+Sign-up and recovery use up an e-mail code, and sign-up can use up an invite, before the passkey is made. So the app first asks iOS whether it links this app to the cloud's host. It does this with a silent passkey request that shows nothing on screen. If iOS refuses, no code is requested and the app says what is missing. The association file is read only to explain the refusal: when iOS accepts the host, sign-up goes ahead whatever the file says.
 
 Deny (`POST /v1/approvals/{id}` with `decision: deny`) and turning the kill switch on (`POST /v1/kill` with `on: true`) do not need a passkey. They still need a signed-in session cookie, so they work only after a successful sign-in.

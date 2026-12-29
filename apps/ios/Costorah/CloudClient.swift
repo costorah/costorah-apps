@@ -7,9 +7,11 @@ final class CloudClient: @unchecked Sendable {
     private(set) var origin: URL
     private let session: URLSession
 
-    init(origin: URL) {
+    /// Reads are repeated every few seconds, so a dead connection should show quickly.
+    private static let readTimeout: TimeInterval = 10
+
+    init(origin: URL, configuration cfg: URLSessionConfiguration = .default) {
         self.origin = origin
-        let cfg = URLSessionConfiguration.default
         cfg.httpCookieAcceptPolicy = .always
         cfg.httpShouldSetCookies = true
         cfg.httpCookieStorage = HTTPCookieStorage.shared
@@ -45,6 +47,18 @@ final class CloudClient: @unchecked Sendable {
         let _: OkBody = try await send(method: "DELETE", path: path, body: json)
     }
 
+    /// Whether this phone holds a session for the current origin. The cloud may have ended it since.
+    var hasSession: Bool {
+        (HTTPCookieStorage.shared.cookies(for: origin) ?? []).contains { ["__Host-costorah", "costorah_session"].contains($0.name) }
+    }
+
+    /// The host's association file as it is served, for explaining why iOS refuses a passkey.
+    func associationFile(bundleId: String) async -> AssociationFile {
+        guard let url = URL(string: AssociationFile.path, relativeTo: origin)?.absoluteURL else { return .unreadable }
+        let answer = try? await session.data(for: URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: Self.readTimeout))
+        return AssociationFile.read(status: (answer?.1 as? HTTPURLResponse)?.statusCode, body: answer?.0 ?? Data(), bundleId: bundleId)
+    }
+
     func clearCookies() {
         guard let host = origin.host else { return }
         let store = HTTPCookieStorage.shared
@@ -63,6 +77,7 @@ final class CloudClient: @unchecked Sendable {
         }
         var req = URLRequest(url: url)
         req.httpMethod = method
+        if method == "GET" { req.timeoutInterval = Self.readTimeout }
         req.setValue("application/json", forHTTPHeaderField: "Accept")
         // The cloud's CSRF check requires Origin to equal COSTORAH_CLOUD_ORIGIN on writes.
         req.setValue(originString, forHTTPHeaderField: "Origin")
