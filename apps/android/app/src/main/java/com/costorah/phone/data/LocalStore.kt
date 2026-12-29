@@ -1,8 +1,11 @@
 package com.costorah.phone.data
 
+import android.annotation.SuppressLint
 import android.content.Context
 import com.costorah.phone.BuildConfig
+import com.costorah.phone.passkey.PasskeyStep
 import org.json.JSONArray
+import org.json.JSONObject
 
 class LocalStore(context: Context, allowHttp: Boolean = BuildConfig.ALLOW_HTTP) {
     private val prefs = context.getSharedPreferences("costorah", Context.MODE_PRIVATE)
@@ -33,6 +36,14 @@ class LocalStore(context: Context, allowHttp: Boolean = BuildConfig.ALLOW_HTTP) 
             prefs.edit().putString(EMAIL, value).apply()
         }
 
+    /** Written at once: Android may close the app as soon as the browser tab is in front of it. */
+    var passkeyStep: PasskeyStep?
+        get() = prefs.getString(STEP, null)?.let { runCatching { PasskeyStep.fromJson(JSONObject(it)) }.getOrNull() }
+        @SuppressLint("ApplySharedPref")
+        set(value) {
+            prefs.edit().putString(STEP, value?.toJson()?.toString()).commit()
+        }
+
     fun keptUndo(): MutableSet<String> {
         val raw = prefs.getString(KEPT, "[]") ?: "[]"
         val arr = try { JSONArray(raw) } catch (_: Exception) { JSONArray() }
@@ -54,6 +65,7 @@ class LocalStore(context: Context, allowHttp: Boolean = BuildConfig.ALLOW_HTTP) 
     companion object {
         private const val ORIGIN = "origin"
         private const val EMAIL = "email"
+        private const val STEP = "passkey-step"
         private const val KEPT = "undo-kept"
         private const val SEEN = "undo-seen"
     }

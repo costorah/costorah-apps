@@ -34,7 +34,6 @@ data class Approval(
     val device: String,
     val tool: String,
     val summary: String,
-    val actionHash: String,
     val createdAt: Long,
     val expiresAt: Long,
     val status: String,
@@ -43,8 +42,6 @@ data class Approval(
 data class ApprovalsPage(
     val pending: List<Approval>,
     val history: List<Approval>,
-    val rpId: String,
-    val credentials: List<String>,
     val canApprove: Boolean,
     val killOn: Boolean,
 )
@@ -70,32 +67,8 @@ data class UndoFile(
 data class UndoPage(
     val files: List<UndoFile>,
     val now: Long,
-    val rpId: String,
-    val credentials: List<String>,
     val canApprove: Boolean,
 )
-
-data class KillState(
-    val on: Boolean,
-    val seq: Long,
-    val nextSeq: Long,
-    val account: String,
-    val rpId: String,
-    val credentials: List<String>,
-)
-
-data class Assertion(
-    val credId: String,
-    val authenticatorData: String,
-    val clientDataJson: String,
-    val signature: String,
-) {
-    fun toJson(): JSONObject = JSONObject()
-        .put("cred_id", credId)
-        .put("authenticator_data", authenticatorData)
-        .put("client_data_json", clientDataJson)
-        .put("signature", signature)
-}
 
 fun JSONObject.str(key: String, fallback: String = ""): String =
     if (isNull(key)) fallback else optString(key, fallback)
@@ -141,7 +114,6 @@ fun parseApproval(o: JSONObject) = Approval(
     device = o.str("device"),
     tool = o.str("tool"),
     summary = o.str("summary"),
-    actionHash = o.str("action_hash"),
     createdAt = o.long("created_at"),
     expiresAt = o.long("expires_at"),
     status = o.str("status"),
@@ -150,8 +122,6 @@ fun parseApproval(o: JSONObject) = Approval(
 fun parseApprovals(o: JSONObject) = ApprovalsPage(
     pending = o.optJSONArray("pending")?.objects()?.map(::parseApproval) ?: emptyList(),
     history = o.optJSONArray("history")?.objects()?.map(::parseApproval) ?: emptyList(),
-    rpId = o.str("rp_id"),
-    credentials = o.optJSONArray("credentials")?.strings() ?: emptyList(),
     canApprove = o.bool("can_approve"),
     killOn = o.optJSONObject("kill")?.bool("on") == true,
 )
@@ -174,28 +144,5 @@ fun parseUndo(o: JSONObject) = UndoPage(
         )
     } ?: emptyList(),
     now = o.long("now"),
-    rpId = o.str("rp_id"),
-    credentials = o.optJSONArray("credentials")?.strings() ?: emptyList(),
     canApprove = o.bool("can_approve"),
 )
-
-fun parseKill(o: JSONObject) = KillState(
-    on = o.bool("on"),
-    seq = o.long("seq"),
-    nextSeq = o.long("next_seq"),
-    account = o.str("account"),
-    rpId = o.str("rp_id"),
-    credentials = o.optJSONArray("credentials")?.strings() ?: emptyList(),
-)
-
-/** Map a WebAuthn get() JSON credential to the assertion the cloud and laptop check. */
-fun assertionFromWebAuthn(cred: JSONObject): Assertion {
-    val response = cred.getJSONObject("response")
-    val id = cred.str("id").ifBlank { cred.str("rawId") }
-    return Assertion(
-        credId = id,
-        authenticatorData = response.getString("authenticatorData"),
-        clientDataJson = response.getString("clientDataJSON"),
-        signature = response.getString("signature"),
-    )
-}

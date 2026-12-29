@@ -1,29 +1,35 @@
 package com.costorah.phone.passkey
 
-class PasskeyException(message: String) : Exception(message)
-
-/** What the user reads when a passkey ceremony cannot run or does not finish. */
 object PasskeyMessages {
-    /** Codes the page check returns next to the WebAuthn DOMException names. */
-    const val INSECURE = "Insecure"
-    const val UNSUPPORTED = "Unsupported"
+    const val OLD_APP = "This cloud needs a newer version of the Costorah app. Update the app."
+    const val CANCELLED = "The passkey step was not finished, so nothing was changed. You can still continue it."
+    const val TOO_LATE = "The passkey step took too long, so nothing was changed. Start again."
+    const val NOT_SENT = "The passkey step could not be sent to Costorah. Check your connection, then tap Continue."
 
-    const val NO_WEBVIEW =
-        "The passkey window could not open. Check that Android System WebView is installed and turned on."
+    fun noBrowser(origin: String) =
+        "This needs Chrome 137 or newer, or another browser that has Auth Tabs, and this phone has none turned on. " +
+            "Update or install Chrome. ${instead(origin)}"
 
-    fun pageFailed(origin: String, why: String) = "Could not open $origin for the passkey check ($why)."
+    fun oldCloud(origin: String) =
+        "The cloud at $origin is not ready for this app yet. It needs an update. ${instead(origin)}"
 
-    fun timedOut(origin: String) = "The passkey check did not finish in time. ${instead(origin)}"
+    fun notSetUp(origin: String) =
+        "The cloud at $origin is not set up for the Android app yet. ${instead(origin)}"
 
-    fun forError(name: String, detail: String, origin: String): String = when (name) {
-        INSECURE -> "Passkeys need an https address, and $origin is not one."
-        UNSUPPORTED, "NotSupportedError" -> "This app cannot use passkeys on this phone yet. ${instead(origin)}"
-        "NotAllowedError", "AbortError" ->
-            "The passkey check was cancelled, timed out, or is not allowed in this app yet. ${instead(origin)}"
-        "SecurityError" -> "This app is not allowed to use passkeys for $origin. ${instead(origin)}"
-        "InvalidStateError" -> "This phone already has a passkey for this account."
-        else -> "The passkey check failed${if (detail.isBlank()) "" else ": $detail"}. ${instead(origin)}"
-    }
+    fun otherSigner(origin: String) =
+        "The cloud at $origin does not know this copy of the app, so your browser would not give it the result. " +
+            "Install Costorah from the place your cloud tells you. ${instead(origin)}"
 
-    private fun instead(origin: String) = "You can open $origin/approve in your browser instead."
+    fun notVerified(origin: String) =
+        "Your browser could not confirm that this app belongs to $origin, so it kept the result and nothing was changed. " +
+            "Try again later, or use $origin/approve in your browser."
+
+    fun notVerifiedInTime(origin: String) =
+        "Your browser took too long to confirm that this app belongs to $origin, so nothing was changed. " +
+            "Check your connection and start again."
+
+    fun unclear(origin: String) =
+        "The answer for the passkey step was not one this app expects, so nothing was changed. Start again, or use $origin/approve in your browser."
+
+    private fun instead(origin: String) = "Until then you can use $origin/approve in your browser."
 }
