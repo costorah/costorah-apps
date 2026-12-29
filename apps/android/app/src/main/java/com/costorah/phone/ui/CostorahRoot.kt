@@ -33,6 +33,7 @@ import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarDuration
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
@@ -64,7 +65,7 @@ fun CostorahRoot(vm: AppViewModel) {
     val snack = remember { SnackbarHostState() }
     LaunchedEffect(state.message) {
         val msg = state.message ?: return@LaunchedEffect
-        snack.showSnackbar(msg)
+        snack.showSnackbar(msg, duration = if (state.messageError) SnackbarDuration.Long else SnackbarDuration.Short)
         vm.clearMessage()
     }
 
@@ -140,6 +141,8 @@ fun CostorahRoot(vm: AppViewModel) {
 
 @Composable
 private fun PasskeyHost(vm: AppViewModel, visible: Boolean) {
+    // Creating a WebView crashes when the phone has none; without a view the ceremony reports it instead.
+    if (remember { WebView.getCurrentWebViewPackage() } == null) return
     Box(
         Modifier
             .fillMaxSize()
@@ -431,21 +434,7 @@ private fun ProtectScreen(state: UiState, vm: AppViewModel) {
     ) {
         Text("Kill switch", style = MaterialTheme.typography.headlineSmall)
         Text("One tap stops every agent on all your connected laptops. Turning them back on needs your passkey.")
-        Card(Modifier.fillMaxWidth()) {
-            Column(Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                Text(if (on) "Stopped" else "Protection on", style = MaterialTheme.typography.headlineMedium)
-                Text(if (on) "All agents are stopped" else "Every agent action is checked on your laptops")
-                if (!on) {
-                    Button(
-                        onClick = vm::killOn,
-                        enabled = !state.busy,
-                        colors = ButtonDefaults.buttonColors(containerColor = Paper, contentColor = Lime),
-                    ) { Text("Stop all agents now") }
-                } else {
-                    Button(onClick = vm::killOff, enabled = !state.busy) { Text("Let agents run again") }
-                }
-            }
-        }
+        KillSwitchCard(on = on, busy = state.busy, onStop = vm::killOn, onResume = vm::killOff)
     }
 }
 

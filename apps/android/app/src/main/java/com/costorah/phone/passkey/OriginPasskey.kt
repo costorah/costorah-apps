@@ -2,31 +2,36 @@ package com.costorah.phone.passkey
 
 import android.annotation.SuppressLint
 import android.webkit.JavascriptInterface
+import android.webkit.WebResourceError
+import android.webkit.WebResourceRequest
+import android.webkit.WebResourceResponse
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
-import kotlinx.coroutines.withTimeout
+import kotlinx.coroutines.withTimeoutOrNull
 import org.json.JSONArray
 import org.json.JSONObject
 
 /**
- * Runs a WebAuthn ceremony in a WebView loaded on the cloud origin.
+ * Asks for a passkey from a WebView loaded on the cloud origin.
  *
- * The laptop and the cloud accept a passkey assertion only when clientDataJSON.origin is the cloud
- * web origin (for example https://app.costorah.com). Android Credential Manager native assertions
- * use origin `android:apk-key-hash:…`, which the current server rejects. A page on the cloud origin
- * produces the same origin a browser does, so the existing API can verify the signature.
+ * This is expected to fail today. Android WebView has passkeys turned off unless the app opts in, and this
+ * app does not yet: see "Passkeys do not work yet" in the README. Until then every ceremony must end in a
+ * message the user can act on, and nothing may go ahead without a passkey signature.
  */
 class OriginPasskey {
     @Volatile
     private var webView: WebView? = null
     private var ready: CompletableDeferred<Unit>? = null
-    private var pending: CompletableDeferred<JSONObject>? = null
+    private var loaded: String? = null
+    private var origin = ""
+    private val waiter = CeremonyWaiter()
 
     fun attach(view: WebView) {
+        if (webView !== view) loaded = null
         webView = view
     }
 
@@ -34,32 +39,30 @@ class OriginPasskey {
         if (webView === view) webView = null
     }
 
-    fun markReady() {
-        ready?.complete(Unit)
-    }
-
-    fun markFailed(message: String) {
-        ready?.completeExceptionally(IllegalStateException(message))
-        pending?.completeExceptionally(IllegalStateException(message))
-    }
-
+    /** Opens the cloud page and checks that it can ask for a passkey. Throws [PasskeyException] if not. */
     suspend fun prepare(origin: String) {
-        var view = webView
         var spins = 0
-        while (view == null && spins < 40) {
-            delay(50)
-            view = webView
-            spins++
-        }
-        val readyView = view ?: throw IllegalStateException("Passkey view is not ready")
+        while (webView == null && spins++ < 40) delay(50)
+        val view = webView ?: throw PasskeyException(PasskeyMessages.NO_WEBVIEW)
+        this.origin = origin
         val target = "$origin/approve"
-        if (readyView.url == target && ready?.isCompleted == true) return
-        val wait = CompletableDeferred<Unit>()
-        ready = wait
         withContext(Dispatchers.Main) {
-            readyView.loadUrl(target)
+            if (loaded != target) {
+                loaded = null
+                val wait = CompletableDeferred<Unit>()
+                ready = wait
+                view.loadUrl(target)
+                withTimeoutOrNull(LOAD_MS) { wait.await() }
+                    ?: throw PasskeyException(PasskeyMessages.pageFailed(origin, "it took too long"))
+                loaded = target
+            }
+            val check = CompletableDeferred<String>()
+            view.evaluateJavascript(CHECK_JS) { check.complete(it.orEmpty().trim('"')) }
+            val state = withTimeoutOrNull(CHECK_MS) { check.await() }
+            if (state != "ok") {
+                throw PasskeyException(PasskeyMessages.forError(state ?: "", "the page did not answer", origin))
+            }
         }
-        withTimeout(20_000) { wait.await() }
     }
 
     suspend fun get(options: JSONObject): JSONObject = ceremony("get", unwrap(options))
@@ -81,34 +84,36 @@ class OriginPasskey {
     }
 
     private suspend fun ceremony(kind: String, publicKey: JSONObject): JSONObject {
-        val view = webView ?: throw IllegalStateException("Passkey view is not ready")
-        val result = CompletableDeferred<JSONObject>()
-        pending = result
-        val payload = JSONObject.quote(publicKey.toString())
-        val js = ceremonyJs(kind, payload)
-        withContext(Dispatchers.Main) {
-            view.evaluateJavascript(js, null)
+        val view = webView ?: throw PasskeyException(PasskeyMessages.NO_WEBVIEW)
+        val options = JSONObject.quote(publicKey.toString())
+        return waiter.run(origin, CeremonyWaiter.timeoutFor(publicKey)) { id ->
+            withContext(Dispatchers.Main) { view.evaluateJavascript(ceremonyJs(id, kind, options), null) }
         }
-        return result.await()
+    }
+
+    private fun pageFailed(why: String) {
+        loaded = null
+        ready?.completeExceptionally(PasskeyException(PasskeyMessages.pageFailed(origin, why)))
     }
 
     inner class Bridge {
         @JavascriptInterface
-        fun onResult(json: String) {
-            try {
-                pending?.complete(JSONObject(json))
-            } catch (e: Exception) {
-                pending?.completeExceptionally(e)
-            }
-        }
+        fun onResult(id: Int, json: String) = waiter.result(id, json)
 
         @JavascriptInterface
-        fun onError(message: String) {
-            pending?.completeExceptionally(PasskeyException(message.ifBlank { "The passkey was cancelled or failed" }))
-        }
+        fun onError(id: Int, name: String, message: String) = waiter.error(id, name, message)
     }
 
     companion object {
+        private const val LOAD_MS = 20_000L
+        private const val CHECK_MS = 5_000L
+
+        private const val CHECK_JS = "(function() {" +
+            "if (!window.isSecureContext) return '${PasskeyMessages.INSECURE}';" +
+            "if (!window.PublicKeyCredential || !navigator.credentials) return '${PasskeyMessages.UNSUPPORTED}';" +
+            "return 'ok';" +
+            "})()"
+
         fun unwrap(options: JSONObject): JSONObject =
             options.optJSONObject("publicKey") ?: options
 
@@ -118,13 +123,22 @@ class OriginPasskey {
             view.settings.domStorageEnabled = true
             view.addJavascriptInterface(host.Bridge(), "CostorahPasskey")
             view.webViewClient = object : WebViewClient() {
+                // Also called after a failed load. The error callbacks come first, so the failure stands.
                 override fun onPageFinished(view: WebView?, url: String?) {
-                    host.markReady()
+                    host.ready?.complete(Unit)
+                }
+
+                override fun onReceivedError(view: WebView, request: WebResourceRequest, error: WebResourceError) {
+                    if (request.isForMainFrame) host.pageFailed(error.description.toString())
+                }
+
+                override fun onReceivedHttpError(view: WebView, request: WebResourceRequest, response: WebResourceResponse) {
+                    if (request.isForMainFrame) host.pageFailed("HTTP ${response.statusCode}")
                 }
             }
         }
 
-        private fun ceremonyJs(kind: String, quotedOptions: String): String = """
+        private fun ceremonyJs(id: Int, kind: String, quotedOptions: String): String = """
             (async function() {
               const b64u = {
                 dec(s) {
@@ -172,13 +186,11 @@ class OriginPasskey {
                     extensions: cred.getClientExtensionResults ? cred.getClientExtensionResults() : {}
                   };
                 }
-                CostorahPasskey.onResult(JSON.stringify(body));
+                CostorahPasskey.onResult($id, JSON.stringify(body));
               } catch (e) {
-                CostorahPasskey.onError(String(e && e.message ? e.message : e));
+                CostorahPasskey.onError($id, String((e && e.name) || ""), String((e && e.message) || e));
               }
             })();
         """.trimIndent()
     }
 }
-
-class PasskeyException(message: String) : Exception(message)
