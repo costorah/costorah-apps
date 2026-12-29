@@ -1,0 +1,39 @@
+name: Costorah
+options:
+  bundleIdPrefix: com.costorah
+  deploymentTarget:
+    iOS: "17.0"
+  createIntermediateGroups: true
+  generateEmptyDirectories: true
+settings:
+  base:
+    SWIFT_VERSION: "5.0"
+    IPHONEOS_DEPLOYMENT_TARGET: "17.0"
+    TARGETED_DEVICE_FAMILY: "1,2"
+targets:
+  Costorah:
+    type: application
+    platform: iOS
+    sources:
+      - path: Costorah
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.costorah.phone
+        PRODUCT_NAME: Costorah
+        INFOPLIST_FILE: Costorah/Info.plist
+        GENERATE_INFOPLIST_FILE: false
+        CODE_SIGN_ENTITLEMENTS: Costorah/Costorah.entitlements
+        CODE_SIGN_STYLE: Automatic
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+        ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME: AccentColor
+        TARGETED_DEVICE_FAMILY: "1,2"
+        SUPPORTS_XR_DESIGNED_FOR_IPHONE_IPAD: false
+        CURRENT_PROJECT_VERSION: 1
+        MARKETING_VERSION: 0.1.0
+schemes:
+  Costorah:
+    build:
+      targets:
+        Costorah: all
+    run:
+      config: Debug

@@ -1,0 +1,64 @@
+import Foundation
+
+enum CloudOrigin {
+    static let defaultString = "https://app.costorah.com"
+    static let defaultsKey = "costorah.cloudOrigin"
+
+    static var stored: String {
+        get {
+            let v = UserDefaults.standard.string(forKey: defaultsKey)?.trimmingCharacters(in: .whitespacesAndNewlines)
+            return (v?.isEmpty == false) ? v! : defaultString
+        }
+        set {
+            UserDefaults.standard.set(newValue, forKey: defaultsKey)
+        }
+    }
+
+    /// Accepts `https://host`, `https://host:port`, or `http://localhost[:port]`. Strips a trailing slash and any path.
+    static func normalize(_ raw: String) throws -> URL {
+        var s = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        if s.hasSuffix("/") { s.removeLast() }
+        guard let url = URL(string: s), let scheme = url.scheme?.lowercased(), let host = url.host, !host.isEmpty else {
+            throw CloudError.message("Enter a cloud origin such as https://app.costorah.com")
+        }
+        if scheme != "https" && !(scheme == "http" && isLocal(host)) {
+            throw CloudError.message("Use https, or http only for localhost.")
+        }
+        var c = URLComponents()
+        c.scheme = scheme
+        c.host = host
+        c.port = url.port
+        guard let out = c.url else {
+            throw CloudError.message("That origin is not a valid URL.")
+        }
+        return out
+    }
+
+    static func isLocal(_ host: String) -> Bool {
+        host == "localhost" || host == "127.0.0.1" || host == "::1"
+    }
+}
+
+enum CloudError: LocalizedError {
+    case message(String)
+    case http(Int, String, signInAgain: Bool)
+    case cancelled
+
+    var errorDescription: String? {
+        switch self {
+        case .message(let s): return s
+        case .http(_, let s, _): return s
+        case .cancelled: return "The passkey prompt was cancelled."
+        }
+    }
+
+    var status: Int? {
+        if case .http(let s, _, _) = self { return s }
+        return nil
+    }
+
+    var signInAgain: Bool {
+        if case .http(_, _, let again) = self { return again }
+        return false
+    }
+}
