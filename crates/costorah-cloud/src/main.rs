@@ -16,6 +16,9 @@
 //!   COSTORAH_STRIPE_LIVE    yes to accept a live key (test keys only otherwise)
 //!                           (COSTORAH_STRIPE_PRICE_POWER may be left out: then only Free and Pro are sold)
 //!   COSTORAH_SIGNUP         open (default), invite (private beta: an invite code is needed) or closed
+//!   COSTORAH_ANDROID_CERT_SHA256
+//!                           SHA-256 fingerprints of the Android app's signing certificates (AB:CD:..., 32 bytes),
+//!                           comma-separated; served in /.well-known/assetlinks.json, which is a 404 without them
 //!
 //! Commands for the operator (they use COSTORAH_CLOUD_DB and may run while the server runs):
 //!   costorah-cloud invite create [--count N] [--uses N] [--days N] [--note TEXT]
@@ -109,6 +112,10 @@ async fn main() {
         None => costorah_cloud::beta::Signup::Open,
         Some(v) => costorah_cloud::beta::Signup::parse(&v).unwrap_or_else(|| die("COSTORAH_SIGNUP must be open, invite or closed")),
     };
+    let android_certs = match env("COSTORAH_ANDROID_CERT_SHA256") {
+        None => vec![],
+        Some(v) => costorah_cloud::android::parse_fingerprints(&v).unwrap_or_else(|e| die(&format!("COSTORAH_ANDROID_CERT_SHA256: {e}"))),
+    };
     let origin = env("COSTORAH_CLOUD_ORIGIN").unwrap_or_else(|| die("set COSTORAH_CLOUD_ORIGIN, e.g. https://app.example.com or http://localhost:8787"));
     let origin = url::Url::parse(&origin).unwrap_or_else(|e| die(&format!("COSTORAH_CLOUD_ORIGIN: {e}")));
     let host = origin.host_str().unwrap_or("localhost").to_string();
@@ -131,7 +138,7 @@ async fn main() {
         eprintln!("costorah-cloud: billing on ({} mode)", if s.live { "LIVE" } else { "test" });
     }
     let st = Arc::new(
-        AppState::new(cfg, mailer).unwrap_or_else(|e| die(&e)).with_pusher(costorah_cloud::push::Pusher::from_env(env("COSTORAH_PUSH_HOSTS").as_deref())).with_billing(stripe).with_signup(signup),
+        AppState::new(cfg, mailer).unwrap_or_else(|e| die(&e)).with_pusher(costorah_cloud::push::Pusher::from_env(env("COSTORAH_PUSH_HOSTS").as_deref())).with_billing(stripe).with_signup(signup).with_android_certs(android_certs),
     );
     let listen = env("COSTORAH_CLOUD_LISTEN").unwrap_or_else(|| "127.0.0.1:8787".into());
     let l = tokio::net::TcpListener::bind(&listen).await.unwrap_or_else(|e| die(&format!("bind {listen}: {e}")));

@@ -146,7 +146,8 @@ sudoedit /etc/costorah/cloud.env && sudo systemctl restart costorah-cloud      #
 The deployment starts with `COSTORAH_SIGNUP=invite`, so only people with a code can sign up. Send them
 `https://app.costorah.com/?invite=CST-XXXX-XXXX-XXXX`. Set `COSTORAH_SIGNUP=open` in `/etc/costorah/cloud.env` to
 let anyone sign up. Billing stays off (every account gets every feature) until the Stripe settings are added; see the
-README and `docs/LAUNCH.md`.
+README and `docs/LAUNCH.md`. For the Android app, add `COSTORAH_ANDROID_CERT_SHA256` there too: the
+[guide](../../docs/GUIDE.md#costorah-cloud-optional) says how to read the fingerprint.
 
 ## Backups
 
