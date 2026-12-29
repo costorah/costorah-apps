@@ -37,6 +37,7 @@
 		CFDBFE70F313C84BD7F108E6 /* RecoveryCodesView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7A374B05264264B28B5ACAE7 /* RecoveryCodesView.swift */; };
 		D415647603933DE3FFC9E5D4 /* AppModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = 01640F5E7CA17A4505369776 /* AppModel.swift */; };
 		EB983222AE8867B6C5E6FACE /* CloudClient.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7D27C1D5F75393C1153B6670 /* CloudClient.swift */; };
+		EC956F3B2724BA5D6B407664 /* Components.swift in Sources */ = {isa = PBXBuildFile; fileRef = B86BDA337391803683CFBD2E /* Components.swift */; };
 		F406DBB45BD837420CAFBF12 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = DF5A9819F391BF7E3120B9DD /* Assets.xcassets */; };
 		FE05F9021BB92466C20AB692 /* B64URL.swift in Sources */ = {isa = PBXBuildFile; fileRef = F9FF34DAF26B5E8F1217C7B8 /* B64URL.swift */; };
 /* End PBXBuildFile section */
@@ -62,6 +63,7 @@
 		7D27C1D5F75393C1153B6670 /* CloudClient.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CloudClient.swift; sourceTree = "<group>"; };
 		94702D061CD353BFE343EFFF /* CostorahTests.xctest */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.cfbundle; path = CostorahTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
 		A68C279B14BA878898A5C9E6 /* PasskeySetupTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PasskeySetupTests.swift; sourceTree = "<group>"; };
+		B86BDA337391803683CFBD2E /* Components.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Components.swift; sourceTree = "<group>"; };
 		BC60CF4A4C777621A6BFEEA9 /* Fakes.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Fakes.swift; sourceTree = "<group>"; };
 		BF50A1DC2E0745D6ECC0C466 /* Costorah.app */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.application; path = Costorah.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		DF5A9819F391BF7E3120B9DD /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
@@ -94,6 +96,7 @@
 			children = (
 				2C13F69F2078FF9FCAF7D77C /* AccountView.swift */,
 				32F351D2CE9F40E5256B045A /* ApprovalsView.swift */,
+				B86BDA337391803683CFBD2E /* Components.swift */,
 				4CAE41B089D0DBAE96D0668C /* KillView.swift */,
 				7A374B05264264B28B5ACAE7 /* RecoveryCodesView.swift */,
 				7B517649A2EC1F31F48A0057 /* RootView.swift */,
@@ -250,6 +253,7 @@
 				A5437A67793ED7CE36370A44 /* Challenge.swift in Sources */,
 				EB983222AE8867B6C5E6FACE /* CloudClient.swift in Sources */,
 				34AD09A6794AFE1968F35BD3 /* CloudOrigin.swift in Sources */,
+				EC956F3B2724BA5D6B407664 /* Components.swift in Sources */,
 				022CDB8111605AAFA5A9EB5E /* CostorahApp.swift in Sources */,
 				13875C99624FD7F1993DE138 /* KillView.swift in Sources */,
 				1549C0BA50D0E85AC65326F0 /* Models.swift in Sources */,

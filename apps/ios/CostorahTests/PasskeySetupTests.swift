@@ -1,3 +1,4 @@
+import AuthenticationServices
 import XCTest
 
 final class PasskeySetupTests: XCTestCase {
@@ -34,5 +35,15 @@ final class PasskeySetupTests: XCTestCase {
         XCTAssertNil(passkeyProblem(link: refused, file: .unreadable, host: "cloud.test"))
         XCTAssertNotNil(passkeyProblem(link: refused, file: .missing, host: "cloud.test"))
         XCTAssertNotNil(passkeyProblem(link: refused, file: .otherApps, host: "cloud.test"))
+    }
+
+    func testErrorsFromThePasskeySheet() {
+        func error(_ code: Int, _ reason: String = "") -> CloudError {
+            passkeyError(NSError(domain: ASAuthorizationError.errorDomain, code: code, userInfo: [NSLocalizedFailureReasonErrorKey: reason]), host: "cloud.test")
+        }
+        guard case .cancelled = error(1001) else { return XCTFail() }
+        guard case .alreadyHasPasskey = error(1006) else { return XCTFail() }
+        guard case .passkeyFailed(_, true) = error(1004, "Application is not associated with domain cloud.test") else { return XCTFail() }
+        guard case .passkeyFailed(_, false) = error(1004, "Please try again in a few seconds") else { return XCTFail() }
     }
 }

@@ -2,6 +2,7 @@ import SwiftUI
 
 struct UndoView: View {
     @EnvironmentObject var model: AppModel
+    @Environment(\.dynamicTypeSize) private var textSize
 
     var body: some View {
         NavigationStack {
@@ -12,23 +13,25 @@ struct UndoView: View {
                             .font(.footnote)
                             .foregroundStyle(Theme.quiet)
                             .listRowBackground(Color.clear)
+                        if let why = model.undoError {
+                            Notice(text: offlineText(since: model.undoRead, why: why))
+                                .listRowInsets(EdgeInsets())
+                                .listRowBackground(Color.clear)
+                        }
                     }
                     Section(header: Text(countTitle)) {
                         ForEach(files) { f in
-                            undoRow(f)
+                            undoRow(f).listRowBackground(Theme.panel)
                         }
+                    }
+                    if !free.isEmpty, textSize.isAccessibilitySize {
+                        putBackButton
+                            .listRowInsets(EdgeInsets())
+                            .listRowBackground(Color.clear)
                     }
                 }
                 .scrollContentBackground(.hidden)
-                if !free.isEmpty {
-                    Button(putBackTitle) {
-                        let chosen = files.filter { model.pickedUndo.contains($0.key) }
-                        Task { await model.putBack(chosen) }
-                    }
-                    .buttonStyle(GoButton())
-                    .disabled(model.pickedUndo.isEmpty || model.undo?.can_approve != true || model.busy)
-                    .padding(16)
-                }
+                if !free.isEmpty, !textSize.isAccessibilitySize { putBackButton.padding(16) }
             }
             .background(Theme.ink.ignoresSafeArea())
             .navigationTitle("Deleted files")
@@ -47,6 +50,13 @@ struct UndoView: View {
         }
     }
 
+    private var putBackButton: some View {
+        ActionButton(putBackTitle) {
+            await model.putBack(files.filter { model.pickedUndo.contains($0.key) })
+        }
+        .disabled(model.pickedUndo.isEmpty || model.undo?.can_approve != true)
+    }
+
     private var files: [UndoFile] { model.undo?.files ?? [] }
     private var free: [UndoFile] { files.filter(\.isFree) }
 
@@ -62,30 +72,47 @@ struct UndoView: View {
         return "Put \(n) \(n == 1 ? "file" : "files") back with passkey"
     }
 
+    @ViewBuilder
     private func undoRow(_ f: UndoFile) -> some View {
-        HStack(alignment: .top) {
-            if f.isFree {
-                Button {
-                    if model.pickedUndo.contains(f.key) { model.pickedUndo.remove(f.key) }
-                    else { model.pickedUndo.insert(f.key) }
-                } label: {
-                    Image(systemName: model.pickedUndo.contains(f.key) ? "checkmark.circle.fill" : "circle")
+        if f.isFree {
+            let picked = model.pickedUndo.contains(f.key)
+            Button {
+                if picked { model.pickedUndo.remove(f.key) } else { model.pickedUndo.insert(f.key) }
+            } label: {
+                HStack(alignment: .firstTextBaseline, spacing: 12) {
+                    Image(systemName: picked ? "checkmark.circle.fill" : "circle")
+                        .font(.title3)
+                        .foregroundStyle(picked ? Theme.go : Theme.quiet)
+                    details(f)
+                    Spacer(minLength: 0)
                 }
-                .buttonStyle(.plain)
+                .contentShape(Rectangle())
             }
-            VStack(alignment: .leading, spacing: 2) {
-                Text(f.file).font(.body.weight(.medium))
-                Text([f.project, f.agent, f.device, ago(f.ts)].filter { !$0.isEmpty }.joined(separator: ", "))
-                    .font(.caption)
-                    .foregroundStyle(Theme.quiet)
-                if f.state == "failed", !f.why.isEmpty {
-                    Text(f.why).font(.caption).foregroundStyle(Theme.deny)
-                }
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel("\(f.file), \(about(f))")
+            .accessibilityAddTraits(picked ? [.isButton, .isSelected] : .isButton)
+        } else {
+            AdaptiveRow {
+                details(f)
+            } trail: {
+                stateChip(f)
             }
-            Spacer()
-            stateChip(f)
+            .opacity(0.7)
         }
-        .opacity(f.isFree ? 1 : 0.7)
+    }
+
+    private func details(_ f: UndoFile) -> some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Text(f.file).font(.body.weight(.medium)).foregroundStyle(Theme.paper)
+            Text(about(f)).font(.caption).foregroundStyle(Theme.quiet)
+            if f.state == "failed", !f.why.isEmpty {
+                Text(f.why).font(.caption).foregroundStyle(Theme.deny)
+            }
+        }
+    }
+
+    private func about(_ f: UndoFile) -> String {
+        [f.project, f.agent, f.device, ago(f.ts)].filter { !$0.isEmpty }.joined(separator: ", ")
     }
 
     @ViewBuilder

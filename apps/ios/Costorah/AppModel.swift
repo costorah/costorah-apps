@@ -15,10 +15,18 @@ final class AppModel: ObservableObject {
     @Published var approvals: ApprovalsPayload?
     /// Why the last read of the requests failed. While it is set, `approvals` is old.
     @Published private(set) var approvalsError: String?
+    @Published private(set) var approvalsRead: Date?
     @Published private(set) var kill: KillSwitch = .checking
     @Published private(set) var stopping = false
     @Published var undo: UndoPayload?
-    @Published var signupMode: String = "open"
+    @Published private(set) var undoError: String?
+    @Published private(set) var undoRead: Date?
+    @Published private(set) var accountError: String?
+    @Published private(set) var accountRead: Date?
+    /// Nil until the cloud has said who may sign up.
+    @Published private(set) var signupMode: String?
+    /// Why the cloud at the current origin did not answer before sign-in.
+    @Published private(set) var originProblem: String?
     @Published var toast: String?
     @Published var toastIsError = false
     @Published var busy = false
@@ -27,8 +35,11 @@ final class AppModel: ObservableObject {
     @Published private(set) var recovery: RecoveryStatus?
     /// Why this phone cannot make a passkey for the cloud, found before any code is asked for.
     @Published private(set) var setupProblem: String?
+    /// The cloud took the codes, and only the passkey is missing.
+    @Published private(set) var codeAccepted = false
     @Published var undoSkew: Int64 = 0
-    @Published var keptUndo: Set<String>
+    /// Oldest first, so that the limit drops the oldest.
+    @Published private(set) var keptUndo: [String]
     @Published var pickedUndo: Set<String> = []
 
     let passkeys: Passkeys
@@ -40,7 +51,13 @@ final class AppModel: ObservableObject {
     private var epoch = 0
     /// Goes up with every read of the phone state, so a slow old answer cannot replace a newer one.
     private var phoneRead = 0
-    private var ceremony: OpenCeremony?
+    private var ceremony: OpenCeremony? {
+        didSet {
+            codeAccepted = ceremony != nil
+            endCeremonyInTime()
+        }
+    }
+    private var ceremonyTask: Task<Void, Never>?
     private var signingIn = false
 
     init(client: CloudClient? = nil, passkeys: Passkeys? = nil, codesStore: UnsavedCodesStore? = nil) {
@@ -50,11 +67,7 @@ final class AppModel: ObservableObject {
         self.passkeys = passkeys ?? PasskeyClient()
         self.codesStore = codesStore ?? KeychainCodesStore()
         originText = self.client.originString
-        if let data = UserDefaults.standard.array(forKey: "costorah.undoKept") as? [String] {
-            keptUndo = Set(data)
-        } else {
-            keptUndo = []
-        }
+        keptUndo = UserDefaults.standard.stringArray(forKey: "costorah.undoKept") ?? []
         unsavedCodes = self.codesStore.load()
         if self.client.hasSession { sessionCheck = .checking }
     }
@@ -85,31 +98,51 @@ final class AppModel: ObservableObject {
             await refreshPhone()
         } else if sessionCheck != .none {
             await refreshSession()
+        } else if signupMode == nil {
+            await loadSignupMode()
         }
     }
 
-    func applyOrigin(_ raw: String, persist: Bool) async {
+    /// False when the address cannot be used. Then nothing changes, and a signed-in person stays signed in.
+    @discardableResult
+    func applyOrigin(_ raw: String, persist: Bool) async -> Bool {
+        let url: URL
         do {
-            let url = try CloudOrigin.normalize(raw)
-            if url != client.origin {
-                client.clearCookies()
-                forgetAccount()
-                setupProblem = nil
-            }
-            client.setOrigin(url)
-            originText = client.originString
-            if persist { CloudOrigin.stored = originText }
+            url = try CloudOrigin.normalize(raw)
         } catch {
             say(error.localizedDescription, error: true)
+            return false
         }
+        if url != client.origin {
+            let old = client.originString
+            if client.hasSession {
+                let heard = await endSession()
+                say(heard ? "Signed out of \(old)." : "Signed out of \(old) on this phone. That cloud did not answer, so it may still list this session.")
+            }
+            forgetAccount()
+            setupProblem = nil
+            originProblem = nil
+            signupMode = nil
+            client.setOrigin(url)
+        } else if me != nil {
+            say("This app already uses \(client.originString).")
+        }
+        originText = client.originString
+        if persist { CloudOrigin.stored = originText }
+        await loadSignupMode()
+        return true
     }
 
     func loadSignupMode() async {
+        let asked = client.origin
         do {
             let m: SignupMode = try await client.get("/v1/signup/mode")
+            guard asked == client.origin else { return }
             signupMode = m.mode
+            originProblem = nil
         } catch {
-            signupMode = "open"
+            guard asked == client.origin, !isCancellation(error) else { return }
+            originProblem = "\(client.originString) does not answer as a Costorah cloud. Check the address and your connection. The app keeps trying. (\(error.localizedDescription))"
         }
     }
 
@@ -121,8 +154,13 @@ final class AppModel: ObservableObject {
         sessionCheck = .none
         approvals = nil
         approvalsError = nil
+        approvalsRead = nil
         kill = .checking
         undo = nil
+        undoError = nil
+        undoRead = nil
+        accountError = nil
+        accountRead = nil
         pickedUndo = []
         recovery = nil
         ceremony = nil
@@ -144,6 +182,8 @@ final class AppModel: ObservableObject {
             let answer: Me = try await client.get("/v1/me")
             guard asked == epoch else { return }
             me = answer
+            accountRead = Date()
+            accountError = nil
             sessionCheck = .none
             if let unsavedCodes, !unsavedCodes.belongs(to: answer.email, at: client.originString) { dropCodes() }
             await refreshPhone()
@@ -157,6 +197,24 @@ final class AppModel: ObservableObject {
         }
     }
 
+    /// The Account tab's own read, for laptops that come online and passkeys added elsewhere.
+    func refreshAccount() async {
+        guard me != nil, !signingIn else { return }
+        let asked = epoch
+        do {
+            let answer: Me = try await client.get("/v1/me")
+            guard asked == epoch else { return }
+            me = answer
+            accountRead = Date()
+            accountError = nil
+        } catch {
+            guard asked == epoch, !isCancellation(error) else { return }
+            if (error as? CloudError)?.status == 401 { return sessionEnded() }
+            accountError = error.localizedDescription
+        }
+        await loadRecovery()
+    }
+
     func refreshPhone() async {
         guard me != nil, !signingIn else { return }
         phoneRead += 1
@@ -165,6 +223,7 @@ final class AppModel: ObservableObject {
             let answer: ApprovalsPayload = try await client.get("/v1/approvals")
             guard read == phoneRead else { return }
             approvals = answer
+            approvalsRead = Date()
             approvalsError = nil
             kill = KillSwitch(on: answer.kill?.on == true)
         } catch {
@@ -179,9 +238,15 @@ final class AppModel: ObservableObject {
             let answer: UndoPayload = try await client.get("/v1/undo")
             guard read == phoneRead else { return }
             undo = answer
+            undoRead = Date()
+            undoError = nil
             undoSkew = answer.now - Int64(Date().timeIntervalSince1970)
             pickedUndo.formIntersection(answer.files.filter(\.isFree).map(\.key))
-        } catch {}
+        } catch {
+            guard read == phoneRead, !isCancellation(error) else { return }
+            if (error as? CloudError)?.status == 401 { return sessionEnded() }
+            undoError = error.localizedDescription
+        }
     }
 
     private func isCancellation(_ error: Error) -> Bool {
@@ -267,7 +332,24 @@ final class AppModel: ObservableObject {
         }
     }
 
-    func clearSetupProblem() { setupProblem = nil }
+    /// Leaves sign-up or recovery, so nothing from it carries over to the next try.
+    func leaveSetup() {
+        setupProblem = nil
+        ceremony = nil
+    }
+
+    /// The accepted codes are spent, so when the time is up the person needs a new one.
+    private func endCeremonyInTime() {
+        ceremonyTask?.cancel()
+        guard let until = ceremony?.until else { return }
+        ceremonyTask = Task { [weak self] in
+            try? await Task.sleep(nanoseconds: UInt64(max(0, until.timeIntervalSinceNow) * 1_000_000_000))
+            while !Task.isCancelled, self?.busy == true { try? await Task.sleep(nanoseconds: 500_000_000) }
+            guard !Task.isCancelled, let self else { return }
+            self.ceremony = nil
+            self.say("The passkey was not made in time, so your code no longer works. Ask for a new one.", error: true)
+        }
+    }
 
     /// Sign-up and recovery use up a code before the passkey is made, so they start only where iOS can finish them.
     private func canMakePasskey(otherwise consequence: String) async -> Bool {
@@ -332,7 +414,12 @@ final class AppModel: ObservableObject {
         await run {
             try await withFreshSession {
                 let start: CeremonyStart = try await client.post("/v1/passkeys/start", json: [:] as [String: Any])
-                let cred = try await passkeys.register(options: start.options.publicKey)
+                let cred: [String: Any]
+                do {
+                    cred = try await passkeys.register(options: start.options.publicKey)
+                } catch CloudError.alreadyHasPasskey {
+                    throw CloudError.message("This phone already has a passkey for this account, so there is nothing to add.")
+                }
                 let _: AddKeyFinish = try await client.post("/v1/passkeys/finish", json: [
                     "ceremony": start.ceremony,
                     "credential": cred,
@@ -355,10 +442,21 @@ final class AppModel: ObservableObject {
     }
 
     func logout() async {
-        do { try await client.postOK("/v1/logout") } catch {}
+        let heard = await endSession()
+        say(heard ? "Signed out." : "Signed out on this phone. The cloud did not answer, so it may still list this session.")
+    }
+
+    /// Always signs this phone out. True when the cloud ended the session too.
+    private func endSession() async -> Bool {
+        var heard = true
+        do {
+            try await client.postOK("/v1/logout")
+        } catch {
+            heard = (error as? CloudError)?.status == 401
+        }
         client.clearCookies()
         forgetAccount()
-        say("Signed out.")
+        return heard
     }
 
     func answer(_ request: Approval, decision: String) async {
@@ -382,36 +480,43 @@ final class AppModel: ObservableObject {
     }
 
     func keepDeleted(_ files: [UndoFile]) {
-        for f in files { keptUndo.insert(f.key) }
-        let trimmed = Array(keptUndo).suffix(500)
-        keptUndo = Set(trimmed)
-        UserDefaults.standard.set(Array(keptUndo), forKey: "costorah.undoKept")
+        let new = files.map(\.key).filter { !keptUndo.contains($0) }
+        keptUndo = Array((keptUndo + new).suffix(500))
+        UserDefaults.standard.set(keptUndo, forKey: "costorah.undoKept")
     }
 
     func putBack(_ files: [UndoFile]) async {
         await run {
             guard let undo else { throw CloudError.message("The undo list is not loaded yet.") }
             guard !files.isEmpty else { throw CloudError.message("Those files are no longer on the list, so nothing was asked for.") }
-            var byDevice: [String: [String]] = [:]
-            for f in files { byDevice[f.device_id, default: []].append(f.offer) }
-            for (device, offers) in byDevice {
+            let laptops = Dictionary(grouping: files, by: \.device_id).sorted { $0.value[0].device < $1.value[0].device }
+            var asked: [String] = []
+            for (device, group) in laptops {
+                let offers = group.map(\.offer)
                 let askedAt = Int64(Date().timeIntervalSince1970) + undoSkew
                 let ch = Challenge.undo(device: device, askedAt: askedAt, offers: offers)
-                let assertion = try await passkeys.assert(challenge: ch, rpId: undo.rp_id, credentialIds: undo.credentials)
-                try await client.postOK("/v1/undo", json: [
-                    "device_id": device,
-                    "offers": offers.sorted(),
-                    "asked_at": askedAt,
-                    "assertion": [
-                        "cred_id": assertion.cred_id,
-                        "authenticator_data": assertion.authenticator_data,
-                        "client_data_json": assertion.client_data_json,
-                        "signature": assertion.signature,
-                    ],
-                ])
+                do {
+                    let assertion = try await passkeys.assert(challenge: ch, rpId: undo.rp_id, credentialIds: undo.credentials)
+                    try await client.postOK("/v1/undo", json: [
+                        "device_id": device,
+                        "offers": offers.sorted(),
+                        "asked_at": askedAt,
+                        "assertion": [
+                            "cred_id": assertion.cred_id,
+                            "authenticator_data": assertion.authenticator_data,
+                            "client_data_json": assertion.client_data_json,
+                            "signature": assertion.signature,
+                        ],
+                    ])
+                } catch where !asked.isEmpty {
+                    let missed = laptops.dropFirst(asked.count).map { $0.value[0].device }.joined(separator: ", ")
+                    say("Asked \(asked.joined(separator: ", ")), but not \(missed). \(error.localizedDescription)", error: true)
+                    return await refreshPhone()
+                }
+                asked.append(group[0].device)
                 for o in offers { pickedUndo.remove(device + "/" + o) }
             }
-            say("Asked the laptop to put the files back.")
+            say("Asked \(asked.joined(separator: ", ")) to put the files back.")
             await refreshPhone()
         }
     }
@@ -492,9 +597,14 @@ final class AppModel: ObservableObject {
 
     private func run(_ work: () async throws -> Void) async {
         busy = true
+        toast = nil
         defer { busy = false }
         do {
             try await work()
+        } catch CloudError.passkeyFailed(let why, let namesHost) {
+            let link = namesHost ? .refused(namesHost: true) : await passkeys.link(to: originHost)
+            let file = link == .linked ? .unreadable : await client.associationFile(bundleId: Bundle.main.bundleIdentifier ?? "")
+            say(passkeyProblem(link: link, file: file, host: originHost) ?? CloudError.passkeyFailed(why, namesHost: false).localizedDescription, error: true)
         } catch {
             say(error.localizedDescription, error: true)
         }

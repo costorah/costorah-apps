@@ -47,7 +47,7 @@ final class AppModelTests: XCTestCase {
         XCTAssertFalse(sent)
         XCTAssertTrue(model.setupProblem?.contains("cloud.test") == true)
 
-        model.clearSetupProblem()
+        model.leaveSetup()
         await model.recoverSend(email: "a@example.com")
         XCTAssertNotNil(model.setupProblem)
         XCTAssertEqual(FakeCloud.requests.filter { $0.hasPrefix("POST") }, [])
@@ -215,5 +215,119 @@ final class AppModelTests: XCTestCase {
         XCTAssertTrue(model.toastIsError)
         XCTAssertEqual(passkeys.prompts, 0)
         XCTAssertFalse(FakeCloud.requests.contains("POST /v1/undo"))
+    }
+
+    func testAPartlySentRequestSaysWhichLaptopsWereAsked() async {
+        FakeCloud["GET /v1/undo"] = .json(200, #"""
+        {"files":[
+          {"device_id":"d1","device":"Air","offer":"a","file":"a.txt","project":"","agent":"","ts":1,"state":"offered","why":"","news":false,"listed":true},
+          {"device_id":"d2","device":"Pro","offer":"b","file":"b.txt","project":"","agent":"","ts":1,"state":"offered","why":"","news":false,"listed":true}
+        ],"now":1,"rp_id":"cloud.test","credentials":["c"],"can_approve":true}
+        """#)
+        FakeCloud["POST /v1/undo"] = Canned.ok
+        let model = await signedIn()
+        passkeys.failAfter = 1
+        passkeys.failure = CloudError.cancelled
+        await model.putBack(model.undo!.files)
+        XCTAssertTrue(model.toastIsError)
+        XCTAssertEqual(model.toast, "Asked Air, but not Pro. The passkey prompt was cancelled.")
+        XCTAssertEqual(FakeCloud.requests.filter { $0 == "POST /v1/undo" }.count, 1)
+    }
+
+    func testTheKeepDeletedListDropsTheOldest() async throws {
+        UserDefaults.standard.removeObject(forKey: "costorah.undoKept")
+        defer { UserDefaults.standard.removeObject(forKey: "costorah.undoKept") }
+        let model = newModel()
+        for i in 0..<502 {
+            guard case .json(_, let body) = Canned.undo(["\(i)"]) else { return XCTFail() }
+            model.keepDeleted(try JSONDecoder().decode(UndoPayload.self, from: Data(body.utf8)).files)
+        }
+        XCTAssertEqual(model.keptUndo.count, 500)
+        XCTAssertEqual(model.keptUndo.first, "dev/2")
+        XCTAssertEqual(newModel().keptUndo.last, "dev/501")
+    }
+
+    // MARK: Origin
+
+    func testAnUnusableOriginChangesNothing() async {
+        let model = await signedIn()
+        let changed = await model.applyOrigin("not an address", persist: false)
+        XCTAssertFalse(changed)
+        XCTAssertNotNil(model.me)
+        XCTAssertFalse(FakeCloud.requests.contains("POST /v1/logout"))
+    }
+
+    func testANewOriginBringsItsOwnSignUpMode() async {
+        FakeCloud["GET /v1/signup/mode"] = .json(200, #"{"mode":"open"}"#)
+        let model = await signedIn()
+        await model.loadSignupMode()
+        XCTAssertEqual(model.signupMode, "open")
+        FakeCloud["GET /v1/signup/mode"] = .json(200, #"{"mode":"invite"}"#)
+        await model.applyOrigin("https://other.test", persist: false)
+        XCTAssertEqual(model.signupMode, "invite")
+        XCTAssertNil(model.me)
+        XCTAssertTrue(FakeCloud.requests.contains("POST /v1/logout"))
+    }
+
+    func testAnOriginThatDoesNotAnswerIsReportedAndRetried() async {
+        FakeCloud["GET /v1/signup/mode"] = .offline
+        let model = newModel()
+        await model.applyOrigin("https://other.test", persist: false)
+        XCTAssertNil(model.signupMode)
+        XCTAssertTrue(model.originProblem?.contains("https://other.test") == true)
+        FakeCloud["GET /v1/signup/mode"] = .json(200, #"{"mode":"invite"}"#)
+        await model.refresh()
+        XCTAssertEqual(model.signupMode, "invite")
+        XCTAssertNil(model.originProblem)
+    }
+
+    // MARK: Messages
+
+    func testOldDataIsMarkedAsOld() async {
+        let model = await signedIn()
+        FakeCloud["GET /v1/undo"] = .offline
+        FakeCloud["GET /v1/me"] = .offline
+        await model.refreshPhone()
+        await model.refreshAccount()
+        XCTAssertNotNil(model.undoError)
+        XCTAssertNotNil(model.undoRead)
+        XCTAssertNotNil(model.accountError)
+        XCTAssertNotNil(model.me)
+    }
+
+    func testSignOutSaysWhenTheCloudDidNotHear() async {
+        let model = await signedIn()
+        FakeCloud["POST /v1/logout"] = .offline
+        await model.logout()
+        XCTAssertNil(model.me)
+        XCTAssertFalse(model.client.hasSession)
+        XCTAssertTrue(model.toast?.contains("did not answer") == true)
+
+        FakeCloud["POST /v1/logout"] = Canned.ok
+        await model.logout()
+        XCTAssertEqual(model.toast, "Signed out.")
+    }
+
+    func testARefusedPasskeyIsExplained() async {
+        FakeCloud["POST /v1/login/start"] = Canned.ceremony
+        let model = newModel()
+        passkeys.failure = CloudError.passkeyFailed("why", namesHost: true)
+        await model.signIn(email: "a@example.com")
+        XCTAssertTrue(model.toast?.contains("apple-app-site-association") == true)
+
+        passkeys.failure = CloudError.passkeyFailed("Something else.", namesHost: false)
+        await model.signIn(email: "a@example.com")
+        XCTAssertEqual(model.toast, "iOS could not use a passkey. Something else.")
+    }
+
+    func testAcceptedCodesAreForgottenWhenThePersonLeaves() async {
+        passkeys.failure = CloudError.cancelled
+        let model = newModel()
+        await signUp(model)
+        XCTAssertTrue(model.codeAccepted)
+        model.leaveSetup()
+        XCTAssertFalse(model.codeAccepted)
+        await signUp(model)
+        XCTAssertEqual(FakeCloud.requests.filter { $0 == "POST /v1/signup/verify" }.count, 2)
     }
 }

@@ -44,12 +44,12 @@ The unit tests are in `CostorahTests`. They cover the app's logic with canned cl
 
 ## Point the app at a cloud origin
 
-On the sign-in screen, tap **Cloud origin** and enter the origin, for example:
+On the sign-in screen, tap **Cloud origin**, enter the origin and tap **Use this origin**, for example:
 
 - `https://app.costorah.com` (default)
 - `http://localhost:8787` (local `costorah-cloud`; App Transport Security allows local networking)
 
-The same setting is on **Account** after you sign in. Saving a new origin signs you out.
+The same setting is on **Account** after you sign in. Saving a new origin signs you out. An address the app cannot use changes nothing. If the cloud does not answer, the sign-in screen says so and keeps trying.
 
 The origin must match `COSTORAH_CLOUD_ORIGIN` on the server. Passkeys are bound to that host.
 
@@ -77,7 +77,7 @@ Approving, putting files back, and turning the kill switch off always ask for a 
 
 The cloud shows recovery codes once. Until you confirm that you saved them, the app keeps them in this phone's Keychain (never synced or moved to another device), so closing the app does not lose them. They are removed when you confirm, sign out, change the origin, or sign in to another account.
 
-If the cloud does not answer when the app opens, you stay signed in, and the app keeps trying.
+If the cloud does not answer when the app opens, you stay signed in, and the app keeps trying. If it stops answering later, each tab says when it was last updated.
 
 The session is the same cookie the web app uses (`__Host-costorah` on HTTPS, `costorah_session` on HTTP localhost). Write requests send `Origin` equal to the configured cloud origin, because the server currently rejects cookie-authenticated changes whose `Origin` header is missing or different.
 
@@ -105,7 +105,7 @@ The client is implemented against the current API. Completing a native passkey c
 
 5. **Self-hosted or localhost origins.** A host other than `app.costorah.com` needs its associated domain in the entitlement, a matching AASA file, and HTTPS (passkeys do not run on plain HTTP except some localhost browser cases). `http://localhost` is useful for API checks; native passkeys against a local HTTP origin will not match the production RP.
 
-Until (1)–(3) are in place, the UI still runs: you can set the origin, open every screen, and the app will call the real passkey APIs. Sign-in and passkey-signed actions will show the AuthenticationServices error instead of a fake approval.
+Until (1)–(3) are in place, the UI still runs: you can set the origin, open every screen, and the app will call the real passkey APIs. Sign-in and passkey-signed actions say that iOS has not linked the app to that host. They never show a fake approval.
 
 Sign-up and recovery use up an e-mail code, and sign-up can use up an invite, before the passkey is made. So the app first asks iOS whether it links this app to the cloud's host. It does this with a silent passkey request that shows nothing on screen. If iOS refuses, no code is requested and the app says what is missing. The association file is read only to explain the refusal: when iOS accepts the host, sign-up goes ahead whatever the file says.
 

@@ -8,11 +8,17 @@ struct AccountView: View {
     var body: some View {
         NavigationStack {
             List {
+                if let why = model.accountError {
+                    Notice(text: offlineText(since: model.accountRead, why: why))
+                        .listRowInsets(EdgeInsets())
+                        .listRowBackground(Color.clear)
+                }
                 Section("Signed in") {
                     Text(model.me?.email ?? "")
                     Text(sessionsText).foregroundStyle(Theme.quiet)
                     Text("Cloud: \(model.originText)").font(.footnote).foregroundStyle(Theme.quiet)
                 }
+                .listRowBackground(Theme.panel)
                 Section("Passkeys") {
                     ForEach(model.me?.passkeys ?? []) { p in
                         VStack(alignment: .leading, spacing: 2) {
@@ -26,6 +32,7 @@ struct AccountView: View {
                     Button("Add a passkey") { Task { await model.addPasskey() } }
                         .disabled(model.busy)
                 }
+                .listRowBackground(Theme.panel)
                 Section("Recovery codes") {
                     Text(codesLeft)
                         .font(.footnote)
@@ -39,6 +46,7 @@ struct AccountView: View {
                             Text("The old ones stop working.")
                         }
                 }
+                .listRowBackground(Theme.panel)
                 Section("Laptops") {
                     let devices = model.me?.devices ?? []
                     if devices.isEmpty {
@@ -54,31 +62,38 @@ struct AccountView: View {
                         }
                     }
                 }
+                .listRowBackground(Theme.panel)
                 Section("Cloud origin") {
                     TextField("https://app.costorah.com", text: $originDraft)
+                        .accessibilityLabel("Cloud origin")
                         .textInputAutocapitalization(.never)
                         .autocorrectionDisabled()
                         .keyboardType(.URL)
                     Button("Save origin and sign out") {
-                        Task {
-                            await model.logout()
-                            await model.applyOrigin(originDraft, persist: true)
-                        }
+                        Task { await model.applyOrigin(originDraft, persist: true) }
                     }
+                    .disabled(originDraft == model.originText || model.busy)
                 }
+                .listRowBackground(Theme.panel)
                 Section {
                     Button("Sign out", role: .destructive) {
                         Task { await model.logout() }
                     }
                 }
+                .listRowBackground(Theme.panel)
             }
+            .scrollContentBackground(.hidden)
+            .background(Theme.ink.ignoresSafeArea())
             .navigationTitle("Account")
+            .toolbar { if model.busy { ProgressView() } }
             .onAppear { originDraft = model.originText }
-            .task { await model.loadRecovery() }
-            .refreshable {
-                await model.refreshSession()
-                await model.loadRecovery()
+            .task {
+                while !Task.isCancelled {
+                    await model.refreshAccount()
+                    try? await Task.sleep(nanoseconds: 10_000_000_000)
+                }
             }
+            .refreshable { await model.refreshAccount() }
         }
     }
 
@@ -102,7 +117,7 @@ struct AccountView: View {
 
     private func seen(_ d: Laptop) -> String {
         guard let t = d.last_seen else { return "never seen" }
-        if Date().timeIntervalSince1970 - TimeInterval(t) < 180 { return "online now" }
+        if model.accountError == nil, Date().timeIntervalSince1970 - TimeInterval(t) < 180 { return "online now" }
         return "last seen \(Date(timeIntervalSince1970: TimeInterval(t)).formatted())"
     }
 }
