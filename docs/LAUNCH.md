@@ -20,9 +20,10 @@ decisions or accounts only Khan can make.
 | Pause new sign-ups | `COSTORAH_SIGNUP=closed`; existing accounts keep working |
 
 Invite codes look like `CST-7K2M-9QXD-4FTB`. Only their SHA-256 is stored. Each has a number of uses
-(`--uses`, default 1) and an expiry (`--days`, default 30). A use is spent when the person proves their e-mail
-address; if they then give up before making a passkey, the use is gone (guess: simpler than holding it, and codes are
-cheap to make).
+(`--uses`, default 1) and an expiry (`--days`, default 30). A use is spent when the
+account is made. Someone who gives up or fails before that can start again with the same code. A code is not reserved
+for a sign-up that has begun: if its last use goes to someone else, or it is stopped or expires in the meantime, that
+sign-up is refused at the last step and no account is made.
 
 ## Before the beta starts
 

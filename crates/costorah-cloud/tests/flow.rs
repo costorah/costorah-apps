@@ -719,7 +719,7 @@ async fn private_beta_needs_an_invite() {
         let c = t.st.db.lock().unwrap();
         beta::create(&c, 1, 1, 7, "test", costorah_cloud::now()).unwrap().remove(0)
     };
-    // the code works typed loosely; the use is spent only when the e-mail code is right
+    // the code works typed loosely; every step before the passkey checks it
     let loose = code.to_lowercase().replace('-', " ");
     assert_eq!(t.post("/v1/signup/email", json!({ "email": "ana@example.com", "invite": loose })).await.0, StatusCode::OK);
     let mail = mailed_code(&t, "ana@example.com");
@@ -752,6 +752,181 @@ async fn private_beta_needs_an_invite() {
     let mut t = beta_state(Signup::Open);
     assert_eq!(t.get("/v1/signup/mode").await.1["mode"], "open");
     t.signup("cy@example.com", &mut soft()).await;
+}
+
+/// A cloud on the database file `db`, as after a restart when the file is there already.
+fn invite_cloud(db: &std::path::Path, mode: costorah_cloud::beta::Signup) -> T {
+    let mailer = Mailer::memory();
+    let cfg = Config { origin: Url::parse(ORIGIN).unwrap(), db_path: db.to_string_lossy().into(), key_path: None, mail_from: "Costorah <no-reply@localhost>".into(), new_key: false };
+    let st = Arc::new(AppState::new(cfg, mailer.clone()).unwrap().with_signup(mode));
+    T { app: router(st.clone()), st, mailer, cookie: None }
+}
+
+fn new_invite(t: &T, uses: u32) -> String {
+    costorah_cloud::beta::create(&t.st.db(), 1, uses, 7, "test", costorah_cloud::now()).unwrap().remove(0)
+}
+
+/// How many uses the only invite has left, and how many it had.
+fn invite_uses(t: &T) -> (i64, i64) {
+    t.st.db().query_row("SELECT uses_left, used FROM invites", [], |r| Ok((r.get(0)?, r.get(1)?))).unwrap()
+}
+
+/// Everything a finished sign-up leaves: accounts, passkeys, recovery codes, sessions.
+fn made(t: &T) -> [i64; 4] {
+    ["accounts", "passkeys", "recovery_codes", "sessions"].map(|x| t.st.db().query_row(&format!("SELECT COUNT(*) FROM {x}"), [], |r| r.get(0)).unwrap())
+}
+
+/// Sign up to the point where the passkey is made; the body for `/v1/signup/finish`.
+async fn signup_until_finish(t: &mut T, email: &str, invite: Option<&str>) -> Value {
+    let (s, v) = t.post("/v1/signup/email", json!({ "email": email, "invite": invite })).await;
+    assert_eq!(s, StatusCode::OK, "{v}");
+    let code = mailed_code(t, email);
+    let ask = json!({ "email": email, "code": code, "invite": invite });
+    let (s, v) = t.post("/v1/signup/verify", ask.clone()).await;
+    assert_eq!(s, StatusCode::OK, "{v}");
+    assert_eq!(t.post("/v1/signup/verify", ask).await.0, StatusCode::BAD_REQUEST, "an e-mail code starts one sign-up, whatever the invite has left");
+    let cred = soft().do_registration(Url::parse(ORIGIN).unwrap(), serde_json::from_value(v["options"].clone()).unwrap()).unwrap();
+    json!({ "ceremony": v["ceremony"], "credential": cred })
+}
+
+#[tokio::test]
+async fn an_invite_is_used_up_only_by_an_account() {
+    use costorah_cloud::beta::Signup;
+    let mut t = beta_state(Signup::Invite);
+    let invite = new_invite(&t, 1);
+    // given up at the passkey step
+    let left = signup_until_finish(&mut t, "ana@example.com", Some(&invite)).await;
+    assert_eq!(invite_uses(&t), (1, 0));
+    // the plain code is not kept
+    let kept: Vec<u8> = t.st.db().query_row("SELECT invite_hash FROM ceremonies WHERE id=?1", [left["ceremony"].as_str().unwrap()], |r| r.get(0)).unwrap();
+    assert_eq!(kept, t.st.db().query_row("SELECT code_hash FROM invites", [], |r| r.get::<_, Vec<u8>>(0)).unwrap());
+
+    // a passkey answer that does not verify
+    let mut wrong = signup_until_finish(&mut t, "bo@example.com", Some(&invite)).await;
+    wrong["credential"] = left["credential"].clone();
+    assert_eq!(t.post("/v1/signup/finish", wrong).await.0, StatusCode::BAD_REQUEST);
+
+    // a failure after the invite was counted takes the count back, with the account
+    t.st.db().execute("INSERT INTO accounts (id, email, created_at) VALUES ('other', 'other@example.com', 1)", []).unwrap();
+    let taken = signup_until_finish(&mut t, "bo@example.com", Some(&invite)).await;
+    let id = aineb_core::cloudproto::unb64(taken["credential"]["rawId"].as_str().unwrap()).unwrap();
+    t.st.db().execute("INSERT INTO passkeys (cred_id, account_id, passkey_json, name, created_at) VALUES (?1, 'other', '{}', 'x', 1)", [id]).unwrap();
+    let (s, v) = t.post("/v1/signup/finish", taken).await;
+    assert_eq!((s, v["error"].as_str()), (StatusCode::BAD_REQUEST, Some("this passkey is already registered")));
+    assert_eq!((invite_uses(&t), made(&t)), ((1, 0), [1, 1, 0, 0]));
+    assert!(t.cookie.is_none());
+
+    // the same person tries again with the same invite, and it counts once
+    let again = signup_until_finish(&mut t, "bo@example.com", Some(&invite)).await;
+    let (s, v) = t.post("/v1/signup/finish", again.clone()).await;
+    assert_eq!(s, StatusCode::OK, "{v}");
+    assert_eq!((invite_uses(&t), made(&t)), ((0, 1), [2, 2, 10, 1]));
+    assert_eq!(t.post("/v1/signup/finish", again).await.0, StatusCode::BAD_REQUEST, "a sign-up finishes once");
+    assert_eq!((invite_uses(&t), made(&t)), ((0, 1), [2, 2, 10, 1]));
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn sign_ups_racing_for_an_invite_make_one_account() {
+    let mut t = beta_state(costorah_cloud::beta::Signup::Invite);
+    let invite = new_invite(&t, 1);
+    let mut ready = vec![];
+    for i in 0..4 {
+        ready.push(signup_until_finish(&mut t, &format!("r{i}@example.com"), Some(&invite)).await);
+    }
+    let start = Arc::new(tokio::sync::Barrier::new(ready.len()));
+    let tasks: Vec<_> = ready
+        .into_iter()
+        .map(|body| {
+            let mut one = T { app: t.app.clone(), st: t.st.clone(), mailer: t.mailer.clone(), cookie: None };
+            let start = start.clone();
+            tokio::spawn(async move {
+                start.wait().await;
+                let (s, v) = one.post("/v1/signup/finish", body).await;
+                (s, v, one.cookie.is_some())
+            })
+        })
+        .collect();
+    let mut won = 0;
+    for task in tasks {
+        let (s, v, signed_in) = task.await.unwrap();
+        if s == StatusCode::OK {
+            won += 1;
+            assert!(signed_in);
+        } else {
+            assert_eq!(s, StatusCode::FORBIDDEN);
+            assert!(v["error"].as_str().unwrap().contains("invite code was used up"), "{v}");
+            assert!(!signed_in && v["recovery_codes"].is_null());
+        }
+    }
+    assert_eq!((won, invite_uses(&t), made(&t)), (1, (0, 1), [1, 1, 10, 1]));
+}
+
+#[tokio::test]
+async fn an_invite_stopped_or_expired_during_sign_up_is_refused() {
+    for revoked in [true, false] {
+        let mut t = beta_state(costorah_cloud::beta::Signup::Invite);
+        let invite = new_invite(&t, 2);
+        let body = signup_until_finish(&mut t, "ana@example.com", Some(&invite)).await;
+        if revoked {
+            assert_eq!(costorah_cloud::beta::revoke(&t.st.db(), &invite).unwrap(), 1);
+        } else {
+            t.st.db().execute("UPDATE invites SET expires_at=?1", [costorah_cloud::now()]).unwrap();
+        }
+        let (s, v) = t.post("/v1/signup/finish", body).await;
+        assert_eq!(s, StatusCode::FORBIDDEN, "{v}");
+        assert!(v["error"].as_str().unwrap().contains("No account was made"), "{v}");
+        assert_eq!((invite_uses(&t).1, made(&t)), (0, [0; 4]));
+    }
+}
+
+/// The mode is a setting read at start, so it changes with a restart, which a sign-up under way survives.
+#[tokio::test]
+async fn sign_up_goes_by_the_mode_at_its_last_step() {
+    use costorah_cloud::beta::Signup;
+    let d = tempfile::tempdir().unwrap();
+    let db = d.path().join("c.db");
+    let mut t = invite_cloud(&db, Signup::Invite);
+    let invite = new_invite(&t, 5);
+    let a = signup_until_finish(&mut t, "a@example.com", Some(&invite)).await;
+    let b = signup_until_finish(&mut t, "b@example.com", Some(&invite)).await;
+
+    let mut t = invite_cloud(&db, Signup::Closed);
+    let (s, v) = t.post("/v1/signup/finish", a).await;
+    assert_eq!(s, StatusCode::FORBIDDEN);
+    assert!(v["error"].as_str().unwrap().contains("Sign-up is closed"), "{v}");
+    assert_eq!((invite_uses(&t), made(&t)), ((5, 0), [0; 4]));
+
+    // open: no invite is needed, so none is counted
+    let mut t = invite_cloud(&db, Signup::Open);
+    assert_eq!(t.post("/v1/signup/finish", b).await.0, StatusCode::OK);
+    assert_eq!((invite_uses(&t), made(&t)[0]), ((5, 0), 1));
+
+    // started without an invite while anyone could sign up
+    t.cookie = None;
+    let c = signup_until_finish(&mut t, "c@example.com", None).await;
+    let mut t = invite_cloud(&db, Signup::Invite);
+    let (s, v) = t.post("/v1/signup/finish", c).await;
+    assert_eq!(s, StatusCode::FORBIDDEN);
+    assert!(v["error"].as_str().unwrap().contains("needs an invite code"), "{v}");
+    assert_eq!((invite_uses(&t), made(&t)[0]), ((5, 0), 1));
+}
+
+/// The server before this used the invite up when the e-mail was proven, and its database has no `invite_hash`. A
+/// sign-up it started is let through after the update and not counted a second time.
+#[tokio::test]
+async fn sign_ups_under_way_during_the_update_can_finish() {
+    use costorah_cloud::beta::Signup;
+    let d = tempfile::tempdir().unwrap();
+    let db = d.path().join("c.db");
+    let mut t = invite_cloud(&db, Signup::Invite);
+    let invite = new_invite(&t, 1);
+    let body = signup_until_finish(&mut t, "ana@example.com", Some(&invite)).await;
+    t.st.db().execute_batch("UPDATE invites SET uses_left=0, used=1; ALTER TABLE ceremonies DROP COLUMN invite_hash;").unwrap();
+    drop(t);
+    let mut t = invite_cloud(&db, Signup::Invite);
+    let (s, v) = t.post("/v1/signup/finish", body).await;
+    assert_eq!(s, StatusCode::OK, "{v}");
+    assert_eq!((invite_uses(&t), made(&t)), ((0, 1), [1, 1, 10, 1]));
 }
 
 #[tokio::test]
