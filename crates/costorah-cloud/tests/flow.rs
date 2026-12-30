@@ -1292,3 +1292,54 @@ async fn cp16_an_account_can_be_deleted() {
     }
     assert_eq!(c.query_row("SELECT COUNT(*) FROM accounts", [], |r| r.get::<_, i64>(0)).unwrap(), 1);
 }
+
+const ASSETLINKS: &str = "/.well-known/assetlinks.json";
+
+/// A cloud on an https origin, asked the way Google asks: no cookie, no Origin header.
+async fn assetlinks(setting: Option<&str>) -> axum::response::Response {
+    let cfg = Config { origin: Url::parse("https://app.costorah.example").unwrap(), db_path: ":memory:".into(), key_path: None, mail_from: "x@example.com".into(), new_key: false };
+    let certs = setting.map(|v| costorah_cloud::android::parse_fingerprints(v).unwrap()).unwrap_or_default();
+    let st = Arc::new(AppState::new(cfg, Mailer::memory()).unwrap().with_android_certs(certs));
+    router(st).oneshot(Request::builder().uri(ASSETLINKS).header("host", "app.costorah.example").body(Body::empty()).unwrap()).await.unwrap()
+}
+
+#[tokio::test]
+async fn assetlinks_is_404_until_set_up() {
+    let res = assetlinks(None).await;
+    assert_eq!(res.status(), StatusCode::NOT_FOUND);
+    assert!(res.into_body().collect().await.unwrap().to_bytes().is_empty());
+}
+
+#[tokio::test]
+async fn assetlinks_names_the_android_app() {
+    let (a, b) = (["ab"; 32].join(":"), ["0C"; 32].join(":"));
+    for (setting, want) in [(a.clone(), vec![a.to_uppercase()]), (format!("{a}, {b}"), vec![a.to_uppercase(), b.clone()])] {
+        let res = assetlinks(Some(&setting)).await;
+        assert_eq!(res.status(), StatusCode::OK);
+        assert_eq!(res.headers()["content-type"], "application/json");
+        let body: Value = serde_json::from_slice(&res.into_body().collect().await.unwrap().to_bytes()).unwrap();
+        assert_eq!(
+            body,
+            json!([{
+                "relation": ["delegate_permission/common.handle_all_urls", "delegate_permission/common.get_login_creds"],
+                "target": { "namespace": "android_app", "package_name": "com.costorah.phone", "sha256_cert_fingerprints": want }
+            }])
+        );
+    }
+}
+
+/// The server itself, so that the setting's name and its check at startup are tested too.
+#[test]
+fn a_malformed_android_fingerprint_stops_the_server() {
+    let d = tempfile::tempdir().unwrap();
+    let out = std::process::Command::new(env!("CARGO_BIN_EXE_costorah-cloud"))
+        .current_dir(d.path())
+        .env("COSTORAH_CLOUD_ORIGIN", ORIGIN)
+        .env("COSTORAH_CLOUD_LISTEN", "127.0.0.1:0")
+        .env("COSTORAH_ANDROID_CERT_SHA256", ["ab"; 20].join(":"))
+        .output()
+        .unwrap();
+    let err = String::from_utf8_lossy(&out.stderr);
+    assert_eq!(out.status.code(), Some(1), "{err}");
+    assert!(err.contains("COSTORAH_ANDROID_CERT_SHA256: fingerprint 1 has 20 bytes (that is a SHA-1 fingerprint)"), "{err}");
+}

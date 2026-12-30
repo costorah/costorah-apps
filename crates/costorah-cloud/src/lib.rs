@@ -28,6 +28,7 @@
 //! | DELETE | /v1/devices/{id} | web session (signed in in the last 10 minutes) | remove |
 //! | DELETE | /v1/account `{email}` | web session (signed in in the last 10 minutes) | delete the account and everything in it |
 //! | GET | /healthz | anyone | does the server and its database answer |
+//! | GET | /.well-known/assetlinks.json | anyone | the Android app of this domain (404 unless set up, see `android.rs`) |
 //! | GET/PUT | /v1/policy | web session (saving: signed in in the last 10 minutes) | rules and spending limits for every device |
 //! | GET  | /v1/usage | web session | counts only |
 //! | POST | /v1/device/code | laptop | RFC 8628 device authorization, with proof of the device key |
@@ -38,6 +39,7 @@
 //! | POST | /v1/device/heartbeat | signed device request | last seen, and how many recovery codes are left (the count only) |
 //! | GET  | /v1/server-key | anyone | the cloud's Ed25519 public key |
 
+pub mod android;
 pub mod beta;
 pub mod billing;
 pub mod db;
@@ -176,6 +178,8 @@ pub struct AppState {
     pub billing: Option<billing::Stripe>,
     /// Phase 6: who may sign up (open, invite or closed)
     pub signup: beta::Signup,
+    /// SHA-256 fingerprints of the Android app's signing certificates; none: no assetlinks.json
+    pub android_certs: Vec<String>,
     pub limits: Limits,
     /// when each account saved its rules in the last hour, and a gate so that few of them are checked at once (CP-39)
     saves: Mutex<HashMap<String, Vec<i64>>>,
@@ -235,7 +239,7 @@ impl AppState {
         };
         let vapid = push::vapid_key(&server_key.to_bytes());
         let (events, _) = tokio::sync::watch::channel(0u64);
-        Ok(AppState { cfg, db: Mutex::new(db), webauthn, server_key, mailer, secure, events, vapid, pusher: push::Pusher::from_env(None), billing: None, signup: beta::Signup::Open, limits: Limits::from_env(), saves: Mutex::default(), checking: Arc::new(tokio::sync::Semaphore::new(1)), asked: Mutex::default(), client_salt: rand_bytes() })
+        Ok(AppState { cfg, db: Mutex::new(db), webauthn, server_key, mailer, secure, events, vapid, pusher: push::Pusher::from_env(None), billing: None, signup: beta::Signup::Open, android_certs: vec![], limits: Limits::from_env(), saves: Mutex::default(), checking: Arc::new(tokio::sync::Semaphore::new(1)), asked: Mutex::default(), client_salt: rand_bytes() })
     }
 
     pub fn with_pusher(mut self, p: push::Pusher) -> AppState {
@@ -245,6 +249,12 @@ impl AppState {
 
     pub fn with_signup(mut self, s: beta::Signup) -> AppState {
         self.signup = s;
+        self
+    }
+
+    /// `fingerprints` as `android::parse_fingerprints` returns them.
+    pub fn with_android_certs(mut self, fingerprints: Vec<String>) -> AppState {
+        self.android_certs = fingerprints;
         self
     }
 
@@ -1458,6 +1468,7 @@ pub fn router(st: Arc<AppState>) -> Router {
         .route("/v1/logout", post(logout))
         .route("/v1/account", axum::routing::delete(account_delete))
         .route("/healthz", get(healthz))
+        .route("/.well-known/assetlinks.json", get(android::assetlinks))
         .route("/v1/me", get(me))
         .route("/v1/passkeys/start", post(passkey_add_start))
         .route("/v1/passkeys/finish", post(passkey_add_finish))

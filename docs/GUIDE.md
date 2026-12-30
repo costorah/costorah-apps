@@ -647,6 +647,36 @@ Sign-up is open to anyone unless you set `COSTORAH_SIGNUP=invite` (an invite cod
 on the server with `costorah-cloud invite create --count 10 --days 28` (also `invite list`, `invite revoke`), and see
 counts with `costorah-cloud stats`. [docs/LAUNCH.md](LAUNCH.md) has the beta and launch checklist.
 
+**The Android app.** Android lets the phone app (`com.costorah.phone`) use passkeys of your cloud's domain only if
+`https://YOUR-CLOUD/.well-known/assetlinks.json` names the certificate the app is signed with. Set
+`COSTORAH_ANDROID_CERT_SHA256` to that certificate's SHA-256 fingerprint and restart the cloud:
+
+```sh
+# 32 bytes in hex with colons between them, upper or lower case
+COSTORAH_ANDROID_CERT_SHA256=AB:CD:...
+# or several, separated by commas
+COSTORAH_ANDROID_CERT_SHA256=AB:CD:...,12:34:...
+```
+
+List every key that signs a copy someone installs:
+
+- **Installed from Google Play:** the app signing key, which Google holds. In Play Console, open the app's Play app
+  signing page and copy the "SHA-256 certificate fingerprint" of the app signing key certificate. If the page shows
+  several app signing keys, list them all. The upload key's fingerprint is not enough for these copies.
+- **An APK you signed yourself:** `keytool -list -v -keystore my-release-key.jks -alias my-alias`, the line `SHA256:`
+  (copy only what follows it).
+- **A debug build:** `keytool -list -v -keystore ~/.android/debug.keystore -alias androiddebugkey -storepass android`.
+  Anyone can sign an app with a debug key they get hold of, so keep it off a cloud that people rely on.
+
+A fingerprint is public, not a secret. The cloud does not start with a malformed one, and says which one is wrong.
+Without the setting the address answers 404. Check it with `curl -i https://YOUR-CLOUD/.well-known/assetlinks.json`: it
+must answer 200 with `content-type: application/json` and no redirect. Google's servers and phones may keep an older
+answer for a while.
+
+This file alone does not make passkeys work in the Android app. Google documents that a passkey used in an Android app,
+also in its WebView, names the app (`android:apk-key-hash:...`) as its origin, and the cloud and the laptop agent accept
+only the cloud's own web address there.
+
 ## What it does
 
 | Worry | What Costorah does |
