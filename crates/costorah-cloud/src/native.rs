@@ -26,6 +26,7 @@ use p256::ecdsa::{signature::Signer, Signature, SigningKey};
 use p256::pkcs8::DecodePrivateKey;
 use rsa::pkcs1v15::SigningKey as RsaSigningKey;
 use rsa::pkcs8::DecodePrivateKey as _;
+use rsa::sha2::Sha256 as RsaSha256;
 use rsa::signature::{SignatureEncoding, Signer as _};
 use rsa::RsaPrivateKey;
 use serde::Deserialize;
@@ -309,7 +310,7 @@ fn jwt_es256(k: &SigningKey, header: &str, claims: &str) -> String {
 
 fn jwt_rs256(k: &RsaPrivateKey, header: &str, claims: &str) -> String {
     let input = format!("{}.{}", b64(header.as_bytes()), b64(claims.as_bytes()));
-    let signer = RsaSigningKey::<Sha256>::new(k.clone());
+    let signer = RsaSigningKey::<RsaSha256>::new(k.clone());
     let sig = signer.sign(input.as_bytes());
     format!("{input}.{}", b64(&sig.to_vec()))
 }
