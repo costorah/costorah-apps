@@ -93,7 +93,7 @@ compromised phone or passkey provider.
 | **Cloud breach: push looser rules** | **partly open**: signed by the same key. Web rules and web spending limits can only add questions and blocks, so the worst case is that rules set on the web are removed. Built-in protection stays | — |
 | Cloud breach: turn agents off | possible (stopping is safe by design). Turning them back on needs a passkey | `kill_off_needs_a_passkey` |
 | Cloud breach: read data | exposes e-mails, device names and public keys, rules set on the web, approval summaries (tool and target, cut to 480 characters, secrets replaced by `[REDACTED:…]` on the laptop before sending) for 30 days | `bas_tests.rs` (A3) |
-| Phone lock screen shows details | push messages carry no payload; the page fetches details after unlock | `push.rs` |
+| Phone lock screen shows details | browser pushes carry no payload; native pushes carry only a generic alert and `kind`; the app fetches details after unlock | `push.rs`, `native.rs` |
 | Push sent to an attacker's server (SSRF) | push only to browser push services plus an allowlist | `only_browser_push_services` |
 
 ### Web app

@@ -26,21 +26,21 @@ impl T {
     pub fn new() -> T {
         let mailer = Mailer::memory();
         let cfg = Config { origin: Url::parse(ORIGIN).unwrap(), db_path: ":memory:".into(), key_path: None, mail_from: "Costorah <no-reply@localhost>".into(), new_key: false };
-        let st = Arc::new(AppState::new(cfg, mailer.clone()).unwrap().with_pusher(costorah_cloud::push::Pusher::memory()));
+        let st = Arc::new(AppState::new(cfg, mailer.clone()).unwrap().with_pusher(costorah_cloud::push::Pusher::memory()).with_native(costorah_cloud::native::Native::off()));
         T { app: router(st.clone()), st, mailer, cookie: None }
     }
 
     pub fn with_limits(l: Limits) -> T {
         let mailer = Mailer::memory();
         let cfg = Config { origin: Url::parse(ORIGIN).unwrap(), db_path: ":memory:".into(), key_path: None, mail_from: "Costorah <no-reply@localhost>".into(), new_key: false };
-        let st = Arc::new(AppState::new(cfg, mailer.clone()).unwrap().with_pusher(costorah_cloud::push::Pusher::memory()).with_limits(l));
+        let st = Arc::new(AppState::new(cfg, mailer.clone()).unwrap().with_pusher(costorah_cloud::push::Pusher::memory()).with_native(costorah_cloud::native::Native::off()).with_limits(l));
         T { app: router(st.clone()), st, mailer, cookie: None }
     }
 
     pub fn with_billing(stripe: costorah_cloud::billing::Stripe) -> T {
         let mailer = Mailer::memory();
         let cfg = Config { origin: Url::parse(ORIGIN).unwrap(), db_path: ":memory:".into(), key_path: None, mail_from: "Costorah <no-reply@localhost>".into(), new_key: false };
-        let st = Arc::new(AppState::new(cfg, mailer.clone()).unwrap().with_pusher(costorah_cloud::push::Pusher::memory()).with_billing(Some(stripe)));
+        let st = Arc::new(AppState::new(cfg, mailer.clone()).unwrap().with_pusher(costorah_cloud::push::Pusher::memory()).with_native(costorah_cloud::native::Native::off()).with_billing(Some(stripe)));
         T { app: router(st.clone()), st, mailer, cookie: None }
     }
 
@@ -399,7 +399,7 @@ async fn c8_invite_abuse() {
     use costorah_cloud::beta::{self, Signup};
     let mailer = Mailer::memory();
     let cfg = Config { origin: Url::parse(ORIGIN).unwrap(), db_path: ":memory:".into(), key_path: None, mail_from: "Costorah <no-reply@localhost>".into(), new_key: false };
-    let st = Arc::new(AppState::new(cfg, mailer.clone()).unwrap().with_pusher(costorah_cloud::push::Pusher::memory()).with_signup(Signup::Invite));
+    let st = Arc::new(AppState::new(cfg, mailer.clone()).unwrap().with_pusher(costorah_cloud::push::Pusher::memory()).with_native(costorah_cloud::native::Native::off()).with_signup(Signup::Invite));
     let mut t = T { app: router(st.clone()), st, mailer, cookie: None };
     let code = { let c = t.st.db.lock().unwrap(); beta::create(&c, 1, 1, 7, "t", costorah_cloud::now()).unwrap().remove(0) };
     let mut guessed = 0;

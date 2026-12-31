@@ -36,7 +36,7 @@ host (currently GitHub), which sees your IP address like any download.
 | Approval requests: the tool, a short summary (up to 480 characters, for example the command), a hash of the action, your answer | so your phone can show what you are approving | 30 days |
 | Deleted files that can be put back: the file's name, the project folder's name, the agent and the time, and which ones you asked for. Never what is in a file | so you can put them back from your phone | 8 days |
 | Kill-switch state | to stop your agents everywhere | until you delete your account |
-| Push notification addresses of your browsers | to wake your phone; the notification itself carries no details | until you turn notifications off or delete your account |
+| Push notification addresses of your browsers, and device tokens of the Android and iOS apps | to wake your phone; the notification itself carries no details | until you turn notifications off or delete your account |
 | Plan, Stripe customer and subscription ids, subscription status | billing | until you delete your account; Stripe keeps payment records as long as tax and accounting law requires [CHECK] |
 | Web sign-in sessions, sign-up codes, request nonces | security | minutes to 30 days |
 | Server logs (IP address, time, request path without the part after `?`) | security and running the service | [N] days [CHECK] |
@@ -49,6 +49,8 @@ Note that a summary can contain things from your command, such as a file path or
 - **Stripe** (payments), if you buy a plan: [link to Stripe's privacy policy].
 - **Your browser's push service** (Google, Mozilla, Microsoft or Apple), if you turn on notifications. It sees that a
   notification was sent, not what it is about.
+- **Google (FCM) and Apple (APNs)**, if you use the Android or iOS app with notifications. They see that a generic
+  alert was sent to your device, not the request, file names or tool names.
 - **Our hosting provider**: [NAME, REGION].
 - **E-mail delivery**: [NAME].
 

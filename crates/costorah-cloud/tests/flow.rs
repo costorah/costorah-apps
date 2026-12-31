@@ -26,14 +26,14 @@ impl T {
     pub fn new() -> T {
         let mailer = Mailer::memory();
         let cfg = Config { origin: Url::parse(ORIGIN).unwrap(), db_path: ":memory:".into(), key_path: None, mail_from: "Costorah <no-reply@localhost>".into(), new_key: false };
-        let st = Arc::new(AppState::new(cfg, mailer.clone()).unwrap().with_pusher(costorah_cloud::push::Pusher::memory()));
+        let st = Arc::new(AppState::new(cfg, mailer.clone()).unwrap().with_pusher(costorah_cloud::push::Pusher::memory()).with_native(costorah_cloud::native::Native::off()));
         T { app: router(st.clone()), st, mailer, cookie: None }
     }
 
     pub fn with_billing(stripe: costorah_cloud::billing::Stripe) -> T {
         let mailer = Mailer::memory();
         let cfg = Config { origin: Url::parse(ORIGIN).unwrap(), db_path: ":memory:".into(), key_path: None, mail_from: "Costorah <no-reply@localhost>".into(), new_key: false };
-        let st = Arc::new(AppState::new(cfg, mailer.clone()).unwrap().with_pusher(costorah_cloud::push::Pusher::memory()).with_billing(Some(stripe)));
+        let st = Arc::new(AppState::new(cfg, mailer.clone()).unwrap().with_pusher(costorah_cloud::push::Pusher::memory()).with_native(costorah_cloud::native::Native::off()).with_billing(Some(stripe)));
         T { app: router(st.clone()), st, mailer, cookie: None }
     }
 
@@ -694,7 +694,7 @@ async fn without_billing_everything_is_on() {
 fn beta_state(mode: costorah_cloud::beta::Signup) -> T {
     let mailer = Mailer::memory();
     let cfg = Config { origin: Url::parse(ORIGIN).unwrap(), db_path: ":memory:".into(), key_path: None, mail_from: "Costorah <no-reply@localhost>".into(), new_key: false };
-    let st = Arc::new(AppState::new(cfg, mailer.clone()).unwrap().with_pusher(costorah_cloud::push::Pusher::memory()).with_signup(mode));
+    let st = Arc::new(AppState::new(cfg, mailer.clone()).unwrap().with_pusher(costorah_cloud::push::Pusher::memory()).with_native(costorah_cloud::native::Native::off()).with_signup(mode));
     T { app: router(st.clone()), st, mailer, cookie: None }
 }
 
