@@ -10,3 +10,5 @@ captures/
 *.apk
 *.aab
 *.ap_
+google-services.json
+app/google-services.json

@@ -1,6 +1,7 @@
 package com.costorah.phone
 
 import android.content.ActivityNotFoundException
+import android.content.Intent
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
@@ -12,6 +13,7 @@ import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.repeatOnLifecycle
 import com.costorah.phone.passkey.AuthTab
 import com.costorah.phone.passkey.PasskeyStep
+import com.costorah.phone.push.Alerts
 import com.costorah.phone.ui.AppViewModel
 import com.costorah.phone.ui.CostorahRoot
 import com.costorah.phone.ui.theme.CostorahTheme
@@ -34,6 +36,13 @@ class MainActivity : ComponentActivity() {
         lifecycleScope.launch {
             repeatOnLifecycle(Lifecycle.State.STARTED) { vm.openTab.collect(::open) }
         }
+        if (Alerts.wantsApprovals(intent)) vm.openApprovalsFromNotification()
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        if (Alerts.wantsApprovals(intent)) vm.openApprovalsFromNotification()
     }
 
     override fun onResume() {

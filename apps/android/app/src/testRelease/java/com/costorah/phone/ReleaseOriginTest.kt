@@ -10,6 +10,8 @@ class ReleaseOriginTest {
     @Test
     fun releaseBuildsRefuseHttp() {
         assertFalse(BuildConfig.ALLOW_HTTP)
+        assertFalse(BuildConfig.SHOW_ORIGIN)
+        assertFalse(BuildConfig.HAS_FIREBASE)
         assertThrows(IllegalArgumentException::class.java) { CloudApi.normalizeOrigin("http://localhost:8787") }
         assertEquals(CloudApi.DEFAULT_ORIGIN, CloudApi.normalizeOrigin(CloudApi.DEFAULT_ORIGIN))
     }
