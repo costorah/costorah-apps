@@ -40,6 +40,12 @@ struct RootView: View {
         .background(Theme.ink.ignoresSafeArea())
         .tint(Theme.go)
         .animation(.easeInOut(duration: 0.2), value: model.toast)
+        .alert("Get an alert when your laptop needs a decision?", isPresented: $model.explainAlerts) {
+            Button("Allow alerts") { Task { await model.allowAlerts() } }
+            Button("Not now", role: .cancel) { model.skipAlerts() }
+        } message: {
+            Text("Costorah can notify this phone even when the app is closed. The alert does not name files or the request. Approving still happens in the app with your passkey.")
+        }
     }
 }
 
@@ -47,16 +53,20 @@ struct MainTabs: View {
     @EnvironmentObject var model: AppModel
 
     var body: some View {
-        TabView {
+        TabView(selection: $model.selectedTab) {
             ApprovalsView()
                 .tabItem { Label("Approvals", systemImage: "tray") }
                 .badge(model.approvals?.pending.count ?? 0)
+                .tag(MainTab.approvals)
             UndoView()
                 .tabItem { Label("Undo", systemImage: "arrow.uturn.backward") }
+                .tag(MainTab.undo)
             KillView()
                 .tabItem { Label("Stop", systemImage: "stop.circle") }
+                .tag(MainTab.stop)
             AccountView()
                 .tabItem { Label("Account", systemImage: "person") }
+                .tag(MainTab.account)
         }
     }
 }

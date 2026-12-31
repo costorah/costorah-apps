@@ -4,13 +4,28 @@ enum CloudOrigin {
     static let defaultString = "https://app.costorah.com"
     static let defaultsKey = "costorah.cloudOrigin"
 
+    /// Debug builds may keep a developer-chosen origin. Release builds always use the default cloud.
+    static var allowsCustomOrigin: Bool {
+        #if DEBUG
+        true
+        #else
+        false
+        #endif
+    }
+
     static var stored: String {
         get {
+            #if DEBUG
             let v = UserDefaults.standard.string(forKey: defaultsKey)?.trimmingCharacters(in: .whitespacesAndNewlines)
             return (v?.isEmpty == false) ? v! : defaultString
+            #else
+            defaultString
+            #endif
         }
         set {
+            #if DEBUG
             UserDefaults.standard.set(newValue, forKey: defaultsKey)
+            #endif
         }
     }
 

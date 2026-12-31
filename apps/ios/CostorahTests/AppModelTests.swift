@@ -4,15 +4,17 @@ import XCTest
 final class AppModelTests: XCTestCase {
     private var passkeys: FakePasskeys!
     private var store: MemoryCodesStore!
+    private var push: FakePush!
 
     override func setUp() async throws {
         FakeCloud.reset()
         passkeys = FakePasskeys()
         store = MemoryCodesStore()
+        push = FakePush()
     }
 
     private func newModel() -> AppModel {
-        AppModel(client: FakeCloud.client(), passkeys: passkeys, codesStore: store)
+        AppModel(client: FakeCloud.client(), passkeys: passkeys, codesStore: store, push: push)
     }
 
     private func signedIn(_ email: String = "a@example.com") async -> AppModel {
@@ -329,5 +331,81 @@ final class AppModelTests: XCTestCase {
         XCTAssertFalse(model.codeAccepted)
         await signUp(model)
         XCTAssertEqual(FakeCloud.requests.filter { $0 == "POST /v1/signup/verify" }.count, 2)
+    }
+
+    // MARK: Alerts
+
+    func testSignInAsksForAlertsInPlainLanguage() async {
+        push.status = .notDetermined
+        let model = await signedIn()
+        XCTAssertTrue(model.explainAlerts)
+        XCTAssertEqual(push.registered, 0)
+    }
+
+    func testAllowingAlertsRegistersAndPostsTheToken() async {
+        push.status = .notDetermined
+        push.tokenHex = "aabbcc"
+        FakeCloud["POST /v1/push/device"] = Canned.ok
+        let model = await signedIn()
+        await model.allowAlerts()
+        XCTAssertFalse(model.explainAlerts)
+        XCTAssertEqual(push.askedPermission, 1)
+        XCTAssertEqual(push.registered, 1)
+        XCTAssertTrue(FakeCloud.requests.contains("POST /v1/push/device"))
+        XCTAssertEqual(pushBody("POST /v1/push/device")?["platform"] as? String, "apns")
+        XCTAssertEqual(pushBody("POST /v1/push/device")?["token"] as? String, "aabbcc")
+    }
+
+    func testAMissingPushRouteIsIgnored() async {
+        push.status = .authorized
+        push.tokenHex = "aabbcc"
+        let model = await signedIn()
+        XCTAssertEqual(model.me?.email, "a@example.com")
+        XCTAssertNil(model.toast)
+        XCTAssertTrue(FakeCloud.requests.contains("POST /v1/push/device"))
+        XCTAssertFalse(model.toastIsError)
+    }
+
+    func testATokenThatArrivesLaterIsPosted() async {
+        push.status = .authorized
+        FakeCloud["POST /v1/push/device"] = Canned.ok
+        let model = await signedIn()
+        await model.start()
+        XCTAssertFalse(FakeCloud.requests.contains("POST /v1/push/device"))
+        push.arrive("deadbeef")
+        // The token handler hops onto a new task.
+        for _ in 0..<20 where !FakeCloud.requests.contains("POST /v1/push/device") {
+            try? await Task.sleep(nanoseconds: 50_000_000)
+        }
+        XCTAssertTrue(FakeCloud.requests.contains("POST /v1/push/device"))
+        XCTAssertEqual(pushBody("POST /v1/push/device")?["platform"] as? String, "apns")
+        XCTAssertEqual(pushBody("POST /v1/push/device")?["token"] as? String, "deadbeef")
+    }
+
+    func testSignOutUnregistersTheDevice() async {
+        push.status = .authorized
+        push.tokenHex = "aabbcc"
+        FakeCloud["POST /v1/push/device"] = Canned.ok
+        FakeCloud["DELETE /v1/push/device"] = Canned.ok
+        let model = await signedIn()
+        await model.logout()
+        XCTAssertTrue(FakeCloud.requests.contains("DELETE /v1/push/device"))
+        XCTAssertEqual(pushBody("DELETE /v1/push/device")?["token"] as? String, "aabbcc")
+        XCTAssertNil(model.me)
+    }
+
+    func testOpeningANotificationShowsApprovalsAndDoesNotApprove() async {
+        let model = await signedIn()
+        await model.start()
+        model.selectedTab = .account
+        push.onOpenApprovals?()
+        XCTAssertEqual(model.selectedTab, .approvals)
+        XCTAssertFalse(FakeCloud.requests.contains { $0.hasPrefix("POST /v1/approvals/") })
+        XCTAssertEqual(passkeys.prompts, 0)
+    }
+
+    private func pushBody(_ route: String) -> [String: Any]? {
+        guard let raw = FakeCloud.body(of: route), let data = raw.data(using: .utf8) else { return nil }
+        return (try? JSONSerialization.jsonObject(with: data)) as? [String: Any]
     }
 }
