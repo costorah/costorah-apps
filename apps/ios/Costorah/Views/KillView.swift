@@ -6,36 +6,44 @@ struct KillView: View {
 
     var body: some View {
         NavigationStack {
-            VStack(alignment: .leading, spacing: 18) {
-                Text(title)
-                    .font(.largeTitle.weight(.semibold))
-                Text(explanation)
-                    .foregroundStyle(Theme.quiet)
-                Spacer()
-                if model.kill == .unknown {
-                    Button("Check again") { Task { await model.refreshPhone() } }
-                        .buttonStyle(PlainBlockButton())
-                }
-                if model.kill == .on {
-                    Button("Let agents run again") {
-                        Task { await model.killOff() }
+            ScrollView {
+                VStack(alignment: .leading, spacing: 18) {
+                    Text(title)
+                        .font(.largeTitle.weight(.semibold))
+                    Text(explanation)
+                        .foregroundStyle(Theme.quiet)
+                    if model.kill == .unknown {
+                        ActionButton("Check again", kind: .plain, waits: false) { await model.refreshPhone() }
                     }
-                    .buttonStyle(GoButton())
-                    .disabled(model.busy)
-                } else {
-                    Button("Stop all agents now") { confirmOn = true }
+                }
+                .padding(20)
+                .frame(maxWidth: .infinity, alignment: .leading)
+            }
+            .safeAreaInset(edge: .bottom) {
+                Group {
+                    if model.kill == .on {
+                        ActionButton("Let agents run again") { await model.killOff() }
+                    } else {
+                        Button { confirmOn = true } label: {
+                            HStack(spacing: 8) {
+                                if model.stopping { ProgressView().tint(Theme.onGo) }
+                                Text("Stop all agents now")
+                            }
+                        }
                         .buttonStyle(GoButton())
                         .disabled(model.stopping)
+                    }
                 }
+                .padding(20)
+                .background(background)
             }
-            .padding(20)
-            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
             .background(background.ignoresSafeArea())
             .navigationTitle("Kill switch")
-            .confirmationDialog("Stop every AI agent on all your laptops now? Turning them back on needs your passkey.", isPresented: $confirmOn, titleVisibility: .visible) {
-                Button("Stop all agents now", role: .destructive) {
-                    Task { await model.killOn() }
-                }
+            .alert("Stop every AI agent on all your laptops now?", isPresented: $confirmOn) {
+                Button("Cancel", role: .cancel) {}
+                Button("Stop all agents now", role: .destructive) { Task { await model.killOn() } }
+            } message: {
+                Text("Turning them back on needs your passkey.")
             }
         }
     }
@@ -62,7 +70,7 @@ struct KillView: View {
         }
     }
 
-    private var background: Color {
-        model.kill == .on ? Theme.orange.opacity(0.18) : Theme.ink
+    private var background: some View {
+        Theme.ink.overlay(model.kill == .on ? Theme.orange.opacity(0.18) : .clear)
     }
 }

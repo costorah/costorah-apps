@@ -39,6 +39,6 @@ func passkeyProblem(link: PasskeyLink, file: AssociationFile, host: String) -> S
         return "\(host) is not set up for passkeys in this app yet. Its apple-app-site-association file does not name this app."
     case .namesThisApp, .unreadable:
         guard namesHost else { return nil }
-        return "iOS has not linked this app to \(host), so it cannot make a passkey there. If \(host) was set up just now, wait a minute and try again. A cloud of your own also needs a build of this app that names it."
+        return "iOS has not linked this app to \(host), so it cannot use passkeys there. If \(host) was set up just now, wait a minute and try again. A cloud of your own also needs a build of this app that names it."
     }
 }

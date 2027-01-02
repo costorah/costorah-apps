@@ -4,7 +4,26 @@ struct RootView: View {
     @EnvironmentObject var model: AppModel
 
     var body: some View {
-        ZStack(alignment: .top) {
+        VStack(spacing: 0) {
+            if let toast = model.toast {
+                Button { model.toast = nil } label: {
+                    Text(toast)
+                        .font(.subheadline)
+                        .multilineTextAlignment(.leading)
+                        .padding(.horizontal, 14)
+                        .padding(.vertical, 10)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .background(model.toastIsError ? Theme.bannerError : Theme.banner)
+                        .foregroundStyle(.white)
+                        .clipShape(RoundedRectangle(cornerRadius: 12))
+                }
+                .buttonStyle(.plain)
+                .accessibilityHint("Dismisses this message")
+                .padding(.horizontal, 16)
+                .padding(.vertical, 6)
+                .frame(maxWidth: .infinity)
+                .transition(.move(edge: .top).combined(with: .opacity))
+            }
             Group {
                 if model.me != nil {
                     MainTabs()
@@ -17,19 +36,8 @@ struct RootView: View {
                     SignInView()
                 }
             }
-            if let toast = model.toast {
-                Text(toast)
-                    .font(.subheadline)
-                    .padding(.horizontal, 14)
-                    .padding(.vertical, 10)
-                    .background(model.toastIsError ? Theme.bannerError : Theme.banner)
-                    .foregroundStyle(.white)
-                    .clipShape(RoundedRectangle(cornerRadius: 12))
-                    .padding(.top, 54)
-                    .padding(.horizontal, 16)
-                    .transition(.move(edge: .top).combined(with: .opacity))
-            }
         }
+        .background(Theme.ink.ignoresSafeArea())
         .tint(Theme.go)
         .animation(.easeInOut(duration: 0.2), value: model.toast)
     }
@@ -65,8 +73,7 @@ struct ConnectingView: View {
                     Text("Can't reach the cloud").font(.largeTitle.weight(.semibold))
                     Text("You are still signed in on this phone. The app keeps trying \(model.originText) and opens as soon as it answers.")
                     Text(why).font(.footnote).foregroundStyle(Theme.quiet)
-                    Button("Try again now") { Task { await model.refreshSession() } }
-                        .buttonStyle(GoButton())
+                    ActionButton("Try again now") { await model.refreshSession() }
                 } else {
                     Text("Connecting").font(.largeTitle.weight(.semibold))
                     HStack(spacing: 10) {

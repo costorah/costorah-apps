@@ -10,11 +10,7 @@ struct ApprovalsView: View {
                     Text("When an agent asks for a risky step and you are away from the laptop, it waits here for your OK.")
                         .foregroundStyle(Theme.quiet)
                     if model.approvals?.can_approve == false {
-                        Text("Your passkeys cannot sign approvals (only P-256 and Ed25519 passkeys can). Add a passkey on this phone.")
-                            .font(.footnote)
-                            .padding(12)
-                            .background(Theme.orange.opacity(0.15))
-                            .clipShape(RoundedRectangle(cornerRadius: 12))
+                        Notice(text: "Your passkeys cannot sign approvals (only P-256 and Ed25519 passkeys can). Add a passkey on this phone.")
                     }
                     pendingSection
                     undoCards
@@ -35,10 +31,9 @@ struct ApprovalsView: View {
             if let why = model.approvalsError {
                 VStack(alignment: .leading, spacing: 8) {
                     Text("Can't read your requests").font(.headline)
-                    Text("Something may be waiting that this app cannot see. It keeps trying. (\(why))")
+                    Text("Something may be waiting that this app cannot see. " + offlineText(since: model.approvalsRead, why: why))
                         .font(.footnote)
-                    Button("Try again now") { Task { await model.refreshPhone() } }
-                        .buttonStyle(PlainBlockButton())
+                    ActionButton("Try again now", kind: .plain, waits: false) { await model.refreshPhone() }
                 }
                 .padding(14)
                 .background(Theme.orange.opacity(0.15))
@@ -51,9 +46,9 @@ struct ApprovalsView: View {
             }
             ForEach(pending) { p in
                 VStack(alignment: .leading, spacing: 8) {
-                    HStack {
+                    AdaptiveRow {
                         Text("\(p.device) wants to run \(p.tool)").font(.headline)
-                        Spacer()
+                    } trail: {
                         Text(ago(p.created_at)).font(.caption).foregroundStyle(Theme.quiet)
                     }
                     Text(p.summary)
@@ -62,17 +57,11 @@ struct ApprovalsView: View {
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .background(Color.primary.opacity(0.06))
                         .clipShape(RoundedRectangle(cornerRadius: 8))
-                    HStack {
-                        Button("Approve with passkey") {
-                            Task { await model.answer(p, decision: "approve") }
-                        }
-                        .buttonStyle(GoButton())
-                        .disabled(model.approvals?.can_approve != true || model.busy)
-                        Button("Deny") {
-                            Task { await model.answer(p, decision: "deny") }
-                        }
-                        .buttonStyle(PlainBlockButton())
-                        .disabled(model.busy)
+                    ButtonPair {
+                        ActionButton("Approve with passkey") { await model.answer(p, decision: "approve") }
+                            .disabled(model.approvals?.can_approve != true)
+                    } other: {
+                        ActionButton("Deny", kind: .plain) { await model.answer(p, decision: "deny") }
                     }
                 }
                 .padding(14)
@@ -119,10 +108,10 @@ struct ApprovalsView: View {
         let free = g.filter(\.isFree)
         let names = g.prefix(8).map { ($0.project.isEmpty ? "" : $0.project + ": ") + $0.file }.joined(separator: "\n")
         return VStack(alignment: .leading, spacing: 8) {
-            HStack {
+            AdaptiveRow {
                 Text("\((g[0].agent.isEmpty ? "An agent" : g[0].agent)) deleted \(g.count == 1 ? "a file" : "\(g.count) files") on \(g[0].device)")
                     .font(.headline)
-                Spacer()
+            } trail: {
                 Text(ago(g[0].ts)).font(.caption).foregroundStyle(Theme.quiet)
             }
             Text(names + (g.count > 8 ? "\nand \(g.count - 8) more" : ""))
@@ -131,12 +120,10 @@ struct ApprovalsView: View {
                 Text("Not put back: \(failed.why)").font(.footnote).foregroundStyle(Theme.quiet)
             }
             if !free.isEmpty {
-                HStack {
-                    Button("Put back with passkey") {
-                        Task { await model.putBack(free) }
-                    }
-                    .buttonStyle(GoButton())
-                    .disabled(model.undo?.can_approve != true || model.busy)
+                ButtonPair {
+                    ActionButton("Put back with passkey") { await model.putBack(free) }
+                        .disabled(model.undo?.can_approve != true)
+                } other: {
                     Button("Keep deleted") { model.keepDeleted(free) }
                         .buttonStyle(PlainBlockButton())
                 }
@@ -158,9 +145,9 @@ struct ApprovalsView: View {
                 Text("No requests yet.").foregroundStyle(Theme.quiet)
             }
             ForEach(history) { p in
-                HStack {
+                AdaptiveRow {
                     Text("\(p.device) · \(p.tool)")
-                    Spacer()
+                } trail: {
                     Text(statusLabel(p.status)).font(.caption)
                     Text(Date(timeIntervalSince1970: TimeInterval(p.created_at)).formatted(date: .abbreviated, time: .shortened))
                         .font(.caption)
@@ -169,6 +156,7 @@ struct ApprovalsView: View {
                 .padding(.vertical, 4)
             }
         }
+        .frame(maxWidth: .infinity, alignment: .leading)
         .padding(14)
         .background(Theme.panel)
         .clipShape(RoundedRectangle(cornerRadius: 18))

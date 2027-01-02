@@ -63,11 +63,13 @@ final class FakeCloud: URLProtocol {
 final class FakePasskeys: Passkeys {
     var linkAnswer = PasskeyLink.linked
     var failure: Error?
+    /// How many prompts succeed before `failure` starts.
+    var failAfter = 0
     private(set) var prompts = 0
 
     private func prompt() throws {
         prompts += 1
-        if let failure { throw failure }
+        if let failure, prompts > failAfter { throw failure }
     }
 
     func register(options: PublicKeyInner) async throws -> [String: Any] {

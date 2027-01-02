@@ -12,6 +12,7 @@ struct SignInView: View {
     @State private var recRecovery = ""
     @State private var recKeep = false
     @State private var showOrigin = false
+    @State private var originDraft = ""
 
     var body: some View {
         NavigationStack {
@@ -48,183 +49,129 @@ struct SignInView: View {
 
     private var originRow: some View {
         VStack(alignment: .leading, spacing: 8) {
-            Button(showOrigin ? "Hide cloud origin" : "Cloud origin: \(model.originText)") {
+            Button(showOrigin ? "Keep \(model.originText)" : "Cloud origin: \(model.originText)") {
+                originDraft = model.originText
                 showOrigin.toggle()
             }
-            .font(.footnote)
+            .buttonStyle(LinkButton())
             if showOrigin {
-                TextField("https://app.costorah.com", text: $model.originText)
-                    .textInputAutocapitalization(.never)
-                    .autocorrectionDisabled()
+                InputField(title: "New cloud origin", placeholder: "https://app.costorah.com", text: $originDraft)
                     .keyboardType(.URL)
-                    .padding(12)
-                    .background(Theme.panel)
-                    .clipShape(RoundedRectangle(cornerRadius: 12))
-                Button("Use this origin") {
-                    Task {
-                        await model.applyOrigin(model.originText, persist: true)
-                        await model.loadSignupMode()
-                    }
+                    .textInputAutocapitalization(.never)
+                ActionButton("Use this origin", kind: .plain) {
+                    if await model.applyOrigin(originDraft, persist: true) { showOrigin = false }
                 }
-                .buttonStyle(QuietButton())
             }
+            if let problem = model.originProblem { Notice(text: problem) }
         }
     }
 
     private var signInForm: some View {
         VStack(alignment: .leading, spacing: 12) {
-            labeled("E-mail") {
-                TextField("you@example.com", text: $email)
-                    .textContentType(.username)
-                    .keyboardType(.emailAddress)
-                    .textInputAutocapitalization(.never)
-                    .autocorrectionDisabled()
-            }
+            InputField(title: "E-mail", placeholder: "you@example.com", text: $email)
+                .textContentType(.username)
+                .keyboardType(.emailAddress)
+                .textInputAutocapitalization(.never)
             if model.signupMode == "invite" {
-                labeled("Invite code (for a new account)") {
-                    TextField("CST-XXXX-XXXX-XXXX", text: $invite)
-                        .textInputAutocapitalization(.characters)
-                        .autocorrectionDisabled()
-                }
+                InputField(title: "Invite code (for a new account)", placeholder: "CST-XXXX-XXXX-XXXX", text: $invite)
+                    .textInputAutocapitalization(.characters)
             }
-            Button {
-                Task { await model.signIn(email: email) }
-            } label: {
-                Label("Sign in with passkey", systemImage: "key")
-                    .frame(maxWidth: .infinity)
+            ActionButton("Sign in with passkey", systemImage: "key") {
+                await model.signIn(email: email)
             }
-            .buttonStyle(GoButton())
-            .disabled(email.isEmpty || model.busy)
+            .disabled(email.isEmpty)
 
             if model.signupMode != "closed" {
-                Button("Create an account") {
-                    Task {
-                        if await model.signUpSendCode(email: email, invite: invite) { awaitingCode = true }
-                    }
-                }
-                .buttonStyle(PlainBlockButton())
-                .disabled(email.isEmpty || model.busy)
+                ActionButton("Create an account", kind: .plain) { await sendCode() }
+                    .disabled(email.isEmpty || model.signupMode == nil)
                 setupNotice
             }
 
             Button("Lost your passkey?") { switchTo(recovering: true) }
-                .font(.subheadline)
-                .foregroundStyle(Theme.quiet)
+                .buttonStyle(QuietButton())
                 .frame(maxWidth: .infinity)
         }
     }
 
     private var codeForm: some View {
         VStack(alignment: .leading, spacing: 12) {
-            Text("We sent a 6-digit code to \(email).")
-            labeled("Code") {
-                TextField("123456", text: $code)
+            if model.codeAccepted {
+                Text("Your code was accepted for \(email). Make the passkey within a few minutes to finish.")
+            } else {
+                Text("Enter the 6-digit code we sent to \(email).")
+                InputField(title: "Code", placeholder: "123456", text: $code)
                     .keyboardType(.numberPad)
                     .textContentType(.oneTimeCode)
             }
-            Button("Create my passkey") {
-                Task { await model.signUpFinish(email: email, code: code, invite: invite) }
+            ActionButton("Create my passkey") {
+                await model.signUpFinish(email: email, code: code, invite: invite)
             }
-            .buttonStyle(GoButton())
-            .disabled(code.isEmpty || model.busy)
+            .disabled(code.isEmpty && !model.codeAccepted)
+            if !model.codeAccepted {
+                ActionButton("Send a new code", kind: .plain) { await sendCode() }
+            }
             setupNotice
             Button("Back to sign in") { switchTo() }
                 .buttonStyle(QuietButton())
+        }
+        .onChange(of: model.codeAccepted) { _, accepted in
+            if accepted { code = "" }
         }
     }
 
     private var recoverForm: some View {
         VStack(alignment: .leading, spacing: 12) {
-            Text("Recover with a recovery code and a code we e-mail you. Then you make a new passkey.")
-                .foregroundStyle(Theme.quiet)
-            labeled("E-mail") {
-                TextField("you@example.com", text: $recEmail)
+            if model.codeAccepted {
+                Text("Your codes were accepted for \(recEmail). Make the passkey within a few minutes to finish.")
+            } else {
+                Text("Recover with a recovery code and a code we e-mail you. Then you make a new passkey.")
+                    .foregroundStyle(Theme.quiet)
+                InputField(title: "E-mail", placeholder: "you@example.com", text: $recEmail)
+                    .textContentType(.username)
                     .keyboardType(.emailAddress)
                     .textInputAutocapitalization(.never)
-            }
-            Button("Send me an e-mail code") {
-                Task { await model.recoverSend(email: recEmail) }
-            }
-            .buttonStyle(PlainBlockButton())
-            setupNotice
-            labeled("Code from the e-mail") {
-                TextField("123456", text: $recCode).keyboardType(.numberPad)
-            }
-            labeled("Recovery code") {
-                TextField("XXXX-XXXX-XXXX-XXXX", text: $recRecovery)
+                ActionButton("Send me an e-mail code", kind: .plain) {
+                    recCode = ""
+                    await model.recoverSend(email: recEmail)
+                }
+                .disabled(recEmail.isEmpty)
+                InputField(title: "Code from the e-mail", placeholder: "123456", text: $recCode)
+                    .keyboardType(.numberPad)
+                    .textContentType(.oneTimeCode)
+                InputField(title: "Recovery code", placeholder: "XXXX-XXXX-XXXX-XXXX", text: $recRecovery)
                     .textInputAutocapitalization(.characters)
             }
+            setupNotice
             Toggle("Keep my old passkeys", isOn: $recKeep)
-            Button("Make a new passkey") {
-                Task { await model.recoverFinish(email: recEmail, code: recCode, recovery: recRecovery, keep: recKeep) }
+            ActionButton("Make a new passkey") {
+                await model.recoverFinish(email: recEmail, code: recCode, recovery: recRecovery, keep: recKeep)
             }
-            .buttonStyle(GoButton())
-            .disabled(model.busy)
+            .disabled((recEmail.isEmpty || recCode.isEmpty || recRecovery.isEmpty) && !model.codeAccepted)
             Button("Back to sign in") { switchTo() }
                 .buttonStyle(QuietButton())
         }
+        .onChange(of: model.codeAccepted) { _, accepted in
+            if accepted { recCode = ""; recRecovery = "" }
+        }
+    }
+
+    private func sendCode() async {
+        guard await model.signUpSendCode(email: email, invite: invite) else { return }
+        code = ""
+        awaitingCode = true
     }
 
     private func switchTo(recovering: Bool = false) {
-        model.clearSetupProblem()
+        model.leaveSetup()
+        code = ""
+        recCode = ""
+        recRecovery = ""
         awaitingCode = false
         self.recovering = recovering
     }
 
     @ViewBuilder
     private var setupNotice: some View {
-        if let problem = model.setupProblem {
-            Text(problem)
-                .font(.footnote)
-                .padding(12)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .background(Theme.orange.opacity(0.15))
-                .clipShape(RoundedRectangle(cornerRadius: 12))
-        }
-    }
-
-    private func labeled(_ title: String, @ViewBuilder field: () -> some View) -> some View {
-        VStack(alignment: .leading, spacing: 6) {
-            Text(title).font(.subheadline).foregroundStyle(Theme.quiet)
-            field()
-                .padding(12)
-                .background(Theme.panel)
-                .clipShape(RoundedRectangle(cornerRadius: 12))
-        }
-    }
-}
-
-struct GoButton: ButtonStyle {
-    func makeBody(configuration: Configuration) -> some View {
-        configuration.label
-            .font(.headline)
-            .padding(.vertical, 14)
-            .padding(.horizontal, 16)
-            .frame(maxWidth: .infinity)
-            .background(Theme.go.opacity(configuration.isPressed ? 0.8 : 1))
-            .foregroundStyle(Theme.onGo)
-            .clipShape(RoundedRectangle(cornerRadius: 14))
-    }
-}
-
-struct PlainBlockButton: ButtonStyle {
-    func makeBody(configuration: Configuration) -> some View {
-        configuration.label
-            .font(.headline)
-            .padding(.vertical, 14)
-            .frame(maxWidth: .infinity)
-            .background(Theme.panel)
-            .foregroundStyle(Theme.paper)
-            .clipShape(RoundedRectangle(cornerRadius: 14))
-            .overlay(RoundedRectangle(cornerRadius: 14).stroke(Theme.line))
-    }
-}
-
-struct QuietButton: ButtonStyle {
-    func makeBody(configuration: Configuration) -> some View {
-        configuration.label
-            .font(.subheadline)
-            .foregroundStyle(Theme.quiet)
-            .opacity(configuration.isPressed ? 0.6 : 1)
+        if let problem = model.setupProblem { Notice(text: problem) }
     }
 }

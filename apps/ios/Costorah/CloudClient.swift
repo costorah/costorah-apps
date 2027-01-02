@@ -7,8 +7,8 @@ final class CloudClient: @unchecked Sendable {
     private(set) var origin: URL
     private let session: URLSession
 
-    /// Reads are repeated every few seconds, so a dead connection should show quickly.
-    private static let readTimeout: TimeInterval = 10
+    /// Reads are repeated every few seconds, and a sign-out must not hang, so a dead connection should show quickly.
+    private static let shortTimeout: TimeInterval = 10
 
     init(origin: URL, configuration cfg: URLSessionConfiguration = .default) {
         self.origin = origin
@@ -55,7 +55,7 @@ final class CloudClient: @unchecked Sendable {
     /// The host's association file as it is served, for explaining why iOS refuses a passkey.
     func associationFile(bundleId: String) async -> AssociationFile {
         guard let url = URL(string: AssociationFile.path, relativeTo: origin)?.absoluteURL else { return .unreadable }
-        let answer = try? await session.data(for: URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: Self.readTimeout))
+        let answer = try? await session.data(for: URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: Self.shortTimeout))
         return AssociationFile.read(status: (answer?.1 as? HTTPURLResponse)?.statusCode, body: answer?.0 ?? Data(), bundleId: bundleId)
     }
 
@@ -77,7 +77,7 @@ final class CloudClient: @unchecked Sendable {
         }
         var req = URLRequest(url: url)
         req.httpMethod = method
-        if method == "GET" { req.timeoutInterval = Self.readTimeout }
+        if method == "GET" || path == "/v1/logout" { req.timeoutInterval = Self.shortTimeout }
         req.setValue("application/json", forHTTPHeaderField: "Accept")
         // The cloud's CSRF check requires Origin to equal COSTORAH_CLOUD_ORIGIN on writes.
         req.setValue(originString, forHTTPHeaderField: "Origin")

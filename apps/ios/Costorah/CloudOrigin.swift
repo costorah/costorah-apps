@@ -43,12 +43,17 @@ enum CloudError: LocalizedError {
     case message(String)
     case http(Int, String, signInAgain: Bool)
     case cancelled
+    case alreadyHasPasskey
+    /// iOS did not run the passkey request. `namesHost`: its reason is about the cloud's host.
+    case passkeyFailed(String, namesHost: Bool)
 
     var errorDescription: String? {
         switch self {
         case .message(let s): return s
         case .http(_, let s, _): return s
         case .cancelled: return "The passkey prompt was cancelled."
+        case .alreadyHasPasskey: return "This phone already has a passkey for this account. Sign in with it."
+        case .passkeyFailed(let why, _): return "iOS could not use a passkey. \(why)"
         }
     }
 

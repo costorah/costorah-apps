@@ -38,7 +38,7 @@ final class PasskeyClient: NSObject, Passkeys, ASAuthorizationControllerDelegate
                 return ASAuthorizationPlatformPublicKeyCredentialDescriptor(credentialID: id)
             }
         }
-        let auth = try await prompt(request)
+        let auth = try await prompt(request, host: rpId)
         guard let cred = auth.credential as? ASAuthorizationPlatformPublicKeyCredentialRegistration else {
             throw CloudError.message("The passkey registration did not return a platform credential.")
         }
@@ -93,7 +93,7 @@ final class PasskeyClient: NSObject, Passkeys, ASAuthorizationControllerDelegate
                 return ASAuthorizationPlatformPublicKeyCredentialDescriptor(credentialID: data)
             }
         }
-        let auth = try await prompt(request)
+        let auth = try await prompt(request, host: rpId)
         guard let cred = auth.credential as? ASAuthorizationPlatformPublicKeyCredentialAssertion else {
             throw CloudError.message("The passkey assertion did not return a platform credential.")
         }
@@ -128,9 +128,8 @@ final class PasskeyClient: NSObject, Passkeys, ASAuthorizationControllerDelegate
             _ = try await perform(request, options: .preferImmediatelyAvailableCredentials)
             return .linked
         } catch {
-            let ns = error as NSError
-            guard ns.domain == ASAuthorizationError.errorDomain, ns.code == ASAuthorizationError.failed.rawValue else { return .linked }
-            return .refused(namesHost: (ns.localizedFailureReason ?? "").contains(host))
+            guard case .passkeyFailed(_, let namesHost) = passkeyError(error, host: host) else { return .linked }
+            return .refused(namesHost: namesHost)
         }
     }
 
@@ -138,15 +137,11 @@ final class PasskeyClient: NSObject, Passkeys, ASAuthorizationControllerDelegate
         Data((0..<32).map { _ in UInt8.random(in: .min ... .max) })
     }
 
-    private func prompt(_ request: ASAuthorizationRequest) async throws -> ASAuthorization {
+    private func prompt(_ request: ASAuthorizationRequest, host: String) async throws -> ASAuthorization {
         do {
             return try await perform(request, options: [])
         } catch {
-            let ns = error as NSError
-            if ns.domain == ASAuthorizationError.errorDomain, ns.code == ASAuthorizationError.canceled.rawValue {
-                throw CloudError.cancelled
-            }
-            throw CloudError.message(passkeyFailure(error))
+            throw passkeyError(error, host: host)
         }
     }
 
@@ -180,12 +175,21 @@ final class PasskeyClient: NSObject, Passkeys, ASAuthorizationControllerDelegate
         continuation = nil
         self.controller = nil
     }
+}
 
-    private func passkeyFailure(_ error: Error) -> String {
-        let ns = error as NSError
-        if ns.domain == ASAuthorizationError.errorDomain {
-            return "Passkey failed (\(ns.code)): \(error.localizedDescription). Native passkeys need associated domains and an apple-app-site-association file on the cloud host. See the iOS README."
-        }
-        return error.localizedDescription
+/// What an error from the passkey sheet means for the person holding the phone.
+func passkeyError(_ error: Error, host: String) -> CloudError {
+    let ns = error as NSError
+    guard ns.domain == ASAuthorizationError.errorDomain else { return .message(error.localizedDescription) }
+    switch ns.code {
+    case ASAuthorizationError.canceled.rawValue:
+        return .cancelled
+    case 1006: // ASAuthorizationError.matchedExcludedCredential, which iOS 17 does not name yet
+        return .alreadyHasPasskey
+    case ASAuthorizationError.failed.rawValue:
+        let why = ns.localizedFailureReason ?? error.localizedDescription
+        return .passkeyFailed(why, namesHost: why.contains(host))
+    default:
+        return .message("iOS could not use a passkey. \(error.localizedDescription)")
     }
 }
