@@ -29,6 +29,7 @@
 //! | DELETE | /v1/account `{email}` | web session (signed in in the last 10 minutes) | delete the account and everything in it |
 //! | GET | /healthz | anyone | does the server and its database answer |
 //! | GET | /.well-known/assetlinks.json | anyone | the Android app of this domain (404 unless set up, see `android.rs`) |
+//! | GET/POST | /v1/app/* | see `app_passkey.rs` | the Android app's passkey steps, in a browser tab |
 //! | GET/PUT | /v1/policy | web session (saving: signed in in the last 10 minutes) | rules and spending limits for every device |
 //! | GET  | /v1/usage | web session | counts only |
 //! | POST | /v1/device/code | laptop | RFC 8628 device authorization, with proof of the device key |
@@ -40,6 +41,7 @@
 //! | GET  | /v1/server-key | anyone | the cloud's Ed25519 public key |
 
 pub mod android;
+mod app_passkey;
 pub mod beta;
 pub mod billing;
 pub mod db;
@@ -851,6 +853,7 @@ async fn account_delete(State(st): St, headers: HeaderMap, Json(r): Json<DeleteA
         t.execute("DELETE FROM nonces WHERE device_id IN (SELECT id FROM devices WHERE account_id=?1)", [&account]).map_err(internal)?;
         t.execute("DELETE FROM device_codes WHERE account_id=?1", [&account]).map_err(internal)?;
         t.execute("DELETE FROM ceremonies WHERE account_id=?1 OR email=?2", params![account, email]).map_err(internal)?;
+        t.execute("DELETE FROM app_ceremonies WHERE email=?1", [&email]).map_err(internal)?;
         recovery::forget(&t, &email)?;
         t.execute("DELETE FROM accounts WHERE id=?1", [&account]).map_err(internal)?;
         t.commit().map_err(internal)?;
@@ -1495,6 +1498,7 @@ pub fn router(st: Arc<AppState>) -> Router {
         .route("/icon-maskable-512.png", get(web::icon_maskable_512))
         .route("/badge-96.png", get(web::badge_96))
         .merge(phone::routes())
+        .merge(app_passkey::routes())
         .merge(billing::routes())
         .layer(axum::extract::DefaultBodyLimit::max(256 * 1024))
         .layer(axum::middleware::from_fn_with_state(st.clone(), security_headers))

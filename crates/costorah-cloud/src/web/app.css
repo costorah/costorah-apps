@@ -155,6 +155,14 @@ input[type="checkbox"] { width: auto; accent-color: var(--coal); box-shadow: non
 .device-info + .center, #device-form + .device-info + .center { margin-top: 1.5rem; }
 #device .center { margin-top: 1.5rem; font-size: 14px; }
 
+/* the Android app's passkey step */
+.stack-tight { display: flex; flex-direction: column; gap: 0.6rem; }
+.stack-gap:not(:empty) { margin-top: 1rem; }
+.app-files { list-style: none; margin: 0; padding: 0; max-height: 50vh; overflow-y: auto; }
+.app-files li { display: flex; flex-direction: column; padding: 0.5rem 0; border-top: 1px solid var(--line); overflow-wrap: anywhere; }
+.app-files li:first-child { border-top: 0; }
+.app-files span { font-size: 13px; }
+
 /* ---------------------------------------------------------------- the signed-in shell */
 .shell { min-height: 100vh; }
 .side { display: none; }

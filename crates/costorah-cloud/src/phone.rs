@@ -64,11 +64,11 @@ pub fn approver_keys(c: &Connection, account: &str) -> R<Vec<ApproverKey>> {
     Ok(out)
 }
 
-fn rp_id(st: &AppState) -> String {
+pub(crate) fn rp_id(st: &AppState) -> String {
     st.cfg.origin.host_str().unwrap_or("").to_string()
 }
 
-fn verify_assertion(st: &AppState, c: &Connection, account: &str, challenge: &[u8], a: &Assertion) -> R<String> {
+pub(crate) fn verify_assertion(st: &AppState, c: &Connection, account: &str, challenge: &[u8], a: &Assertion) -> R<String> {
     let keys = approver_keys(c, account)?;
     let cred = passkey::verify(&keys, &rp_id(st), &st.origin_str(), challenge, a).map_err(|e| ApiError(StatusCode::FORBIDDEN, format!("passkey check failed: {e}")))?;
     if let Some(raw) = unb64(&cred) {

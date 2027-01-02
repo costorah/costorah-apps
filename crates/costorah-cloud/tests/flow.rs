@@ -1259,6 +1259,8 @@ async fn cp16_an_account_can_be_deleted() {
     let dev = t.enroll(&key, "laptop").await["device_id"].as_str().unwrap().to_string();
     let ask = json!({ "id": "req_delete_test_0000001", "tool": "Bash", "summary": "Bash: ls", "action_hash": "ab".repeat(32), "expires_in": 30 });
     assert_eq!(t.signed(&key, &dev, "POST", "/v1/device/approvals", Some(ask), &"d1".repeat(16)).await.0, StatusCode::OK);
+    let app = json!({ "purpose": "approve", "id": "req_delete_test_0000001", "secret_hash": b64(&[7u8; 32]) });
+    assert_eq!(t.post("/v1/app/start", app).await.0, StatusCode::OK);
     assert_eq!(t.post("/v1/kill", json!({ "on": true })).await.0, StatusCode::OK);
     // someone else's account stays
     let mine = t.cookie.take();

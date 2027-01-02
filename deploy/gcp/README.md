@@ -200,8 +200,9 @@ Cloudflare too.
 ## Notes and limits
 
 - The cloud listens only on `127.0.0.1:8787`; nginx is the only thing on the public ports.
-- nginx limits `/v1/signup/*`, `/v1/login/*` and `/v1/device/code` to about 30 requests a minute per client IP
-  (burst 10), answering 429 above that, as `docs/LAUNCH.md` asks. The cloud's own caps (`COSTORAH_MAX_*`) still apply.
+- nginx limits `/v1/signup/*`, `/v1/login/*`, `/v1/recover/*`, `/v1/device/code` and `/v1/app/start` to about 30
+  requests a minute per client IP (burst 10), answering 429 above that, as `docs/LAUNCH.md` asks. The cloud's own caps
+  (`COSTORAH_MAX_*`) still apply.
 - Requests to any other host name, or to the bare IP, are dropped.
 - The server sends HSTS with a one-year lifetime, so browsers only ever use HTTPS for this name.
 - nginx's log leaves out everything after `?` in an address, because invite and laptop codes travel there.

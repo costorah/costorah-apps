@@ -173,9 +173,9 @@ pub(crate) async fn start(State(st): St, headers: HeaderMap, Json(r): Json<Start
 
 #[derive(Deserialize)]
 pub(crate) struct VerifyReq {
-    email: String,
-    code: String,
-    recovery_code: String,
+    pub(crate) email: String,
+    pub(crate) code: String,
+    pub(crate) recovery_code: String,
 }
 
 /// Check the e-mail code and the recovery code, then start making a new passkey. A wrong recovery code counts as a
@@ -215,13 +215,13 @@ pub(crate) async fn verify(State(st): St, Json(r): Json<VerifyReq>) -> R<Json<Va
 
 #[derive(Deserialize)]
 pub(crate) struct FinishReq {
-    ceremony: String,
-    credential: RegisterPublicKeyCredential,
+    pub(crate) ceremony: String,
+    pub(crate) credential: RegisterPublicKeyCredential,
     #[serde(default)]
-    name: Option<String>,
+    pub(crate) name: Option<String>,
     /// keep the passkeys from before; without it they are removed, as one of them may be in someone else's hands
     #[serde(default)]
-    keep_passkeys: bool,
+    pub(crate) keep_passkeys: bool,
 }
 
 pub(crate) async fn finish(State(st): St, Json(r): Json<FinishReq>) -> R<Response> {

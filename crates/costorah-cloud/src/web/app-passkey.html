@@ -1,0 +1,34 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="theme-color" content="#eeeee7" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#0f1110" media="(prefers-color-scheme: dark)">
+<meta name="color-scheme" content="light dark">
+<title>Costorah app</title>
+<link rel="stylesheet" href="/app.css">
+<link rel="icon" href="/icon.svg" type="image/svg+xml">
+<script src="/app-passkey.js" defer></script>
+</head>
+<body>
+<main class="auth">
+  <section class="panel auth-card auth-narrow">
+    <div class="logo">
+      <span class="logo-mark" aria-hidden="true"><svg viewBox="0 0 64 64"><path d="M48.85 46.14 A22 22 0 1 1 48.85 17.86" class="logo-ring"/><circle cx="32" cy="32" r="7" class="logo-dot"/></svg></span>
+      <span class="logo-text"><span class="logo-name">Costorah Personal</span><span class="logo-sub">Passkey step for the Costorah app</span></span>
+    </div>
+    <h1 id="title" class="auth-title">One moment</h1>
+    <p id="account" class="quiet" hidden>Account: <strong id="email"></strong></p>
+    <div id="step" class="stack" hidden>
+      <div id="what" class="stack-tight"></div>
+      <p id="other" class="callout" hidden></p>
+      <button type="button" id="go" class="btn btn-go btn-lg btn-block">Continue with passkey</button>
+      <button type="button" id="back" class="btn btn-plain btn-lg btn-block">Cancel</button>
+      <p class="hint">Continue only if you just started this in the Costorah app on this phone. If someone sent you this page, close it.</p>
+    </div>
+    <p id="msg" class="stack-gap" role="status" aria-live="polite"></p>
+  </section>
+</main>
+</body>
+</html>
