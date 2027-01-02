@@ -141,12 +141,9 @@ pub fn valid(c: &Connection, code: &str, t: i64) -> R<bool> {
     c.query_row("SELECT 1 FROM invites WHERE code_hash=?1 AND uses_left>0 AND expires_at>?2", params![hash(code), t], |_| Ok(())).optional().map_err(internal).map(|o| o.is_some())
 }
 
-/// Use up one sign-up of the code (atomically; false when it has none left or has expired).
-pub fn consume(c: &Connection, code: &str, t: i64) -> R<bool> {
-    if normalize(code).len() != 12 {
-        return Ok(false);
-    }
-    let n = c.execute("UPDATE invites SET uses_left=uses_left-1, used=used+1 WHERE code_hash=?1 AND uses_left>0 AND expires_at>?2", params![hash(code), t]).map_err(internal)?;
+/// Use up one sign-up of the code with this hash (atomically; false when it has none left or has expired).
+fn consume(c: &Connection, code_hash: &[u8], t: i64) -> R<bool> {
+    let n = c.execute("UPDATE invites SET uses_left=uses_left-1, used=used+1 WHERE code_hash=?1 AND uses_left>0 AND expires_at>?2", params![code_hash, t]).map_err(internal)?;
     Ok(n == 1)
 }
 
@@ -157,16 +154,30 @@ pub fn closed() -> ApiError {
     ApiError(StatusCode::FORBIDDEN, "Sign-up is closed for now. If you have an account, sign in.".into())
 }
 
-/// Gate for the first sign-up step.
-pub fn check_signup(st: &AppState, c: &Connection, invite: Option<&str>) -> R<()> {
+/// Gate for the sign-up steps before the passkey. Uses nothing up. Returns the hash of the invite that the sign-up is
+/// going to use, empty when it needs none.
+pub fn check_signup(st: &AppState, c: &Connection, invite: Option<&str>) -> R<Vec<u8>> {
     match st.signup {
-        Signup::Open => Ok(()),
+        Signup::Open => Ok(vec![]),
         Signup::Closed => Err(closed()),
         Signup::Invite => match invite {
-            Some(code) if valid(c, code, now())? => Ok(()),
+            Some(code) if valid(c, code, now())? => Ok(hash(code)),
             Some(_) => Err(ApiError(StatusCode::FORBIDDEN, "That invite code is wrong, used up or expired.".into())),
             None => Err(need_invite()),
         },
+    }
+}
+
+/// Gate for the last sign-up step, inside the transaction that makes the account: uses up the invite, which may have
+/// been used up, stopped or run out since `check_signup`. `invite` is what the ceremony holds. None: an older server
+/// started it, and that one used the invite up before the passkey step.
+pub fn use_invite(st: &AppState, c: &Connection, invite: Option<&[u8]>) -> R<()> {
+    match (st.signup, invite) {
+        (Signup::Open, _) | (Signup::Invite, None) => Ok(()),
+        (Signup::Closed, _) => Err(closed()),
+        (Signup::Invite, Some([])) => Err(need_invite()),
+        (Signup::Invite, Some(h)) if consume(c, h, now())? => Ok(()),
+        (Signup::Invite, Some(_)) => Err(ApiError(StatusCode::FORBIDDEN, "That invite code was used up or stopped, or has expired, before you finished. No account was made.".into())),
     }
 }
 
@@ -221,9 +232,9 @@ mod tests {
         assert!(valid(&db, &a.to_lowercase(), t).unwrap());
         assert!(!valid(&db, "CST-0000-0000-0000", t).unwrap());
         assert!(!valid(&db, "short", t).unwrap());
-        assert!(consume(&db, a, t).unwrap());
-        assert!(consume(&db, a, t).unwrap());
-        assert!(!consume(&db, a, t).unwrap(), "two uses only");
+        assert!(consume(&db, &hash(a), t).unwrap());
+        assert!(consume(&db, &hash(&a.to_lowercase()), t).unwrap());
+        assert!(!consume(&db, &hash(a), t).unwrap(), "two uses only");
         assert!(!valid(&db, &codes[1], t + 8 * 86400).unwrap(), "expired");
         let l = list(&db, t).unwrap();
         assert_eq!(l.len(), 2);

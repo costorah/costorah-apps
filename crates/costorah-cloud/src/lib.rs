@@ -13,8 +13,8 @@
 //! | Method | Path | Who | What |
 //! |---|---|---|---|
 //! | POST | /v1/signup/email `{email}` | anyone | send a 6-digit code (same answer whether or not the address has an account) |
-//! | POST | /v1/signup/verify `{email, code}` | anyone | check the code, start passkey registration |
-//! | POST | /v1/signup/finish `{ceremony, credential}` | anyone | create the account, sign in |
+//! | POST | /v1/signup/verify `{email, code}` | anyone | check the code (and the invite, if one is needed), start passkey registration |
+//! | POST | /v1/signup/finish `{ceremony, credential}` | anyone | create the account, use up the invite, sign in |
 //! | POST | /v1/login/start `{email}` | anyone | start a passkey sign-in |
 //! | POST | /v1/login/finish `{ceremony, credential}` | anyone | sign in |
 //! | GET/POST | /v1/recovery, /v1/recover/* | see `recovery.rs` | recovery codes, and getting back in without a passkey |
@@ -526,13 +526,14 @@ struct Ceremony {
     account: Option<String>,
     handle: Option<String>,
     state: String,
+    invite: Option<Vec<u8>>,
 }
 
 /// Take a ceremony (single use): it is deleted whether or not it then succeeds.
 fn take_ceremony(c: &Connection, id: &str, kind: &str) -> R<Ceremony> {
     let row = c
-        .query_row("SELECT email, account_id, user_handle, state_json FROM ceremonies WHERE id=?1 AND kind=?2 AND expires_at>?3", params![id, kind, now()], |r| {
-            Ok(Ceremony { email: r.get(0)?, account: r.get(1)?, handle: r.get(2)?, state: r.get(3)? })
+        .query_row("SELECT email, account_id, user_handle, state_json, invite_hash FROM ceremonies WHERE id=?1 AND kind=?2 AND expires_at>?3", params![id, kind, now()], |r| {
+            Ok(Ceremony { email: r.get(0)?, account: r.get(1)?, handle: r.get(2)?, state: r.get(3)?, invite: r.get(4)? })
         })
         .optional()
         .map_err(internal)?;
@@ -675,7 +676,7 @@ struct VerifyReq {
 async fn signup_verify(State(st): St, Json(r): Json<VerifyReq>) -> R<Json<Value>> {
     let email = normalize_email(&r.email).ok_or_else(|| bad("that does not look like an e-mail address"))?;
     let code: String = r.code.chars().filter(|c| c.is_ascii_digit()).collect();
-    let c = st.db();
+    let mut c = st.db();
     let row: Option<(Vec<u8>, i64)> = c.query_row("SELECT code_hash, attempts FROM email_codes WHERE email=?1 AND expires_at>?2", params![email, now()], |r| Ok((r.get(0)?, r.get(1)?))).optional().map_err(internal)?;
     let wrong = || bad("that code is wrong or has expired");
     let Some((h, attempts)) = row else { return Err(wrong()) };
@@ -691,24 +692,16 @@ async fn signup_verify(State(st): St, Json(r): Json<VerifyReq>) -> R<Json<Value>
         c.execute("DELETE FROM email_codes WHERE email=?1", [&email]).map_err(internal)?;
         return Err(bad("this address already has an account; sign in instead"));
     }
-    // the invite is used up here, once the address is proven (a sign-up abandoned at the passkey step still uses it)
-    match st.signup {
-        beta::Signup::Open => {}
-        beta::Signup::Closed => return Err(beta::closed()),
-        beta::Signup::Invite => {
-            let ok = match r.invite.as_deref() {
-                Some(code) => beta::consume(&c, code, now())?,
-                None => false,
-            };
-            if !ok {
-                return Err(ApiError(StatusCode::FORBIDDEN, "That invite code is wrong, used up or expired.".into()));
-            }
-        }
-    }
-    c.execute("DELETE FROM email_codes WHERE email=?1", [&email]).map_err(internal)?;
+    // the invite is only checked here; `signup_finish` uses it up, so a sign-up without a passkey costs none. Holding
+    // one starts no more sign-ups than there are e-mail codes, which have their own limits (`allow_code`)
+    let invite = beta::check_signup(&st, &c, r.invite.as_deref())?;
     let handle = Uuid::new_v4();
     let (ccr, reg) = st.webauthn.start_passkey_registration(handle, &email, &email, None).map_err(internal)?;
-    let id = save_ceremony(&st, &c, "", "signup", Some(&email), None, Some(&handle.to_string()), &reg)?;
+    let tx = c.transaction().map_err(internal)?;
+    tx.execute("DELETE FROM email_codes WHERE email=?1", [&email]).map_err(internal)?;
+    let id = save_ceremony(&st, &tx, "", "signup", Some(&email), None, Some(&handle.to_string()), &reg)?;
+    tx.execute("UPDATE ceremonies SET invite_hash=?1 WHERE id=?2", params![invite, id]).map_err(internal)?;
+    tx.commit().map_err(internal)?;
     Ok(Json(json!({ "ceremony": id, "options": ccr })))
 }
 
@@ -725,21 +718,25 @@ fn passkey_name(n: Option<&str>) -> String {
 }
 
 async fn signup_finish(State(st): St, Json(r): Json<RegFinish>) -> R<Response> {
-    let c = st.db();
+    let mut c = st.db();
     let cer = take_ceremony(&c, &r.ceremony, "signup")?;
     let reg: PasskeyRegistration = serde_json::from_str(&cer.state).map_err(internal)?;
     let pk = st.webauthn.finish_passkey_registration(&r.credential, &reg).map_err(|e| bad(&format!("the passkey could not be registered ({e})")))?;
     let email = cer.email.ok_or_else(|| internal("signup ceremony without e-mail"))?;
     let account = format!("acc_{}", b64(&rand_bytes::<12>()));
     let handle = cer.handle.unwrap_or_default();
-    let n = c.execute("INSERT OR IGNORE INTO accounts (id, email, user_handle, created_at) VALUES (?1, ?2, ?3, ?4)", params![account, email, handle, now()]).map_err(internal)?;
+    // all or nothing: no account without its invite counted, no invite counted without its account
+    let tx = c.transaction().map_err(internal)?;
+    beta::use_invite(&st, &tx, cer.invite.as_deref())?;
+    let n = tx.execute("INSERT OR IGNORE INTO accounts (id, email, user_handle, created_at) VALUES (?1, ?2, ?3, ?4)", params![account, email, handle, now()]).map_err(internal)?;
     if n == 0 {
         return Err(bad("this address already has an account; sign in instead"));
     }
-    store_passkey(&c, &account, &pk, &passkey_name(r.name.as_deref()))?;
+    store_passkey(&tx, &account, &pk, &passkey_name(r.name.as_deref()))?;
     // shown once, on the page that follows: the way back in if every passkey is lost
-    let codes = recovery::new_codes(&c, &account)?;
-    let cookie = start_session(&st, &c, &account)?;
+    let codes = recovery::new_codes(&tx, &account)?;
+    let cookie = start_session(&st, &tx, &account)?;
+    tx.commit().map_err(internal)?;
     Ok(([(header::SET_COOKIE, cookie)], Json(json!({ "ok": true, "email": email, "recovery_codes": codes }))).into_response())
 }
 

@@ -17,6 +17,7 @@
 //!   kill_state     the remote kill switch, signed
 //!   push_subs      Web Push addresses of the person's phones
 //!   invites        beta invite codes, hashed, with uses left and an expiry (Phase 6)
+//!                  (a sign-up's ceremony also holds the hash of its code, until the account is made)
 //!   recovery_codes account recovery codes, hashed (SHA-256 with the account id), and when each was used
 //!   stripe_events  ids of Stripe webhook events already handled, 30 days (accounts also hold the plan and the
 //!                  Stripe customer and subscription ids; card details never reach this server)
@@ -178,6 +179,8 @@ pub fn open(path: &str) -> Result<Connection, String> {
     // was a mail really sent (all rows from before were), and which client started a passkey ceremony
     let _ = c.execute_batch("ALTER TABLE email_sends ADD COLUMN mailed INTEGER NOT NULL DEFAULT 1;");
     let _ = c.execute_batch("ALTER TABLE ceremonies ADD COLUMN client TEXT NOT NULL DEFAULT '';");
+    // the hash of the invite a sign-up is going to use, empty if it needs none; NULL: see `beta::use_invite`
+    let _ = c.execute_batch("ALTER TABLE ceremonies ADD COLUMN invite_hash BLOB;");
     // Phase 5 columns; stripe_event_at: when the last applied subscription event was made; stripe_ended: the
     // subscription that ended last, whose late events count for nothing (CP-40)
     for col in ["plan TEXT NOT NULL DEFAULT 'free'", "plan_status TEXT", "plan_until INTEGER", "stripe_customer TEXT", "stripe_sub TEXT", "stripe_event_at INTEGER NOT NULL DEFAULT 0", "stripe_ended TEXT"] {

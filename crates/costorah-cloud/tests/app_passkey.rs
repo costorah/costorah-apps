@@ -478,8 +478,8 @@ async fn other_sites_are_refused() {
     }
 }
 
-/// Signing up costs an invite when the codes are checked (as on the web). What can fail before that must not cost one,
-/// and a passkey step that goes wrong on the page can be repeated.
+/// Signing up costs an invite only when the account is made (as on the web). Nothing that fails before that costs one, and
+/// a passkey step that goes wrong on the page can be repeated.
 #[tokio::test]
 async fn an_invite_is_not_lost_to_the_tab() {
     let (st, mailer) = cloud(false, beta::Signup::Invite);
@@ -506,7 +506,7 @@ async fn an_invite_is_not_lost_to_the_tab() {
     assert_eq!(uses(&st), 1);
 
     let id = id_of(&app.start(ask).await.1);
-    assert_eq!(uses(&st), 0);
+    assert_eq!(uses(&st), 1);
     let mut browser = Client::new(&st);
     let (_, p) = browser.post("/v1/app/page", json!({ "ceremony": id })).await;
     no_secrets(&p, &[&invite, &mailed_code(&mailer, KHAN)]);
@@ -515,6 +515,7 @@ async fn an_invite_is_not_lost_to_the_tab() {
     assert_eq!(browser.post("/v1/app/page/done", json!({ "ceremony": id, "credentials": wrong })).await.0, StatusCode::BAD_REQUEST);
     let (_, code) = page(&st, &mut soft(), &id).await;
     assert_eq!(app.finish(&id, &code, SECRET).await.0, StatusCode::OK, "the second try on the same step works");
+    assert_eq!(uses(&st), 0);
 }
 
 #[tokio::test]
