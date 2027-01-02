@@ -11,15 +11,13 @@ struct SignInView: View {
     @State private var recCode = ""
     @State private var recRecovery = ""
     @State private var recKeep = false
-    @State private var showOrigin = false
-    @State private var originDraft = ""
 
     var body: some View {
         NavigationStack {
             ScrollView {
                 VStack(alignment: .leading, spacing: 18) {
                     header
-                    originRow
+                    if let problem = model.originProblem { Notice(text: problem) }
                     if recovering {
                         recoverForm
                     } else if awaitingCode {
@@ -27,7 +25,7 @@ struct SignInView: View {
                     } else {
                         signInForm
                     }
-                    Text("Your prompts, files and logs stay on your laptop. This app talks only to the cloud origin you set.")
+                    Text("Your prompts, files and logs stay on your laptop. This app only asks you to approve or deny.")
                         .font(.footnote)
                         .foregroundStyle(Theme.quiet)
                 }
@@ -44,25 +42,6 @@ struct SignInView: View {
                 .font(.largeTitle.weight(.semibold))
             Text("Sign in with a passkey. There is no password.")
                 .foregroundStyle(Theme.quiet)
-        }
-    }
-
-    private var originRow: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            Button(showOrigin ? "Keep \(model.originText)" : "Cloud origin: \(model.originText)") {
-                originDraft = model.originText
-                showOrigin.toggle()
-            }
-            .buttonStyle(LinkButton())
-            if showOrigin {
-                InputField(title: "New cloud origin", placeholder: "https://app.costorah.com", text: $originDraft)
-                    .keyboardType(.URL)
-                    .textInputAutocapitalization(.never)
-                ActionButton("Use this origin", kind: .plain) {
-                    if await model.applyOrigin(originDraft, persist: true) { showOrigin = false }
-                }
-            }
-            if let problem = model.originProblem { Notice(text: problem) }
         }
     }
 

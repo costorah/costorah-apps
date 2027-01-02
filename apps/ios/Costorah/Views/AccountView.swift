@@ -3,7 +3,9 @@ import SwiftUI
 struct AccountView: View {
     @EnvironmentObject var model: AppModel
     @State private var confirmNewCodes = false
+    #if DEBUG
     @State private var originDraft = ""
+    #endif
 
     var body: some View {
         NavigationStack {
@@ -16,7 +18,9 @@ struct AccountView: View {
                 Section("Signed in") {
                     Text(model.me?.email ?? "")
                     Text(sessionsText).foregroundStyle(Theme.quiet)
+                    #if DEBUG
                     Text("Cloud: \(model.originText)").font(.footnote).foregroundStyle(Theme.quiet)
+                    #endif
                 }
                 .listRowBackground(Theme.panel)
                 Section("Passkeys") {
@@ -63,7 +67,11 @@ struct AccountView: View {
                     }
                 }
                 .listRowBackground(Theme.panel)
+                #if DEBUG
                 Section("Cloud origin") {
+                    Text("Debug builds only. Normal builds always use https://app.costorah.com.")
+                        .font(.footnote)
+                        .foregroundStyle(Theme.quiet)
                     TextField("https://app.costorah.com", text: $originDraft)
                         .accessibilityLabel("Cloud origin")
                         .textInputAutocapitalization(.never)
@@ -75,6 +83,7 @@ struct AccountView: View {
                     .disabled(originDraft == model.originText || model.busy)
                 }
                 .listRowBackground(Theme.panel)
+                #endif
                 Section {
                     Button("Sign out", role: .destructive) {
                         Task { await model.logout() }
@@ -86,7 +95,11 @@ struct AccountView: View {
             .background(Theme.ink.ignoresSafeArea())
             .navigationTitle("Account")
             .toolbar { if model.busy { ProgressView() } }
-            .onAppear { originDraft = model.originText }
+            .onAppear {
+                #if DEBUG
+                originDraft = model.originText
+                #endif
+            }
             .task {
                 while !Task.isCancelled {
                     await model.refreshAccount()

@@ -1,5 +1,6 @@
 import Foundation
 import SwiftUI
+import UserNotifications
 
 /// Where this phone stands with a session it holds, until the cloud has said whose it is.
 enum SessionCheck: Equatable {
@@ -41,8 +42,12 @@ final class AppModel: ObservableObject {
     /// Oldest first, so that the limit drops the oldest.
     @Published private(set) var keptUndo: [String]
     @Published var pickedUndo: Set<String> = []
+    /// Plain-language ask after sign-in, before the system notification prompt.
+    @Published var explainAlerts = false
+    @Published var selectedTab: MainTab = .approvals
 
     let passkeys: Passkeys
+    let push: Pushing
     private(set) var client: CloudClient
     private let codesStore: UnsavedCodesStore
     private var pollTask: Task<Void, Never>?
@@ -59,13 +64,16 @@ final class AppModel: ObservableObject {
     }
     private var ceremonyTask: Task<Void, Never>?
     private var signingIn = false
+    /// Ask for notification permission once per signed-in stretch, after the plain-language alert.
+    private var askedAlertsThisSession = false
 
-    init(client: CloudClient? = nil, passkeys: Passkeys? = nil, codesStore: UnsavedCodesStore? = nil) {
-        let stored = CloudOrigin.stored
+    init(client: CloudClient? = nil, passkeys: Passkeys? = nil, codesStore: UnsavedCodesStore? = nil, push: Pushing? = nil) {
+        let stored = CloudOrigin.allowsCustomOrigin ? CloudOrigin.stored : CloudOrigin.defaultString
         let url = (try? CloudOrigin.normalize(stored)) ?? URL(string: CloudOrigin.defaultString)!
         self.client = client ?? CloudClient(origin: url)
         self.passkeys = passkeys ?? PasskeyClient()
         self.codesStore = codesStore ?? KeychainCodesStore()
+        self.push = push ?? SystemPush.shared
         originText = self.client.originString
         keptUndo = UserDefaults.standard.stringArray(forKey: "costorah.undoKept") ?? []
         unsavedCodes = self.codesStore.load()
@@ -82,6 +90,12 @@ final class AppModel: ObservableObject {
 
     func start() async {
         startPolling()
+        push.onToken = { [weak self] _ in
+            Task { await self?.registerPushDevice() }
+        }
+        push.onOpenApprovals = { [weak self] in
+            self?.selectedTab = .approvals
+        }
         async let mode: Void = loadSignupMode()
         await refreshSession()
         await mode
@@ -142,7 +156,11 @@ final class AppModel: ObservableObject {
             originProblem = nil
         } catch {
             guard asked == client.origin, !isCancellation(error) else { return }
-            originProblem = "\(client.originString) does not answer as a Costorah cloud. Check the address and your connection. The app keeps trying. (\(error.localizedDescription))"
+            if CloudOrigin.allowsCustomOrigin {
+                originProblem = "\(client.originString) does not answer as a Costorah cloud. Check the address and your connection. The app keeps trying. (\(error.localizedDescription))"
+            } else {
+                originProblem = "Costorah does not answer. Check your connection. The app keeps trying. (\(error.localizedDescription))"
+            }
         }
     }
 
@@ -164,6 +182,9 @@ final class AppModel: ObservableObject {
         pickedUndo = []
         recovery = nil
         ceremony = nil
+        explainAlerts = false
+        selectedTab = .approvals
+        askedAlertsThisSession = false
         if !keepCodes { dropCodes() }
     }
 
@@ -187,6 +208,7 @@ final class AppModel: ObservableObject {
             sessionCheck = .none
             if let unsavedCodes, !unsavedCodes.belongs(to: answer.email, at: client.originString) { dropCodes() }
             await refreshPhone()
+            await prepareAlerts()
         } catch {
             guard asked == epoch, !isCancellation(error) else { return }
             if (error as? CloudError)?.status == 401 {
@@ -448,6 +470,7 @@ final class AppModel: ObservableObject {
 
     /// Always signs this phone out. True when the cloud ended the session too.
     private func endSession() async -> Bool {
+        await unregisterPushDevice()
         var heard = true
         do {
             try await client.postOK("/v1/logout")
@@ -457,6 +480,54 @@ final class AppModel: ObservableObject {
         client.clearCookies()
         forgetAccount()
         return heard
+    }
+
+    /// After a signed-in session is confirmed: ask in plain language, then register.
+    func prepareAlerts() async {
+        guard me != nil else { return }
+        switch await push.authorizationStatus() {
+        case .notDetermined:
+            if !askedAlertsThisSession {
+                askedAlertsThisSession = true
+                explainAlerts = true
+            }
+        case .authorized, .provisional, .ephemeral:
+            push.registerForRemoteNotifications()
+            await registerPushDevice()
+        default:
+            break
+        }
+    }
+
+    func allowAlerts() async {
+        explainAlerts = false
+        let granted = await push.requestPermission()
+        guard granted else { return }
+        push.registerForRemoteNotifications()
+        await registerPushDevice()
+    }
+
+    func skipAlerts() {
+        explainAlerts = false
+    }
+
+    /// POST the APNs token. A cloud that does not have this route yet answers 404; the app keeps polling.
+    func registerPushDevice() async {
+        guard me != nil, let token = push.tokenHex, !token.isEmpty else { return }
+        do {
+            try await client.postOK("/v1/push/device", json: ["platform": "apns", "token": token])
+        } catch {
+            if (error as? CloudError)?.status == 404 { return }
+        }
+    }
+
+    private func unregisterPushDevice() async {
+        guard let token = push.tokenHex, !token.isEmpty else { return }
+        do {
+            try await client.deleteOK("/v1/push/device", json: ["token": token])
+        } catch {
+            // 404, offline, or an ended session: this phone still signs out.
+        }
     }
 
     func answer(_ request: Approval, decision: String) async {
@@ -619,6 +690,10 @@ final class AppModel: ObservableObject {
             }
         }
     }
+}
+
+enum MainTab: Hashable {
+    case approvals, undo, stop, account
 }
 
 private struct LoginFinish: Decodable { var ok: Bool?; var email: String? }
