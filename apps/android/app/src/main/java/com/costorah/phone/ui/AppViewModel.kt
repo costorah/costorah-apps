@@ -74,6 +74,9 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     private var poll: Job? = null
 
     init {
+        store.refusedOrigin?.let {
+            say("The saved cloud origin $it does not use https, so the app is back on ${store.origin}.", true)
+        }
         refreshSession()
         loadSignupMode()
     }
@@ -137,6 +140,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         val invite = _state.value.invite.trim().ifBlank { null }
         val body = JSONObject().put("email", email)
         if (invite != null) body.put("invite", invite)
+        passkey.prepare(api.origin)
         withContextIo { api.post("/v1/signup/email", body) }
         _state.update { it.copy(authStep = AuthStep.SignUpCode, code = "") }
         say("We sent a 6-digit code to $email.")
@@ -146,9 +150,9 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         val s = _state.value
         val verify = JSONObject().put("email", s.email.trim()).put("code", s.code.trim())
         if (s.invite.isNotBlank()) verify.put("invite", s.invite.trim())
+        passkey.prepare(api.origin)
         val start = withContextIo { api.post("/v1/signup/verify", verify) }
         _state.update { it.copy(passkeyPrompt = true) }
-        passkey.prepare(api.origin)
         val cred = passkey.create(start.getJSONObject("options"))
         val finish = JSONObject()
             .put("ceremony", start.getString("ceremony"))
@@ -163,12 +167,14 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun sendRecover() = launchWork {
+        passkey.prepare(api.origin)
         withContextIo { api.post("/v1/recover/start", JSONObject().put("email", _state.value.recEmail.trim())) }
         say("If this address has an account with recovery codes left, a code is on its way.")
     }
 
     fun finishRecover() = launchWork {
         val s = _state.value
+        passkey.prepare(api.origin)
         val start = withContextIo {
             api.post(
                 "/v1/recover/verify",
@@ -179,7 +185,6 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             )
         }
         _state.update { it.copy(passkeyPrompt = true) }
-        passkey.prepare(api.origin)
         val cred = passkey.create(start.getJSONObject("options"))
         val finish = JSONObject()
             .put("ceremony", start.getString("ceremony"))
@@ -203,8 +208,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     fun approve(p: Approval) = launchWork {
         val page = _state.value.approvals ?: throw IllegalStateException("Approvals are not loaded")
         if (!page.canApprove) throw IllegalStateException("Add a passkey that can approve first")
-        _state.update { it.copy(passkeyPrompt = true) }
         passkey.prepare(api.origin)
+        _state.update { it.copy(passkeyPrompt = true) }
         val ch = Challenges.b64url(Challenges.approval(p.deviceId, p.id, p.actionHash, "approve"))
         val cred = passkey.getCustom(ch, page.rpId, page.credentials)
         val assertion = assertionFromWebAuthn(cred)
@@ -247,8 +252,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         val page = _state.value.undo ?: throw IllegalStateException("Undo list is not loaded")
         if (!page.canApprove) throw IllegalStateException("Add a passkey that can approve first")
         if (files.isEmpty()) throw IllegalStateException("Choose the files to put back")
-        _state.update { it.copy(passkeyPrompt = true) }
         passkey.prepare(api.origin)
+        _state.update { it.copy(passkeyPrompt = true) }
         val skew = page.now - System.currentTimeMillis() / 1000
         val byDevice = files.groupBy { it.deviceId }
         for ((device, group) in byDevice) {
@@ -276,9 +281,9 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun killOff() = launchWork {
+        passkey.prepare(api.origin)
         val k = withContextIo { parseKill(api.get("/v1/kill")) }
         _state.update { it.copy(passkeyPrompt = true) }
-        passkey.prepare(api.origin)
         val ch = Challenges.b64url(Challenges.killOff(k.account, k.nextSeq))
         val cred = passkey.getCustom(ch, k.rpId, k.credentials)
         val assertion = assertionFromWebAuthn(cred)
@@ -290,9 +295,9 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun addPasskey() = launchWork {
+        passkey.prepare(api.origin)
         val start = withWriteRetry { api.post("/v1/passkeys/start") }
         _state.update { it.copy(passkeyPrompt = true) }
-        passkey.prepare(api.origin)
         val cred = passkey.create(start.getJSONObject("options"))
         withWriteRetry {
             api.post(
@@ -319,9 +324,9 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     private suspend fun signInWithPasskey(email: String) {
+        passkey.prepare(api.origin)
         val start = withContextIo { api.post("/v1/login/start", JSONObject().put("email", email)) }
         _state.update { it.copy(passkeyPrompt = true) }
-        passkey.prepare(api.origin)
         val cred = passkey.get(start.getJSONObject("options"))
         withContextIo {
             api.post(

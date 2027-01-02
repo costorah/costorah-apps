@@ -1,11 +1,25 @@
 package com.costorah.phone.data
 
 import android.content.Context
+import com.costorah.phone.BuildConfig
 import org.json.JSONArray
 
-class LocalStore(context: Context) {
+class LocalStore(context: Context, allowHttp: Boolean = BuildConfig.ALLOW_HTTP) {
     private val prefs = context.getSharedPreferences("costorah", Context.MODE_PRIVATE)
     val cookies = CookieStore(prefs)
+
+    /** An origin saved by an earlier build that this build refuses. The app is back on the default origin. */
+    val refusedOrigin: String?
+
+    init {
+        val saved = prefs.getString(ORIGIN, null)
+        val refused = saved != null && runCatching { CloudApi.normalizeOrigin(saved, allowHttp) }.isFailure
+        refusedOrigin = if (refused) saved else null
+        if (refused) {
+            prefs.edit().remove(ORIGIN).apply()
+            cookies.clear()
+        }
+    }
 
     var origin: String
         get() = prefs.getString(ORIGIN, CloudApi.DEFAULT_ORIGIN) ?: CloudApi.DEFAULT_ORIGIN

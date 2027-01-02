@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <network-security-config>
-    <!-- HTTPS is required for passkeys. Cleartext is allowed so a local cloud on http:// can be used while developing. -->
-    <base-config cleartextTrafficPermitted="true">
+    <!-- Debug builds replace this file (src/debug) so they can reach a local cloud over http. -->
+    <base-config cleartextTrafficPermitted="false">
         <trust-anchors>
             <certificates src="system" />
         </trust-anchors>
