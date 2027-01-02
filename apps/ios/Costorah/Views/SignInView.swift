@@ -99,15 +99,15 @@ struct SignInView: View {
             if model.signupMode != "closed" {
                 Button("Create an account") {
                     Task {
-                        await model.signUpSendCode(email: email, invite: invite)
-                        if model.toastIsError == false { awaitingCode = true }
+                        if await model.signUpSendCode(email: email, invite: invite) { awaitingCode = true }
                     }
                 }
                 .buttonStyle(PlainBlockButton())
                 .disabled(email.isEmpty || model.busy)
+                setupNotice
             }
 
-            Button("Lost your passkey?") { recovering = true }
+            Button("Lost your passkey?") { switchTo(recovering: true) }
                 .font(.subheadline)
                 .foregroundStyle(Theme.quiet)
                 .frame(maxWidth: .infinity)
@@ -127,7 +127,8 @@ struct SignInView: View {
             }
             .buttonStyle(GoButton())
             .disabled(code.isEmpty || model.busy)
-            Button("Back to sign in") { awaitingCode = false }
+            setupNotice
+            Button("Back to sign in") { switchTo() }
                 .buttonStyle(QuietButton())
         }
     }
@@ -145,6 +146,7 @@ struct SignInView: View {
                 Task { await model.recoverSend(email: recEmail) }
             }
             .buttonStyle(PlainBlockButton())
+            setupNotice
             labeled("Code from the e-mail") {
                 TextField("123456", text: $recCode).keyboardType(.numberPad)
             }
@@ -158,8 +160,26 @@ struct SignInView: View {
             }
             .buttonStyle(GoButton())
             .disabled(model.busy)
-            Button("Back to sign in") { recovering = false }
+            Button("Back to sign in") { switchTo() }
                 .buttonStyle(QuietButton())
+        }
+    }
+
+    private func switchTo(recovering: Bool = false) {
+        model.clearSetupProblem()
+        awaitingCode = false
+        self.recovering = recovering
+    }
+
+    @ViewBuilder
+    private var setupNotice: some View {
+        if let problem = model.setupProblem {
+            Text(problem)
+                .font(.footnote)
+                .padding(12)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(Theme.orange.opacity(0.15))
+                .clipShape(RoundedRectangle(cornerRadius: 12))
         }
     }
 
@@ -181,8 +201,8 @@ struct GoButton: ButtonStyle {
             .padding(.vertical, 14)
             .padding(.horizontal, 16)
             .frame(maxWidth: .infinity)
-            .background(Theme.coal.opacity(configuration.isPressed ? 0.8 : 1))
-            .foregroundStyle(.white)
+            .background(Theme.go.opacity(configuration.isPressed ? 0.8 : 1))
+            .foregroundStyle(Theme.onGo)
             .clipShape(RoundedRectangle(cornerRadius: 14))
     }
 }
@@ -196,7 +216,7 @@ struct PlainBlockButton: ButtonStyle {
             .background(Theme.panel)
             .foregroundStyle(Theme.paper)
             .clipShape(RoundedRectangle(cornerRadius: 14))
-            .overlay(RoundedRectangle(cornerRadius: 14).stroke(Color.black.opacity(0.08)))
+            .overlay(RoundedRectangle(cornerRadius: 14).stroke(Theme.line))
     }
 }
 

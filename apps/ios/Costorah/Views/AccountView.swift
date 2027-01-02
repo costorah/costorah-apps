@@ -2,7 +2,7 @@ import SwiftUI
 
 struct AccountView: View {
     @EnvironmentObject var model: AppModel
-    @State private var showOrigin = false
+    @State private var confirmNewCodes = false
     @State private var originDraft = ""
 
     var body: some View {
@@ -12,13 +12,6 @@ struct AccountView: View {
                     Text(model.me?.email ?? "")
                     Text(sessionsText).foregroundStyle(Theme.quiet)
                     Text("Cloud: \(model.originText)").font(.footnote).foregroundStyle(Theme.quiet)
-                }
-                if !model.recoveryCodes.isEmpty {
-                    Section("Save your recovery codes") {
-                        Text(model.recoveryCodes.joined(separator: "\n"))
-                            .font(.system(.footnote, design: .monospaced))
-                        Button("I have saved them") { model.recoveryCodes = [] }
-                    }
                 }
                 Section("Passkeys") {
                     ForEach(model.me?.passkeys ?? []) { p in
@@ -32,6 +25,19 @@ struct AccountView: View {
                     }
                     Button("Add a passkey") { Task { await model.addPasskey() } }
                         .disabled(model.busy)
+                }
+                Section("Recovery codes") {
+                    Text(codesLeft)
+                        .font(.footnote)
+                        .foregroundStyle(Theme.quiet)
+                    Button("Make new codes") { confirmNewCodes = true }
+                        .disabled(model.busy)
+                        .alert("Make new recovery codes?", isPresented: $confirmNewCodes) {
+                            Button("Cancel", role: .cancel) {}
+                            Button("Make new codes") { Task { await model.makeNewCodes() } }
+                        } message: {
+                            Text("The old ones stop working.")
+                        }
                 }
                 Section("Laptops") {
                     let devices = model.me?.devices ?? []
@@ -68,8 +74,18 @@ struct AccountView: View {
             }
             .navigationTitle("Account")
             .onAppear { originDraft = model.originText }
-            .refreshable { await model.refreshSession() }
+            .task { await model.loadRecovery() }
+            .refreshable {
+                await model.refreshSession()
+                await model.loadRecovery()
+            }
         }
+    }
+
+    private var codesLeft: String {
+        guard let r = model.recovery else { return "With a recovery code you get back in if you lose your passkeys." }
+        if r.left == 0 { return "No recovery codes left. Make new ones now, so you can get back in if you lose your passkeys." }
+        return "\(r.left) of \(r.total) codes left. With one you get back in if you lose your passkeys."
     }
 
     private var sessionsText: String {

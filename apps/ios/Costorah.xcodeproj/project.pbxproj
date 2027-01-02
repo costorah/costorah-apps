@@ -10,15 +10,31 @@
 		022CDB8111605AAFA5A9EB5E /* CostorahApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = 35F6030412116DFA60107FBD /* CostorahApp.swift */; };
 		13875C99624FD7F1993DE138 /* KillView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4CAE41B089D0DBAE96D0668C /* KillView.swift */; };
 		1549C0BA50D0E85AC65326F0 /* Models.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4E963B84621CF80256DA12FA /* Models.swift */; };
+		207D32F3A67EC9C12440C435 /* PasskeySetupTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = A68C279B14BA878898A5C9E6 /* PasskeySetupTests.swift */; };
+		20BD6317B5A91598DE2F439E /* AppModelTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7475E3A3457948DA7115F5BE /* AppModelTests.swift */; };
 		3072B996C0AF74BFBABD180A /* UndoView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0CC03BC51C399D5CC365B130 /* UndoView.swift */; };
 		34AD09A6794AFE1968F35BD3 /* CloudOrigin.swift in Sources */ = {isa = PBXBuildFile; fileRef = E125B89C9268C57F237EBF14 /* CloudOrigin.swift */; };
+		3889F3327B7D0032B9CE3C29 /* B64URL.swift in Sources */ = {isa = PBXBuildFile; fileRef = F9FF34DAF26B5E8F1217C7B8 /* B64URL.swift */; };
+		4A3FE005E3814C1F7976E749 /* Theme.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3B6EE305D272FD23977BBB3A /* Theme.swift */; };
+		5911B27E2167972E2319ECA0 /* Models.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4E963B84621CF80256DA12FA /* Models.swift */; };
 		629E9D5D413C94A05461F75D /* SignInView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 557FC9F4F629BC32017A32B9 /* SignInView.swift */; };
+		690CBFD5FBB9F08B3FB6BC38 /* Fakes.swift in Sources */ = {isa = PBXBuildFile; fileRef = BC60CF4A4C777621A6BFEEA9 /* Fakes.swift */; };
+		73FF4DBF0B2E6C20599C0A8D /* RecoveryCodes.swift in Sources */ = {isa = PBXBuildFile; fileRef = 791281554051A879A075F8EB /* RecoveryCodes.swift */; };
 		7E7C9A2E3A20DC77BE2E7114 /* Theme.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3B6EE305D272FD23977BBB3A /* Theme.swift */; };
 		7EC4A8D568BDFF72FA1A0A80 /* ApprovalsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 32F351D2CE9F40E5256B045A /* ApprovalsView.swift */; };
+		860F29F46C8A6E1626BFD6AD /* RecoveryCodes.swift in Sources */ = {isa = PBXBuildFile; fileRef = 791281554051A879A075F8EB /* RecoveryCodes.swift */; };
+		92BEC2BA1E2B91FC6C109ECE /* PasskeySetup.swift in Sources */ = {isa = PBXBuildFile; fileRef = 385ED806DFFF580A7EAF89C5 /* PasskeySetup.swift */; };
 		9C32D006D882BB4485EA1827 /* PasskeyClient.swift in Sources */ = {isa = PBXBuildFile; fileRef = FECF4E70C248786C2162F6A8 /* PasskeyClient.swift */; };
+		A5196DBED8705560DCCF88FC /* Challenge.swift in Sources */ = {isa = PBXBuildFile; fileRef = 74EA3718321145F1C574DF51 /* Challenge.swift */; };
 		A5437A67793ED7CE36370A44 /* Challenge.swift in Sources */ = {isa = PBXBuildFile; fileRef = 74EA3718321145F1C574DF51 /* Challenge.swift */; };
 		A73F99FFA116CE4BF04BEF47 /* AccountView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2C13F69F2078FF9FCAF7D77C /* AccountView.swift */; };
+		A878E3E51D1E25EF6A4EBA59 /* PasskeyClient.swift in Sources */ = {isa = PBXBuildFile; fileRef = FECF4E70C248786C2162F6A8 /* PasskeyClient.swift */; };
+		BA98724089C0937FC72F7607 /* PasskeySetup.swift in Sources */ = {isa = PBXBuildFile; fileRef = 385ED806DFFF580A7EAF89C5 /* PasskeySetup.swift */; };
+		BCC82D040F8D0B36AB4DEA4E /* AppModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = 01640F5E7CA17A4505369776 /* AppModel.swift */; };
+		C6293BEFF657CD2E263B5CBD /* CloudClient.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7D27C1D5F75393C1153B6670 /* CloudClient.swift */; };
+		C719497E879BB451214DF486 /* CloudOrigin.swift in Sources */ = {isa = PBXBuildFile; fileRef = E125B89C9268C57F237EBF14 /* CloudOrigin.swift */; };
 		CC090C1A06C125EBE420C2F0 /* RootView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7B517649A2EC1F31F48A0057 /* RootView.swift */; };
+		CFDBFE70F313C84BD7F108E6 /* RecoveryCodesView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7A374B05264264B28B5ACAE7 /* RecoveryCodesView.swift */; };
 		D415647603933DE3FFC9E5D4 /* AppModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = 01640F5E7CA17A4505369776 /* AppModel.swift */; };
 		EB983222AE8867B6C5E6FACE /* CloudClient.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7D27C1D5F75393C1153B6670 /* CloudClient.swift */; };
 		F406DBB45BD837420CAFBF12 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = DF5A9819F391BF7E3120B9DD /* Assets.xcassets */; };
@@ -31,15 +47,22 @@
 		2C13F69F2078FF9FCAF7D77C /* AccountView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AccountView.swift; sourceTree = "<group>"; };
 		32F351D2CE9F40E5256B045A /* ApprovalsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ApprovalsView.swift; sourceTree = "<group>"; };
 		35F6030412116DFA60107FBD /* CostorahApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CostorahApp.swift; sourceTree = "<group>"; };
+		385ED806DFFF580A7EAF89C5 /* PasskeySetup.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PasskeySetup.swift; sourceTree = "<group>"; };
 		3B6EE305D272FD23977BBB3A /* Theme.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Theme.swift; sourceTree = "<group>"; };
 		4CAE41B089D0DBAE96D0668C /* KillView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = KillView.swift; sourceTree = "<group>"; };
 		4E963B84621CF80256DA12FA /* Models.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Models.swift; sourceTree = "<group>"; };
 		557FC9F4F629BC32017A32B9 /* SignInView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SignInView.swift; sourceTree = "<group>"; };
 		5F3A3017E264AFF6F9F1F720 /* Costorah.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = Costorah.entitlements; sourceTree = "<group>"; };
 		72E88AD7096BFC628A9F0D50 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist; path = Info.plist; sourceTree = "<group>"; };
+		7475E3A3457948DA7115F5BE /* AppModelTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppModelTests.swift; sourceTree = "<group>"; };
 		74EA3718321145F1C574DF51 /* Challenge.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Challenge.swift; sourceTree = "<group>"; };
+		791281554051A879A075F8EB /* RecoveryCodes.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RecoveryCodes.swift; sourceTree = "<group>"; };
+		7A374B05264264B28B5ACAE7 /* RecoveryCodesView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RecoveryCodesView.swift; sourceTree = "<group>"; };
 		7B517649A2EC1F31F48A0057 /* RootView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RootView.swift; sourceTree = "<group>"; };
 		7D27C1D5F75393C1153B6670 /* CloudClient.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CloudClient.swift; sourceTree = "<group>"; };
+		94702D061CD353BFE343EFFF /* CostorahTests.xctest */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.cfbundle; path = CostorahTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
+		A68C279B14BA878898A5C9E6 /* PasskeySetupTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PasskeySetupTests.swift; sourceTree = "<group>"; };
+		BC60CF4A4C777621A6BFEEA9 /* Fakes.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Fakes.swift; sourceTree = "<group>"; };
 		BF50A1DC2E0745D6ECC0C466 /* Costorah.app */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.application; path = Costorah.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		DF5A9819F391BF7E3120B9DD /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
 		E125B89C9268C57F237EBF14 /* CloudOrigin.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CloudOrigin.swift; sourceTree = "<group>"; };
@@ -52,6 +75,7 @@
 			isa = PBXGroup;
 			children = (
 				BF50A1DC2E0745D6ECC0C466 /* Costorah.app */,
+				94702D061CD353BFE343EFFF /* CostorahTests.xctest */,
 			);
 			name = Products;
 			sourceTree = "<group>";
@@ -60,6 +84,7 @@
 			isa = PBXGroup;
 			children = (
 				CC53C08CDFDA4285FD6A89EB /* Costorah */,
+				6805B2FBE97A427F398EA67B /* CostorahTests */,
 				3167B8B5039E4D06182D2DD0 /* Products */,
 			);
 			sourceTree = "<group>";
@@ -70,11 +95,22 @@
 				2C13F69F2078FF9FCAF7D77C /* AccountView.swift */,
 				32F351D2CE9F40E5256B045A /* ApprovalsView.swift */,
 				4CAE41B089D0DBAE96D0668C /* KillView.swift */,
+				7A374B05264264B28B5ACAE7 /* RecoveryCodesView.swift */,
 				7B517649A2EC1F31F48A0057 /* RootView.swift */,
 				557FC9F4F629BC32017A32B9 /* SignInView.swift */,
 				0CC03BC51C399D5CC365B130 /* UndoView.swift */,
 			);
 			path = Views;
+			sourceTree = "<group>";
+		};
+		6805B2FBE97A427F398EA67B /* CostorahTests */ = {
+			isa = PBXGroup;
+			children = (
+				7475E3A3457948DA7115F5BE /* AppModelTests.swift */,
+				BC60CF4A4C777621A6BFEEA9 /* Fakes.swift */,
+				A68C279B14BA878898A5C9E6 /* PasskeySetupTests.swift */,
+			);
+			path = CostorahTests;
 			sourceTree = "<group>";
 		};
 		CC53C08CDFDA4285FD6A89EB /* Costorah */ = {
@@ -91,6 +127,8 @@
 				72E88AD7096BFC628A9F0D50 /* Info.plist */,
 				4E963B84621CF80256DA12FA /* Models.swift */,
 				FECF4E70C248786C2162F6A8 /* PasskeyClient.swift */,
+				385ED806DFFF580A7EAF89C5 /* PasskeySetup.swift */,
+				791281554051A879A075F8EB /* RecoveryCodes.swift */,
 				3B6EE305D272FD23977BBB3A /* Theme.swift */,
 				5B3BEFDE903BC839A9BB4B71 /* Views */,
 			);
@@ -100,6 +138,23 @@
 /* End PBXGroup section */
 
 /* Begin PBXNativeTarget section */
+		97F59779CCDA22BC241C4F2E /* CostorahTests */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = 2F2972AB0EEA8907D95F844A /* Build configuration list for PBXNativeTarget "CostorahTests" */;
+			buildPhases = (
+				30303B1835278DF809AD167F /* Sources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			name = CostorahTests;
+			packageProductDependencies = (
+			);
+			productName = CostorahTests;
+			productReference = 94702D061CD353BFE343EFFF /* CostorahTests.xctest */;
+			productType = "com.apple.product-type.bundle.unit-test";
+		};
 		9DF39E0ABACB2337D11B90D1 /* Costorah */ = {
 			isa = PBXNativeTarget;
 			buildConfigurationList = 25C74799E12652C3A9564173 /* Build configuration list for PBXNativeTarget "Costorah" */;
@@ -147,6 +202,7 @@
 			projectRoot = "";
 			targets = (
 				9DF39E0ABACB2337D11B90D1 /* Costorah */,
+				97F59779CCDA22BC241C4F2E /* CostorahTests */,
 			);
 		};
 /* End PBXProject section */
@@ -163,6 +219,26 @@
 /* End PBXResourcesBuildPhase section */
 
 /* Begin PBXSourcesBuildPhase section */
+		30303B1835278DF809AD167F /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				BCC82D040F8D0B36AB4DEA4E /* AppModel.swift in Sources */,
+				20BD6317B5A91598DE2F439E /* AppModelTests.swift in Sources */,
+				3889F3327B7D0032B9CE3C29 /* B64URL.swift in Sources */,
+				A5196DBED8705560DCCF88FC /* Challenge.swift in Sources */,
+				C6293BEFF657CD2E263B5CBD /* CloudClient.swift in Sources */,
+				C719497E879BB451214DF486 /* CloudOrigin.swift in Sources */,
+				690CBFD5FBB9F08B3FB6BC38 /* Fakes.swift in Sources */,
+				5911B27E2167972E2319ECA0 /* Models.swift in Sources */,
+				A878E3E51D1E25EF6A4EBA59 /* PasskeyClient.swift in Sources */,
+				92BEC2BA1E2B91FC6C109ECE /* PasskeySetup.swift in Sources */,
+				207D32F3A67EC9C12440C435 /* PasskeySetupTests.swift in Sources */,
+				73FF4DBF0B2E6C20599C0A8D /* RecoveryCodes.swift in Sources */,
+				4A3FE005E3814C1F7976E749 /* Theme.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 		C602AF48F24B3178944EC21F /* Sources */ = {
 			isa = PBXSourcesBuildPhase;
 			buildActionMask = 2147483647;
@@ -178,6 +254,9 @@
 				13875C99624FD7F1993DE138 /* KillView.swift in Sources */,
 				1549C0BA50D0E85AC65326F0 /* Models.swift in Sources */,
 				9C32D006D882BB4485EA1827 /* PasskeyClient.swift in Sources */,
+				BA98724089C0937FC72F7607 /* PasskeySetup.swift in Sources */,
+				860F29F46C8A6E1626BFD6AD /* RecoveryCodes.swift in Sources */,
+				CFDBFE70F313C84BD7F108E6 /* RecoveryCodesView.swift in Sources */,
 				CC090C1A06C125EBE420C2F0 /* RootView.swift in Sources */,
 				629E9D5D413C94A05461F75D /* SignInView.swift in Sources */,
 				7E7C9A2E3A20DC77BE2E7114 /* Theme.swift in Sources */,
@@ -333,6 +412,23 @@
 			};
 			name = Release;
 		};
+		D11A2150DC016D1A1335AA71 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				BUNDLE_LOADER = "$(TEST_HOST)";
+				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_FILE = Costorah/Info.plist;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@loader_path/Frameworks",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = com.costorah.phone.tests;
+				SDKROOT = iphoneos;
+				TARGETED_DEVICE_FAMILY = "1,2";
+			};
+			name = Debug;
+		};
 		DC27AA68549DE61C9C428A24 /* Debug */ = {
 			isa = XCBuildConfiguration;
 			buildSettings = {
@@ -357,6 +453,23 @@
 			};
 			name = Debug;
 		};
+		EF440A1D074FE63B171BD6B3 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				BUNDLE_LOADER = "$(TEST_HOST)";
+				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_FILE = Costorah/Info.plist;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@loader_path/Frameworks",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = com.costorah.phone.tests;
+				SDKROOT = iphoneos;
+				TARGETED_DEVICE_FAMILY = "1,2";
+			};
+			name = Release;
+		};
 /* End XCBuildConfiguration section */
 
 /* Begin XCConfigurationList section */
@@ -365,6 +478,15 @@
 			buildConfigurations = (
 				DC27AA68549DE61C9C428A24 /* Debug */,
 				A65A6F301D5AB53A699A766B /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Debug;
+		};
+		2F2972AB0EEA8907D95F844A /* Build configuration list for PBXNativeTarget "CostorahTests" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				D11A2150DC016D1A1335AA71 /* Debug */,
+				EF440A1D074FE63B171BD6B3 /* Release */,
 			);
 			defaultConfigurationIsVisible = 0;
 			defaultConfigurationName = Debug;

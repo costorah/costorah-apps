@@ -30,6 +30,21 @@ targets:
         SUPPORTS_XR_DESIGNED_FOR_IPHONE_IPAD: false
         CURRENT_PROJECT_VERSION: 1
         MARKETING_VERSION: 0.1.0
+  # The app's own code without its screens, so the tests need no running app and never contact a cloud.
+  CostorahTests:
+    type: bundle.unit-test
+    platform: iOS
+    sources:
+      - path: CostorahTests
+      - path: Costorah
+        includes:
+          - "*.swift"
+        excludes:
+          - CostorahApp.swift
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.costorah.phone.tests
+        GENERATE_INFOPLIST_FILE: true
 schemes:
   Costorah:
     build:
@@ -37,3 +52,7 @@ schemes:
         Costorah: all
     run:
       config: Debug
+    test:
+      config: Debug
+      targets:
+        - CostorahTests
