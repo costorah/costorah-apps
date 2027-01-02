@@ -46,6 +46,7 @@ pub mod beta;
 pub mod billing;
 pub mod db;
 pub mod mail;
+pub mod native;
 pub mod phone;
 pub mod push;
 pub mod recovery;
@@ -176,6 +177,8 @@ pub struct AppState {
     pub events: tokio::sync::watch::Sender<u64>,
     pub vapid: p256::ecdsa::SigningKey,
     pub pusher: push::Pusher,
+    /// FCM / APNs delivery; missing credentials skip native sends without stopping the server
+    pub native: native::Native,
     /// Phase 5: Stripe billing; None puts every account on the unlimited plan (self-hosted)
     pub billing: Option<billing::Stripe>,
     /// Phase 6: who may sign up (open, invite or closed)
@@ -241,11 +244,16 @@ impl AppState {
         };
         let vapid = push::vapid_key(&server_key.to_bytes());
         let (events, _) = tokio::sync::watch::channel(0u64);
-        Ok(AppState { cfg, db: Mutex::new(db), webauthn, server_key, mailer, secure, events, vapid, pusher: push::Pusher::from_env(None), billing: None, signup: beta::Signup::Open, android_certs: vec![], limits: Limits::from_env(), saves: Mutex::default(), checking: Arc::new(tokio::sync::Semaphore::new(1)), asked: Mutex::default(), client_salt: rand_bytes() })
+        Ok(AppState { cfg, db: Mutex::new(db), webauthn, server_key, mailer, secure, events, vapid, pusher: push::Pusher::from_env(None), native: native::Native::from_env(), billing: None, signup: beta::Signup::Open, android_certs: vec![], limits: Limits::from_env(), saves: Mutex::default(), checking: Arc::new(tokio::sync::Semaphore::new(1)), asked: Mutex::default(), client_salt: rand_bytes() })
     }
 
     pub fn with_pusher(mut self, p: push::Pusher) -> AppState {
         self.pusher = p;
+        self
+    }
+
+    pub fn with_native(mut self, n: native::Native) -> AppState {
+        self.native = n;
         self
     }
 

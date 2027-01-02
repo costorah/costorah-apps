@@ -635,8 +635,26 @@ COSTORAH_CLOUD_ORIGIN=https://cloud.example.com COSTORAH_MAIL="command:/usr/sbin
 
 It listens on `127.0.0.1:8787` (`COSTORAH_CLOUD_LISTEN`); put any TLS reverse proxy in front. Database and signing key
 default to `costorah-cloud.db` and `costorah-cloud.key` (`COSTORAH_CLOUD_DB`, `COSTORAH_CLOUD_KEY`). Without
-`COSTORAH_MAIL`, sign-up codes are printed to the log. Push notifications go only to browser push services
-(Google, Mozilla, Microsoft, Apple); add others with `COSTORAH_PUSH_HOSTS`.
+`COSTORAH_MAIL`, sign-up codes are printed to the log. Browser push notifications go only to browser push services
+(Google, Mozilla, Microsoft, Apple); add others with `COSTORAH_PUSH_HOSTS`. The Android and iOS store apps register
+their own device tokens with `POST /v1/push/device`. To wake those apps, set the native push credentials below.
+Without them the cloud still starts, the apps can still register, and native sending is skipped (browser Web Push
+keeps working). The lock-screen alert is generic; the app fetches the waiting request itself.
+
+```sh
+# Android (Firebase Cloud Messaging HTTP v1)
+COSTORAH_FCM_PROJECT_ID=your-firebase-project
+# a path to the service-account JSON, or the JSON text; do not commit the key
+COSTORAH_FCM_SERVICE_ACCOUNT=/etc/costorah/fcm.json
+
+# iOS (APNs). Topic defaults to com.costorah.phone
+COSTORAH_APNS_KEY_ID=ABCDE12345
+COSTORAH_APNS_TEAM_ID=TEAMID1234
+# the .p8 contents, or a path to the file; do not commit the key
+COSTORAH_APNS_KEY=/etc/costorah/AuthKey.p8
+# set yes for Xcode / development builds; leave unset for App Store / production
+# COSTORAH_APNS_SANDBOX=yes
+```
 
 Billing is off unless you set `COSTORAH_STRIPE_SECRET`, `COSTORAH_STRIPE_WEBHOOK_SECRET`, `COSTORAH_STRIPE_PRICE_PRO`
 and `COSTORAH_STRIPE_PRICE_POWER`; then accounts start on Free and upgrade through Stripe Checkout. Point the Stripe

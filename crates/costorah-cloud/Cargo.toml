@@ -34,8 +34,11 @@ rand = "0.9"
 base64 = "0.22"
 url = "2"
 regex = "1"
-p256 = { version = "0.14", features = ["ecdsa"] }
+p256 = { version = "0.14", features = ["ecdsa", "pem", "pkcs8"] }
 ureq = { version = "2", default-features = false, features = ["tls"] }
+# native phone push: FCM service-account keys are RSA; APNs speaks HTTP/2
+rsa = { version = "0.10", features = ["pkcs1v15"] }
+reqwest = { version = "=0.12.9", default-features = false, features = ["blocking", "rustls-tls", "http2"] }
 
 [dev-dependencies]
 # the integration tests in tests/ use the test helpers

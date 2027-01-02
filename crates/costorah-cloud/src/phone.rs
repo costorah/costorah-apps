@@ -24,6 +24,8 @@
 //! | GET/POST | /v1/kill `{on, assertion?}` | web session | remote kill switch for every device |
 //! | GET  | /v1/push/key | anyone | the VAPID public key |
 //! | POST/DELETE | /v1/push/subscribe `{endpoint}` | web session | this phone's push subscription |
+//! | POST | /v1/push/device `{platform, token}` | web session | register an Android (FCM) or iOS (APNs) token |
+//! | DELETE | /v1/push/device `{token}` | web session | drop that token |
 
 use super::*;
 use aineb_core::cloudproto::KillPayload;
@@ -138,7 +140,7 @@ async fn device_approval_new(State(st): St, method: Method, uri: Uri, headers: H
         }
     }
     st.bump();
-    notify_phones(st.clone(), d.account.clone());
+    notify_phones(st.clone(), d.account.clone(), "approval");
     Ok(Json(json!({ "id": r.id, "status": "pending", "expires_at": exp })))
 }
 
@@ -363,7 +365,7 @@ async fn device_undo_list(State(st): St, method: Method, uri: Uri, headers: Head
         tx.commit().map_err(internal)?;
     }
     if r.news && fresh > 0 {
-        notify_phones(st.clone(), d.account.clone());
+        notify_phones(st.clone(), d.account.clone(), "undo");
     }
     Ok(Json(json!({ "ok": true })))
 }
@@ -566,6 +568,52 @@ async fn push_unsubscribe(State(st): St, headers: HeaderMap, Json(r): Json<SubRe
     Ok(Json(json!({ "ok": true })))
 }
 
+/// Same cap as Web Push subscriptions.
+const MAX_PUSH_DEVICES: i64 = 10;
+
+#[derive(Deserialize)]
+struct DevicePushReq {
+    platform: String,
+    token: String,
+}
+
+#[derive(Deserialize)]
+struct DevicePushDel {
+    token: String,
+}
+
+async fn push_device(State(st): St, headers: HeaderMap, Json(r): Json<DevicePushReq>) -> R<Json<Value>> {
+    let account = session_write(&st, &headers)?;
+    if !native::valid_platform(&r.platform) || !native::valid_token(&r.platform, &r.token) {
+        return Err(bad("platform must be fcm or apns, and token must be a device push token"));
+    }
+    let token = if r.platform == "apns" { r.token.to_ascii_lowercase() } else { r.token.clone() };
+    let c = st.db();
+    billing::check_phone(&st, &c, &account)?;
+    let existing: Option<String> = c.query_row("SELECT account_id FROM push_devices WHERE token=?1", [&token], |r| r.get(0)).optional().map_err(internal)?;
+    if existing.as_deref() != Some(account.as_str()) {
+        let n: i64 = c.query_row("SELECT COUNT(*) FROM push_devices WHERE account_id=?1", [&account], |r| r.get(0)).map_err(internal)?;
+        if n >= MAX_PUSH_DEVICES {
+            c.execute("DELETE FROM push_devices WHERE token IN (SELECT token FROM push_devices WHERE account_id=?1 ORDER BY created_at LIMIT 1)", [&account]).map_err(internal)?;
+        }
+    }
+    c.execute(
+        "INSERT INTO push_devices (token, platform, account_id, created_at) VALUES (?1,?2,?3,?4) ON CONFLICT(token) DO UPDATE SET platform=excluded.platform, account_id=excluded.account_id, failures=0",
+        params![token, r.platform, account, now()],
+    )
+    .map_err(internal)?;
+    Ok(Json(json!({ "ok": true })))
+}
+
+async fn push_device_delete(State(st): St, headers: HeaderMap, Json(r): Json<DevicePushDel>) -> R<Json<Value>> {
+    let account = session_write(&st, &headers)?;
+    let token = r.token.to_ascii_lowercase();
+    let c = st.db();
+    // APNs tokens are stored lowercase; FCM tokens are stored as given. Try both.
+    c.execute("DELETE FROM push_devices WHERE account_id=?1 AND (token=?2 OR token=?3)", params![account, r.token, token]).map_err(internal)?;
+    Ok(Json(json!({ "ok": true })))
+}
+
 fn vapid_subject(st: &AppState) -> String {
     let f = &st.cfg.mail_from;
     let addr = f.rsplit_once('<').map(|(_, a)| a.trim_end_matches('>')).unwrap_or(f).trim();
@@ -577,13 +625,23 @@ fn vapid_subject(st: &AppState) -> String {
 }
 
 /// Wake every phone of the account (in the background; a failed push never blocks the laptop).
-pub fn notify_phones(st: Arc<AppState>, account: String) {
+/// `kind` is `approval` or `undo` so the store app can open the right screen. The visible alert stays generic.
+pub fn notify_phones(st: Arc<AppState>, account: String, kind: &str) {
+    let kind = if native::valid_kind(kind) { kind.to_string() } else { "approval".into() };
     let endpoints: Vec<String> = {
         let c = st.db();
         let Ok(mut q) = c.prepare("SELECT endpoint FROM push_subs WHERE account_id=?1") else { return };
         q.query_map([&account], |r| r.get::<_, String>(0)).map(|rows| rows.flatten().collect()).unwrap_or_default()
     };
-    if endpoints.is_empty() {
+    let devices: Vec<(String, String)> = {
+        let c = st.db();
+        let rows = match c.prepare("SELECT platform, token FROM push_devices WHERE account_id=?1") {
+            Ok(mut q) => q.query_map([&account], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?))).map(|rows| rows.flatten().collect()).unwrap_or_default(),
+            Err(_) => vec![],
+        };
+        rows
+    };
+    if endpoints.is_empty() && devices.is_empty() {
         return;
     }
     let subject = vapid_subject(&st);
@@ -599,6 +657,23 @@ pub fn notify_phones(st: Arc<AppState>, account: String) {
                     let c = st.db();
                     let _ = c.execute("UPDATE push_subs SET failures=failures+1 WHERE endpoint=?1", [&e]);
                     let _ = c.execute("DELETE FROM push_subs WHERE endpoint=?1 AND failures>=20", [&e]);
+                }
+            }
+        }
+        if !devices.is_empty() && matches!(st.native, native::Native::Off) {
+            eprintln!("costorah-cloud: native push skipped: FCM and APNs credentials are not set");
+        }
+        for (platform, token) in devices {
+            match native::send(&st.native, &platform, &token, &kind) {
+                push::Sent::Ok => {}
+                push::Sent::Gone => {
+                    let _ = st.db().execute("DELETE FROM push_devices WHERE token=?1", [&token]);
+                }
+                push::Sent::Failed(err) => {
+                    eprintln!("costorah-cloud: native push failed: {err}");
+                    let c = st.db();
+                    let _ = c.execute("UPDATE push_devices SET failures=failures+1 WHERE token=?1", [&token]);
+                    let _ = c.execute("DELETE FROM push_devices WHERE token=?1 AND failures>=20", [&token]);
                 }
             }
         }
@@ -625,4 +700,5 @@ pub fn routes() -> Router<Arc<AppState>> {
         .route("/v1/kill", get(kill_get).post(kill_post))
         .route("/v1/push/key", get(push_key))
         .route("/v1/push/subscribe", post(push_subscribe).delete(push_unsubscribe))
+        .route("/v1/push/device", post(push_device).delete(push_device_delete))
 }

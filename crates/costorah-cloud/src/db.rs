@@ -16,6 +16,7 @@
 //!   undo_asks      which of them the person asked for, with the passkey's signature, until the laptop answered (1 day)
 //!   kill_state     the remote kill switch, signed
 //!   push_subs      Web Push addresses of the person's phones
+//!   push_devices   native push tokens of the Android (FCM) and iOS (APNs) apps
 //!   invites        beta invite codes, hashed, with uses left and an expiry (Phase 6)
 //!   recovery_codes account recovery codes, hashed (SHA-256 with the account id), and when each was used
 //!   stripe_events  ids of Stripe webhook events already handled, 30 days (accounts also hold the plan and the
@@ -150,6 +151,13 @@ CREATE TABLE IF NOT EXISTS kill_state (
 );
 CREATE TABLE IF NOT EXISTS push_subs (
   endpoint      TEXT PRIMARY KEY,
+  account_id    TEXT NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
+  created_at    INTEGER NOT NULL,
+  failures      INTEGER NOT NULL DEFAULT 0
+);
+CREATE TABLE IF NOT EXISTS push_devices (
+  token         TEXT PRIMARY KEY,
+  platform      TEXT NOT NULL,
   account_id    TEXT NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
   created_at    INTEGER NOT NULL,
   failures      INTEGER NOT NULL DEFAULT 0

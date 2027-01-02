@@ -6,6 +6,16 @@
 //!   COSTORAH_CLOUD_LISTEN   address to listen on (default 127.0.0.1:8787)
 //!   COSTORAH_CLOUD_DB       SQLite file (default ./costorah-cloud.db)
 //!   COSTORAH_PUSH_HOSTS     extra Web Push hosts to allow, comma-separated (browser push services are allowed already)
+//!   COSTORAH_FCM_PROJECT_ID Firebase project id, for waking the Android app. Without FCM credentials the cloud
+//!                           still starts and Android tokens can still be stored; sending those pushes is skipped
+//!   COSTORAH_FCM_SERVICE_ACCOUNT
+//!                           path to a Google service-account JSON file, or the JSON itself. Never commit this key
+//!   COSTORAH_APNS_KEY_ID    Apple Push Notification key id (the 10-character id of the .p8 key)
+//!   COSTORAH_APNS_TEAM_ID   Apple Developer Team ID
+//!   COSTORAH_APNS_KEY       the APNs .p8 key contents, or a path to the file. Never commit this key
+//!   COSTORAH_APNS_TOPIC     iOS app bundle id (default com.costorah.phone)
+//!   COSTORAH_APNS_SANDBOX   yes to send to Apple's sandbox (development builds); otherwise production
+//!                           Without APNs credentials the cloud still starts; iOS tokens can be stored; sending is skipped
 //!   COSTORAH_CLOUD_KEY      the cloud's Ed25519 signing key, created with mode 0600 if missing (default ./costorah-cloud.key)
 //!   COSTORAH_CLOUD_NEW_KEY  yes for one start: make a new signing key although accounts exist (the old one is lost)
 //!   COSTORAH_MAIL           stderr (default on localhost; elsewhere it must be set) or command:/usr/sbin/sendmail -t
