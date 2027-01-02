@@ -1,33 +1,46 @@
 package com.costorah.phone.ui
 
 import android.app.Application
+import androidx.browser.auth.AuthTabIntent
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.costorah.phone.data.Account
 import com.costorah.phone.data.Approval
 import com.costorah.phone.data.ApprovalsPage
-import com.costorah.phone.data.Challenges
 import com.costorah.phone.data.CloudApi
 import com.costorah.phone.data.CloudException
 import com.costorah.phone.data.LocalStore
 import com.costorah.phone.data.UndoFile
 import com.costorah.phone.data.UndoPage
-import com.costorah.phone.data.assertionFromWebAuthn
+import com.costorah.phone.data.bool
 import com.costorah.phone.data.parseAccount
 import com.costorah.phone.data.parseApprovals
-import com.costorah.phone.data.parseKill
 import com.costorah.phone.data.parseUndo
-import com.costorah.phone.passkey.OriginPasskey
+import com.costorah.phone.data.str
+import com.costorah.phone.data.strings
+import com.costorah.phone.passkey.AndroidPhone
+import com.costorah.phone.passkey.PasskeyException
+import com.costorah.phone.passkey.PasskeyMessages
+import com.costorah.phone.passkey.PasskeyStep
+import com.costorah.phone.passkey.PasskeySteps
+import com.costorah.phone.passkey.Phone
+import com.costorah.phone.passkey.Purpose
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import okhttp3.OkHttpClient
+import org.json.JSONArray
 import org.json.JSONObject
+import java.io.IOException
 
 enum class Tab { Approvals, Undo, Protect, Account }
 
@@ -54,13 +67,17 @@ data class UiState(
     val message: String? = null,
     val messageError: Boolean = false,
     val busy: Boolean = false,
-    val passkeyPrompt: Boolean = false,
+    /** A passkey step that was started and can still be continued. */
+    val unfinished: Purpose? = null,
     val recoveryCodes: List<String> = emptyList(),
 )
 
-class AppViewModel(app: Application) : AndroidViewModel(app) {
+class AppViewModel @JvmOverloads constructor(
+    app: Application,
+    private val http: OkHttpClient = OkHttpClient(),
+    private val phone: Phone = AndroidPhone(app),
+) : AndroidViewModel(app) {
     val store = LocalStore(app)
-    val passkey = OriginPasskey()
     private val _state = MutableStateFlow(
         UiState(
             origin = store.origin,
@@ -70,13 +87,23 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         ),
     )
     val state: StateFlow<UiState> = _state
-    private var api = CloudApi(store.origin, store.cookies)
+    private var api = CloudApi(store.origin, store.cookies, http)
+    private var steps = PasskeySteps(api, store, phone)
     private var poll: Job? = null
+    private var sessionCheck: Job? = null
+    private var stepEnds: Job? = null
+
+    private val tabs = Channel<PasskeyStep>(Channel.CONFLATED)
+
+    /** Passkey steps whose page the activity opens in the browser. */
+    val openTab = tabs.receiveAsFlow()
 
     init {
         store.refusedOrigin?.let {
             say("The saved cloud origin $it does not use https, so the app is back on ${store.origin}.", true)
         }
+        // Android may have closed the app while the browser tab was open
+        showUnfinished()
         refreshSession()
         loadSignupMode()
     }
@@ -101,7 +128,9 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 val next = CloudApi.normalizeOrigin(_state.value.originDraft)
                 store.origin = next
                 store.cookies.clear()
-                api = CloudApi(next, store.cookies)
+                api = CloudApi(next, store.cookies, http)
+                dropStep()
+                steps = PasskeySteps(api, store, phone)
                 stopPoll()
                 _state.update { it.copy(origin = next, originDraft = next, me = null, approvals = null, undo = null) }
                 say("Cloud origin set to $next")
@@ -113,13 +142,15 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun refreshSession() {
-        viewModelScope.launch {
+        sessionCheck = viewModelScope.launch {
             try {
                 val me = withContext(Dispatchers.IO) { parseAccount(api.get("/v1/me")) }
                 _state.update { it.copy(me = me, email = me.email) }
                 store.email = me.email
                 startPoll()
                 loadPhone()
+            } catch (e: CancellationException) {
+                throw e
             } catch (_: Exception) {
                 stopPoll()
                 _state.update { it.copy(me = null, approvals = null, undo = null) }
@@ -130,9 +161,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     fun signIn() = launchWork {
         val email = _state.value.email.trim()
         store.email = email
-        signInWithPasskey(email)
-        refreshMe()
-        say("Signed in.")
+        begin(Purpose.SignIn, JSONObject().put("email", email))
     }
 
     fun startSignup() = launchWork {
@@ -140,7 +169,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         val invite = _state.value.invite.trim().ifBlank { null }
         val body = JSONObject().put("email", email)
         if (invite != null) body.put("invite", invite)
-        passkey.prepare(api.origin)
+        withContextIo { steps.check() }
         withContextIo { api.post("/v1/signup/email", body) }
         _state.update { it.copy(authStep = AuthStep.SignUpCode, code = "") }
         say("We sent a 6-digit code to $email.")
@@ -148,53 +177,28 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     fun finishSignup() = launchWork {
         val s = _state.value
-        val verify = JSONObject().put("email", s.email.trim()).put("code", s.code.trim())
-        if (s.invite.isNotBlank()) verify.put("invite", s.invite.trim())
-        passkey.prepare(api.origin)
-        val start = withContextIo { api.post("/v1/signup/verify", verify) }
-        _state.update { it.copy(passkeyPrompt = true) }
-        val cred = passkey.create(start.getJSONObject("options"))
-        val finish = JSONObject()
-            .put("ceremony", start.getString("ceremony"))
-            .put("credential", cred)
-            .put("name", "Android phone")
-        val done = withContextIo { api.post("/v1/signup/finish", finish) }
-        val codes = done.optJSONArray("recovery_codes")
-        val list = if (codes == null) emptyList() else (0 until codes.length()).map { codes.getString(it) }
-        _state.update { it.copy(authStep = AuthStep.SignIn, recoveryCodes = list, tab = Tab.Account) }
-        refreshMe()
-        say("Account created. Save the recovery codes.")
+        val fields = JSONObject().put("email", s.email.trim()).put("code", s.code.trim()).put("name", PASSKEY_NAME)
+        if (s.invite.isNotBlank()) fields.put("invite", s.invite.trim())
+        begin(Purpose.SignUp, fields)
     }
 
     fun sendRecover() = launchWork {
-        passkey.prepare(api.origin)
+        withContextIo { steps.check() }
         withContextIo { api.post("/v1/recover/start", JSONObject().put("email", _state.value.recEmail.trim())) }
         say("If this address has an account with recovery codes left, a code is on its way.")
     }
 
     fun finishRecover() = launchWork {
         val s = _state.value
-        passkey.prepare(api.origin)
-        val start = withContextIo {
-            api.post(
-                "/v1/recover/verify",
-                JSONObject()
-                    .put("email", s.recEmail.trim())
-                    .put("code", s.recCode.trim())
-                    .put("recovery_code", s.recRecovery.trim()),
-            )
-        }
-        _state.update { it.copy(passkeyPrompt = true) }
-        val cred = passkey.create(start.getJSONObject("options"))
-        val finish = JSONObject()
-            .put("ceremony", start.getString("ceremony"))
-            .put("credential", cred)
-            .put("name", "Android phone")
-            .put("keep_passkeys", s.recKeep)
-        withContextIo { api.post("/v1/recover/finish", finish) }
-        _state.update { it.copy(authStep = AuthStep.SignIn) }
-        refreshMe()
-        say("You are back in with a new passkey. Confirm it on each laptop with aineb-agent approvers.")
+        begin(
+            Purpose.Recover,
+            JSONObject()
+                .put("email", s.recEmail.trim())
+                .put("code", s.recCode.trim())
+                .put("recovery_code", s.recRecovery.trim())
+                .put("name", PASSKEY_NAME)
+                .put("keep_passkeys", s.recKeep),
+        )
     }
 
     fun deny(p: Approval) = launchWork {
@@ -208,19 +212,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     fun approve(p: Approval) = launchWork {
         val page = _state.value.approvals ?: throw IllegalStateException("Approvals are not loaded")
         if (!page.canApprove) throw IllegalStateException("Add a passkey that can approve first")
-        passkey.prepare(api.origin)
-        _state.update { it.copy(passkeyPrompt = true) }
-        val ch = Challenges.b64url(Challenges.approval(p.deviceId, p.id, p.actionHash, "approve"))
-        val cred = passkey.getCustom(ch, page.rpId, page.credentials)
-        val assertion = assertionFromWebAuthn(cred)
-        withContextIo {
-            api.post(
-                "/v1/approvals/${p.id}",
-                JSONObject().put("decision", "approve").put("assertion", assertion.toJson()),
-            )
-        }
-        say("Approved. The agent goes ahead.")
-        loadPhone()
+        begin(Purpose.Approve, JSONObject().put("id", p.id))
     }
 
     fun keepDeleted(files: List<UndoFile>) {
@@ -252,26 +244,10 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         val page = _state.value.undo ?: throw IllegalStateException("Undo list is not loaded")
         if (!page.canApprove) throw IllegalStateException("Add a passkey that can approve first")
         if (files.isEmpty()) throw IllegalStateException("Choose the files to put back")
-        passkey.prepare(api.origin)
-        _state.update { it.copy(passkeyPrompt = true) }
-        val skew = page.now - System.currentTimeMillis() / 1000
-        val byDevice = files.groupBy { it.deviceId }
-        for ((device, group) in byDevice) {
-            val offers = group.map { it.offer }.distinct().sorted()
-            val askedAt = System.currentTimeMillis() / 1000 + skew
-            val ch = Challenges.b64url(Challenges.undo(device, askedAt, offers))
-            val cred = passkey.getCustom(ch, page.rpId, page.credentials)
-            val assertion = assertionFromWebAuthn(cred)
-            val body = JSONObject()
-                .put("device_id", device)
-                .put("offers", org.json.JSONArray(offers))
-                .put("asked_at", askedAt)
-                .put("assertion", assertion.toJson())
-            withContextIo { api.post("/v1/undo", body) }
+        val laptops = files.groupBy { it.deviceId }.map { (device, group) ->
+            JSONObject().put("device_id", device).put("offers", JSONArray(group.map { it.offer }))
         }
-        _state.update { it.copy(picked = emptySet()) }
-        say("Asked the laptop to put the files back.")
-        loadPhone()
+        begin(Purpose.PutBack, JSONObject().put("laptops", JSONArray(laptops)))
     }
 
     fun killOn() = launchWork {
@@ -280,37 +256,40 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         loadPhone()
     }
 
-    fun killOff() = launchWork {
-        passkey.prepare(api.origin)
-        val k = withContextIo { parseKill(api.get("/v1/kill")) }
-        _state.update { it.copy(passkeyPrompt = true) }
-        val ch = Challenges.b64url(Challenges.killOff(k.account, k.nextSeq))
-        val cred = passkey.getCustom(ch, k.rpId, k.credentials)
-        val assertion = assertionFromWebAuthn(cred)
-        withContextIo {
-            api.post("/v1/kill", JSONObject().put("on", false).put("assertion", assertion.toJson()))
-        }
-        say("Agents may run again on all your laptops.")
-        loadPhone()
+    fun killOff() = launchWork { begin(Purpose.KillOff) }
+
+    fun addPasskey() = launchWork { beginAddPasskey() }
+
+    /** Opens the unfinished step again, or sends its result when that is all that is missing. */
+    fun continueStep() = launchWork {
+        val step = withContextIo { steps.current() } ?: return@launchWork stepIsOver()
+        if (step.code == null) tabs.send(step) else carryOut(step)
     }
 
-    fun addPasskey() = launchWork {
-        passkey.prepare(api.origin)
-        val start = withWriteRetry { api.post("/v1/passkeys/start") }
-        _state.update { it.copy(passkeyPrompt = true) }
-        val cred = passkey.create(start.getJSONObject("options"))
-        withWriteRetry {
-            api.post(
-                "/v1/passkeys/finish",
-                JSONObject()
-                    .put("ceremony", start.getString("ceremony"))
-                    .put("credential", cred)
-                    .put("name", "Android phone"),
-            )
-        }
-        refreshMe()
-        say("Passkey added. Confirm it on each laptop with aineb-agent approvers.")
+    fun dropStep() {
+        steps.forget()
+        showUnfinished()
     }
+
+    /** The browser tab closed. [result] is one of the codes in [AuthTabIntent]. */
+    fun tabClosed(result: Int, address: String?) = launchWork {
+        val step = withContextIo { steps.current() } ?: return@launchWork stepIsOver()
+        when (result) {
+            AuthTabIntent.RESULT_OK -> {
+                val signed = withContextIo { steps.returned(step, address) } ?: throw PasskeyException(PasskeyMessages.CANCELLED)
+                carryOut(signed)
+            }
+            AuthTabIntent.RESULT_CANCELED -> throw PasskeyException(PasskeyMessages.CANCELLED)
+            AuthTabIntent.RESULT_VERIFICATION_FAILED -> endStep(PasskeyMessages.notVerified(step.origin))
+            AuthTabIntent.RESULT_VERIFICATION_TIMED_OUT -> endStep(PasskeyMessages.notVerifiedInTime(step.origin))
+            else -> endStep(PasskeyMessages.unclear(step.origin))
+        }
+    }
+
+    /** The browser was removed or turned off since the step began. */
+    fun tabNotOpened() = say(PasskeyMessages.noBrowser(api.origin), true)
+
+    fun browser(): String? = phone.browser()
 
     fun logout() = launchWork {
         try {
@@ -318,22 +297,95 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         } catch (_: Exception) {
         }
         store.cookies.clear()
+        dropStep()
         stopPoll()
         _state.update { it.copy(me = null, approvals = null, undo = null, tab = Tab.Approvals) }
         say("Signed out.")
     }
 
-    private suspend fun signInWithPasskey(email: String) {
-        passkey.prepare(api.origin)
-        val start = withContextIo { api.post("/v1/login/start", JSONObject().put("email", email)) }
-        _state.update { it.copy(passkeyPrompt = true) }
-        val cred = passkey.get(start.getJSONObject("options"))
-        withContextIo {
-            api.post(
-                "/v1/login/finish",
-                JSONObject().put("ceremony", start.getString("ceremony")).put("credential", cred),
-            )
+    private suspend fun begin(purpose: Purpose, fields: JSONObject = JSONObject(), next: Purpose? = null) {
+        val step = withContextIo { steps.start(purpose, fields, next) }
+        tabs.send(step)
+    }
+
+    /** The cloud adds a passkey only shortly after a sign-in, so that may have to come first. */
+    private suspend fun beginAddPasskey() {
+        try {
+            begin(Purpose.AddPasskey, JSONObject().put("name", PASSKEY_NAME))
+        } catch (e: CloudException) {
+            signInFirst(e, Purpose.AddPasskey)
         }
+    }
+
+    private suspend fun signInFirst(e: CloudException, next: Purpose) {
+        val me = _state.value.me
+        if (!e.signInAgain || me == null) throw e
+        begin(Purpose.SignIn, JSONObject().put("email", me.email), next)
+    }
+
+    private suspend fun carryOut(step: PasskeyStep) {
+        // the check that began when the app started knows nothing of the session that these steps bring
+        if (step.purpose in BRING_A_SESSION) sessionCheck?.cancel()
+        val answer = try {
+            withContextIo { steps.finish(step) }
+        } catch (e: Exception) {
+            if (step.purpose in BRING_A_SESSION && _state.value.me == null) refreshSession()
+            if (e is CloudException && step.purpose == Purpose.AddPasskey) return signInFirst(e, Purpose.AddPasskey)
+            throw e
+        }
+        when (step.purpose) {
+            Purpose.SignIn -> {
+                refreshMe()
+                if (step.next == Purpose.AddPasskey) beginAddPasskey() else say("Signed in.")
+            }
+            Purpose.SignUp -> {
+                val codes = answer.optJSONArray("recovery_codes")?.strings().orEmpty()
+                _state.update { it.copy(authStep = AuthStep.SignIn, recoveryCodes = codes, tab = Tab.Account) }
+                refreshMe()
+                say("Account created. Save the recovery codes.")
+            }
+            Purpose.Recover -> {
+                _state.update { it.copy(authStep = AuthStep.SignIn) }
+                refreshMe()
+                say("You are back in with a new passkey. Confirm it on each laptop with aineb-agent approvers.")
+            }
+            Purpose.AddPasskey -> {
+                refreshMe()
+                say("Passkey added. Confirm it on each laptop with aineb-agent approvers.")
+            }
+            Purpose.Approve -> {
+                say("Approved. The agent goes ahead.")
+                loadPhone()
+            }
+            Purpose.PutBack -> {
+                _state.update { it.copy(picked = emptySet()) }
+                if (answer.bool("ok")) say("Asked the laptop to put the files back.")
+                else say("Asked for some of the files. The others: ${answer.str("error")}", true)
+                loadPhone()
+            }
+            Purpose.KillOff -> {
+                say("Agents may run again on all your laptops.")
+                loadPhone()
+            }
+        }
+    }
+
+    /** Shows the unfinished step, if there is one, for as long as it lasts. */
+    private fun showUnfinished() {
+        val step = steps.current()
+        stepEnds?.cancel()
+        _state.update { it.copy(unfinished = step?.purpose) }
+        if (step != null) stepEnds = viewModelScope.launch {
+            delay(step.expiresAt - System.currentTimeMillis())
+            _state.update { it.copy(unfinished = null) }
+        }
+    }
+
+    private fun stepIsOver() = endStep(PasskeyMessages.TOO_LATE)
+
+    private fun endStep(why: String) {
+        steps.forget()
+        throw PasskeyException(why)
     }
 
     private suspend fun refreshMe() {
@@ -395,23 +447,13 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             _state.update { it.copy(busy = true, message = null) }
             try {
                 block()
+            } catch (e: IOException) {
+                say("Costorah could not be reached at ${api.origin}. Check your connection and try again.", true)
             } catch (e: Exception) {
                 say(e.message ?: "Something went wrong", true)
             } finally {
-                _state.update { it.copy(busy = false, passkeyPrompt = false) }
-            }
-        }
-    }
-
-    private suspend fun withWriteRetry(block: () -> JSONObject): JSONObject {
-        return try {
-            withContextIo(block)
-        } catch (e: CloudException) {
-            if (e.signInAgain && _state.value.me != null) {
-                signInWithPasskey(_state.value.me!!.email)
-                withContextIo(block)
-            } else {
-                throw e
+                showUnfinished()
+                _state.update { it.copy(busy = false) }
             }
         }
     }
@@ -420,5 +462,10 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     private fun say(text: String, error: Boolean = false) {
         _state.update { it.copy(message = text, messageError = error) }
+    }
+
+    private companion object {
+        const val PASSKEY_NAME = "Android phone"
+        val BRING_A_SESSION = setOf(Purpose.SignIn, Purpose.SignUp, Purpose.Recover)
     }
 }

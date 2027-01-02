@@ -2,7 +2,7 @@
 
 Native phone app for Costorah Personal. It talks to the same cloud HTTP API as the web app at `/approve`: passkey sign-in, waiting approvals, deleted-file undo, and the remote kill switch.
 
-**Passkeys are expected to fail in this app today**, so you cannot sign in with it yet, and every other screen is behind sign-in. See [Passkeys do not work yet](#passkeys-do-not-work-yet). Until that is fixed, use `/approve` in the phone's browser.
+**You cannot sign in with this app yet.** Passkeys need a cloud that is updated and set up for the app, and an app signed with a key that the cloud lists. Neither exists today, and the app has never run on a phone. See [Passkeys](#passkeys). Until then, use `/approve` in the phone's browser.
 
 Default cloud origin: `https://app.costorah.com`. You can point the app at another origin on the sign-in screen or under Account.
 
@@ -16,13 +16,13 @@ This project lives in `apps/android` only. It does not change the Rust crates.
 - Turn the kill switch on (asks for confirmation first, no passkey) and off (passkey required)
 - Show the signed-in account, passkeys, and laptops; add a passkey; sign out
 
-Approving, putting files back, and turning agents back on always ask for a passkey. There is no path that skips it: when the passkey check cannot run or does not finish, the app shows why and does nothing else.
+Approving, putting files back, and turning agents back on always ask for a passkey. There is no path that skips it: when the passkey step cannot run or does not finish, the app shows why and does nothing else.
 
 Keep deleted is local to this phone, the same as the web app.
 
 ## Open and build
 
-1. Install [Android Studio](https://developer.android.com/studio) with Android SDK 35 and JDK 17 or newer.
+1. Install [Android Studio](https://developer.android.com/studio) with Android SDK 36 and JDK 17 or newer.
 2. Open the `apps/android` folder in Android Studio (File → Open). Let Gradle sync.
 3. Or from a terminal, with `ANDROID_HOME` pointing at the SDK:
 
@@ -51,10 +51,11 @@ The first test run downloads Robolectric's Android jars from Maven Central (abou
 
 ### What has been tested
 
-- Unit tests: challenge hashes, origin rules for each build type, dropping a saved http origin, what happens when a passkey ceremony fails or never answers, and the "Stop all agents now" confirmation (Compose on Robolectric, not a device).
+- Unit tests (Robolectric, not a device): the passkey steps with a stand-in for the cloud and the browser, the ways a step can fail, the app being closed while the tab is open, origin rules for each build type, dropping a saved http origin, and the "Stop all agents now" confirmation.
+- By hand, on a computer: the app's view model ran every passkey step against a real local cloud. The cloud's page was open in desktop Chrome with a virtual passkey, and a real `aineb-agent` checked the signatures. The test program carried the addresses between the app and Chrome, which is the Auth Tab's job on a phone.
 - Debug and release builds compile, and lint runs on both.
 
-Not tested: the app has never been installed on a phone or emulator. No passkey ceremony, no sign-in, and no request to a real cloud has been run from it.
+Not tested: the app has never been installed on a phone or emulator. So the Auth Tab itself, the browser's check that the app belongs to the cloud, and the screens on a device have never been tried.
 
 ## Point the app at a cloud origin
 
@@ -64,6 +65,8 @@ On first launch the origin field defaults to `https://app.costorah.com`.
 - Local cloud, debug builds only: `http://localhost:<port>`. The cloud itself accepts a plain http origin only for `localhost` and `127.0.0.1`, so forward the port to the phone with `adb reverse tcp:<port> tcp:<port>`, and use the same origin the cloud is configured with.
 
 Release builds refuse plain http. The origin field shows a message when you enter an http address, and `network_security_config.xml` blocks unencrypted traffic. If an earlier build saved an http origin, a release build drops it with its session and goes back to the default. Debug builds allow http through `src/debug`.
+
+Passkeys work with a local cloud in debug builds only. The tab then returns to `com.costorah.phone.dev://return`, because an Auth Tab does not return to an http address.
 
 Changing the origin clears the saved session.
 
@@ -79,29 +82,37 @@ The app stores the session cookie (`__Host-costorah` on HTTPS, `costorah_session
 
 | Action | API |
 |---|---|
-| Sign in | `POST /v1/login/start`, passkey get, `POST /v1/login/finish` |
-| Sign up | `POST /v1/signup/email`, `/verify`, passkey create, `/finish` |
+| Every passkey step | `GET /v1/app`, `POST /v1/app/start`, the page in the browser, `POST /v1/app/finish` |
+| Codes by e-mail | `POST /v1/signup/email`, `POST /v1/recover/start` |
 | Session | `GET /v1/me`, `POST /v1/logout` |
-| Approvals | `GET /v1/approvals`, `POST /v1/approvals/{id}` `{decision, assertion}` |
-| Undo | `GET /v1/undo`, `POST /v1/undo` `{device_id, offers, asked_at, assertion}` |
-| Kill switch | `GET/POST /v1/kill` `{on, assertion?}` |
+| Approvals | `GET /v1/approvals`, `POST /v1/approvals/{id}` `{decision: "deny"}` |
+| Undo | `GET /v1/undo` |
+| Kill switch on | `POST /v1/kill` `{on: true}` |
 
-Approval, undo, and kill-off challenges are the SHA-256 values in `crates/aineb-core/src/passkey.rs`. Deny does not need a passkey.
+Signing in, signing up, recovering, adding a passkey, approving, putting files back and turning agents back on are passkey steps. The cloud makes what is signed; the app never does. Deny does not need a passkey.
 
-## Passkeys do not work yet
+## Passkeys
 
-The app asks for a passkey from a WebView loaded at `<origin>/approve`. An earlier version of this README said that gives a real passkey prompt the current API can verify. That was never tested, and it is wrong. Three things are missing:
+The cloud and the laptops accept a passkey only when it was used on the cloud's own web address. So the app opens a page of the cloud, `<origin>/app/passkey`, in a browser tab (an [Auth Tab](https://developer.chrome.com/docs/android/custom-tabs/guide-auth-tab)). You see there what you are about to approve, and use your passkey. The tab closes and hands the app a one-time code, which is worth nothing without a secret that only the app has. The protocol and its threats are in [docs/ANDROID_PASSKEYS.md](../../docs/ANDROID_PASSKEYS.md).
 
-1. **The app does not turn passkeys on.** WebView refuses WebAuthn by default (`WEB_AUTHENTICATION_SUPPORT_NONE` in [WebSettingsCompat](https://developer.android.com/reference/androidx/webkit/WebSettingsCompat)), and this app does not opt in.
-2. **Digital Asset Links.** Android lets an app use a site's passkeys only when the site lists the app. `https://app.costorah.com/.well-known/assetlinks.json` must name package `com.costorah.phone` and the SHA-256 fingerprint of the app's signing certificate, with relation `delegate_permission/common.get_login_creds`. On 2026-12-29 that address returned 404. There is no release signing key yet, so there is no fingerprint to list.
-3. **The cloud and the laptop would reject the signature.** With WebView passkeys turned on, the signed origin is `android:apk-key-hash:<base64url SHA-256 of the signing certificate>`, not the web origin ([Google's guide](https://developer.android.com/identity/passkeys/architecture)). `aineb_core::passkey::verify`, which the cloud and the laptop both use, and the cloud's sign-in check accept only the web origin.
+What has to be in place first:
 
-There are two ways forward, and the choice is not made yet:
+1. **The cloud** has the passkey page and serves `/.well-known/assetlinks.json`.
+2. **A signing key** for the app. There is none yet. Debug builds are signed with your own debug key.
+3. **The key's SHA-256 fingerprint** is in the cloud's `COSTORAH_ANDROID_CERT_SHA256`. The browser gives the result only to an app that is signed with a listed key.
+4. **On the phone**, Chrome 137 or newer, or another default browser that has Auth Tabs.
 
-- Turn on WebView passkeys, serve `assetlinks.json`, and have both the cloud and the laptop accept this app's origin.
-- Run the passkey check in a browser tab on the cloud's own site, which should keep the web origin, and hand the result back to the app.
+The app checks all of this before it sends a sign-up or recovery code, so that an invite is not lost.
 
-Either one has to be tested on a real device before this section can go.
+| What happens | What the app does |
+|---|---|
+| You close the tab or tap Cancel on the page | says that nothing was changed. The step can be continued for up to 5 minutes |
+| The step takes too long | says so; start again |
+| No browser with Auth Tabs | says which browser is needed. The app does not fall back to an ordinary Custom Tab, because its result would come as a link, which another app could open or send |
+| Android closes the app while the tab is open | the step is saved on the phone, and the result is taken up when the app is back |
+| The cloud does not have the page yet, or is not set up for the app | says so, and nothing is sent |
+| The browser cannot confirm that the app belongs to the cloud | says so, and nothing is changed |
+| No connection when the result is sent | keeps it; "Continue" sends it again. The code is valid for 2 minutes |
 
 ## Other limits
 

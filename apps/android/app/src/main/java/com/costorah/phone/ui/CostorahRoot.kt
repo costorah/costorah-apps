@@ -1,6 +1,5 @@
 package com.costorah.phone.ui
 
-import android.webkit.WebView
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -10,7 +9,6 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
@@ -48,11 +46,10 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.viewinterop.AndroidView
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.costorah.phone.data.Approval
 import com.costorah.phone.data.UndoFile
-import com.costorah.phone.passkey.OriginPasskey
+import com.costorah.phone.passkey.Purpose
 import com.costorah.phone.ui.theme.Lime
 import com.costorah.phone.ui.theme.Paper
 import java.text.DateFormat
@@ -122,7 +119,12 @@ fun CostorahRoot(vm: AppViewModel) {
                 },
                 snackbarHost = { SnackbarHost(snack) },
             ) { pad ->
-                Box(Modifier.padding(pad).fillMaxSize()) {
+                Column(Modifier.padding(pad).fillMaxSize()) {
+                    state.unfinished?.let {
+                        Box(Modifier.padding(start = 16.dp, end = 16.dp, top = 16.dp)) {
+                            UnfinishedStepCard(it, state.busy, vm::continueStep, vm::dropStep)
+                        }
+                    }
                     when (state.tab) {
                         Tab.Approvals -> ApprovalsScreen(state, vm)
                         Tab.Undo -> UndoScreen(state, vm)
@@ -135,40 +137,19 @@ fun CostorahRoot(vm: AppViewModel) {
         if (state.me == null) {
             SnackbarHost(snack, Modifier.align(Alignment.BottomCenter).padding(16.dp))
         }
-        PasskeyHost(vm, visible = state.passkeyPrompt)
     }
 }
 
+/** A passkey step that was closed or cancelled in the browser and can still be taken up again. */
 @Composable
-private fun PasskeyHost(vm: AppViewModel, visible: Boolean) {
-    // Creating a WebView crashes when the phone has none; without a view the ceremony reports it instead.
-    if (remember { WebView.getCurrentWebViewPackage() } == null) return
-    Box(
-        Modifier
-            .fillMaxSize()
-            .then(if (visible) Modifier else Modifier.size(1.dp)),
-        contentAlignment = Alignment.Center,
-    ) {
-        AndroidView(
-            modifier = if (visible) Modifier.fillMaxSize() else Modifier.size(1.dp),
-            factory = { context ->
-                WebView(context).also { view ->
-                    OriginPasskey.configure(view, vm.passkey)
-                    vm.passkey.attach(view)
-                }
-            },
-            update = { view -> vm.passkey.attach(view) },
-            onRelease = { view ->
-                vm.passkey.detach(view)
-                view.destroy()
-            },
-        )
-        if (visible) {
-            Card(Modifier.padding(24.dp)) {
-                Text(
-                    "Confirm with your passkey. Costorah never asks for a password.",
-                    Modifier.padding(20.dp),
-                )
+fun UnfinishedStepCard(purpose: Purpose, busy: Boolean, onContinue: () -> Unit, onDrop: () -> Unit) {
+    Card(Modifier.fillMaxWidth()) {
+        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text(purpose.label, fontWeight = FontWeight.Medium)
+            Text("The passkey step in your browser is not finished. It ends by itself after a few minutes.")
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Button(onClick = onContinue, enabled = !busy) { Text("Continue") }
+                OutlinedButton(onClick = onDrop, enabled = !busy) { Text("Cancel") }
             }
         }
     }
@@ -187,7 +168,8 @@ private fun SignInScreen(state: UiState, vm: AppViewModel) {
         Text("Costorah Personal", style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.SemiBold)
         Text("Agent guard for your laptop", color = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.7f))
         Text("Sign in", style = MaterialTheme.typography.headlineSmall)
-        Text("Use the passkey on this phone. Costorah never asks for a password.")
+        Text("Use the passkey on this phone. Your browser opens for it. Costorah never asks for a password.")
+        state.unfinished?.let { UnfinishedStepCard(it, state.busy, vm::continueStep, vm::dropStep) }
 
         OutlinedTextField(
             value = state.originDraft,

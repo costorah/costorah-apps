@@ -19,10 +19,11 @@ class CloudException(message: String, val status: Int, val signInAgain: Boolean 
 class CloudApi(
     origin: String,
     private val cookies: CookieStore,
+    http: OkHttpClient = OkHttpClient(),
 ) {
     val origin: String = normalizeOrigin(origin)
     private val jsonType = "application/json; charset=utf-8".toMediaType()
-    private val client = OkHttpClient.Builder()
+    private val client = http.newBuilder()
         .cookieJar(cookies)
         .connectTimeout(20, TimeUnit.SECONDS)
         .readTimeout(30, TimeUnit.SECONDS)
