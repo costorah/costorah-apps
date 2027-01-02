@@ -1,10 +1,10 @@
 # Costorah for Android
 
-Native phone app for Costorah Personal. It talks to the same cloud HTTP API as the web app at `/approve`: passkey sign-in, waiting approvals, deleted-file undo, and the remote kill switch.
+Native phone app for Costorah Personal. Sign in, get an alert when a laptop needs a decision, then approve or deny. Approving still needs a passkey.
 
 **You cannot sign in with this app yet.** Passkeys need a cloud that is updated and set up for the app, and an app signed with a key that the cloud lists. Neither exists today, and the app has never run on a phone. See [Passkeys](#passkeys). Until then, use `/approve` in the phone's browser.
 
-Default cloud origin: `https://app.costorah.com`. You can point the app at another origin on the sign-in screen or under Account.
+The app talks to `https://app.costorah.com`. A normal user does not type a cloud address.
 
 This project lives in `apps/android` only. It does not change the Rust crates.
 
@@ -15,6 +15,8 @@ This project lives in `apps/android` only. It does not change the Rust crates.
 - Show deleted files; **Put back with passkey** or **Keep deleted**; pick files on the Undo tab
 - Turn the kill switch on (asks for confirmation first, no passkey) and off (passkey required)
 - Show the signed-in account, passkeys, and laptops; add a passkey; sign out
+- While the app is open, check for waiting requests every few seconds
+- When Firebase is set up and the cloud can send phone alerts, show a lock-screen notification: "Your laptop needs a decision." Tapping it opens Approvals. The notification does not approve anything.
 
 Approving, putting files back, and turning agents back on always ask for a passkey. There is no path that skips it: when the passkey step cannot run or does not finish, the app shows why and does nothing else.
 
@@ -49,32 +51,46 @@ Unit tests and lint:
 
 The first test run downloads Robolectric's Android jars from Maven Central (about 350 MB).
 
+The app builds without a Firebase project file. Lock-screen alerts stay off until that file is added. See [Lock-screen alerts](#lock-screen-alerts).
+
 ### What has been tested
 
-- Unit tests (Robolectric, not a device): the passkey steps with a stand-in for the cloud and the browser, the ways a step can fail, the app being closed while the tab is open, origin rules for each build type, dropping a saved http origin, and the "Stop all agents now" confirmation.
+- Unit tests (Robolectric, not a device): the passkey steps with a stand-in for the cloud and the browser, the ways a step can fail, the app being closed while the tab is open, origin rules for each build type, dropping a saved http origin, dropping a saved origin that is not the default in a release-style build, the "Stop all agents now" confirmation, and ignoring a cloud that does not yet have the phone-alert routes.
 - By hand, on a computer: the app's view model ran every passkey step against a real local cloud. The cloud's page was open in desktop Chrome with a virtual passkey, and a real `aineb-agent` checked the signatures. The test program carried the addresses between the app and Chrome, which is the Auth Tab's job on a phone.
 - Debug and release builds compile, and lint runs on both.
 
-Not tested: the app has never been installed on a phone or emulator. So the Auth Tab itself, the browser's check that the app belongs to the cloud, and the screens on a device have never been tried.
+Not tested: the app has never been installed on a phone or emulator. So the Auth Tab itself, the browser's check that the app belongs to the cloud, the screens on a device, and a real lock-screen notification have never been tried.
 
-## Point the app at a cloud origin
+## Cloud address
 
-On first launch the origin field defaults to `https://app.costorah.com`.
+The app uses `https://app.costorah.com`. Release builds have no cloud-address field on sign-in or Account. If an earlier install saved a different address, a release build drops it with its session and goes back to the default, the same way it drops a saved address this build refuses.
 
-- Production: `https://app.costorah.com`
-- Local cloud, debug builds only: `http://localhost:<port>`. The cloud itself accepts a plain http origin only for `localhost` and `127.0.0.1`, so forward the port to the phone with `adb reverse tcp:<port> tcp:<port>`, and use the same origin the cloud is configured with.
-
-Release builds refuse plain http. The origin field shows a message when you enter an http address, and `network_security_config.xml` blocks unencrypted traffic. If an earlier build saved an http origin, a release build drops it with its session and goes back to the default. Debug builds allow http through `src/debug`.
-
-Passkeys work with a local cloud in debug builds only. The tab then returns to `com.costorah.phone.dev://return`, because an Auth Tab does not return to an http address.
-
-Changing the origin clears the saved session.
+Release builds refuse plain http. `network_security_config.xml` blocks unencrypted traffic. Debug builds allow http through `src/debug`.
 
 The laptop must use the same cloud:
 
 ```sh
 aineb-agent login --server https://app.costorah.com
 ```
+
+### Debug builds
+
+A debug build can point at a test server. The control is under **Developer: cloud address**, at the bottom of sign-in and Account, not at the top of the sign-in screen. Local cloud: `http://localhost:<port>`. The cloud itself accepts a plain http origin only for `localhost` and `127.0.0.1`, so forward the port to the phone with `adb reverse tcp:<port> tcp:<port>`, and use the same origin the cloud is configured with.
+
+Passkeys work with a local cloud in debug builds only. The tab then returns to `com.costorah.phone.dev://return`, because an Auth Tab does not return to an http address.
+
+Changing the origin clears the saved session.
+
+## Lock-screen alerts
+
+While the app is open it still checks for waiting requests every few seconds. A signed-in phone can also show a notification when the app is in the background, but only after two things that are not in this tree yet:
+
+1. Add a Firebase project file named `google-services.json` next to `app/build.gradle.kts`. Do not invent one. This repository does not include it.
+2. Deploy the cloud update that accepts `POST /v1/push/device` and `DELETE /v1/push/device`. Until that cloud is live, those calls get a 404. The app ignores that, keeps working, and keeps checking while it is open.
+
+Without `google-services.json` the app still builds, skips registering for push, and still checks while it is open.
+
+When those are in place: after sign-in the app asks, in plain language, to show notifications. It registers the phone with the cloud, and registers again if Firebase refreshes the token. Sign-out unregisters the token. The notification text is always "Your laptop needs a decision." It does not show laptop file names or request details. Tapping it opens Approvals. Approve and Deny still happen only inside the app, and Approve still needs a passkey.
 
 ## How the client uses the current API
 
@@ -88,6 +104,7 @@ The app stores the session cookie (`__Host-costorah` on HTTPS, `costorah_session
 | Approvals | `GET /v1/approvals`, `POST /v1/approvals/{id}` `{decision: "deny"}` |
 | Undo | `GET /v1/undo` |
 | Kill switch on | `POST /v1/kill` `{on: true}` |
+| Phone alerts | `POST /v1/push/device` `{platform: "fcm", token}`, `DELETE /v1/push/device` `{token}` |
 
 Signing in, signing up, recovering, adding a passkey, approving, putting files back and turning agents back on are passkey steps. The cloud makes what is signed; the app never does. Deny does not need a passkey.
 
@@ -115,7 +132,5 @@ The app checks all of this before it sends a sign-up or recovery code, so that a
 | No connection when the result is sent | keeps it; "Continue" sends it again. The code is valid for 2 minutes |
 
 ## Other limits
-
-Push notifications are not in this build. The current cloud delivers alerts with Web Push to the browser service worker (`/v1/push/subscribe`). A store app would need FCM (and APNs on iOS) plus a cloud change. The app polls `/v1/approvals` and `/v1/undo` every few seconds while it is open, the same interval as the web app.
 
 Creating a passkey on this phone still needs confirming on each laptop (`aineb-agent approvers`) before that laptop will accept approvals from it.

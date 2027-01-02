@@ -1,5 +1,9 @@
 package com.costorah.phone.ui
 
+import android.Manifest
+import android.os.Build
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -16,6 +20,7 @@ import androidx.compose.material.icons.outlined.Inbox
 import androidx.compose.material.icons.outlined.Person
 import androidx.compose.material.icons.outlined.Shield
 import androidx.compose.material.icons.automirrored.outlined.Undo
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Badge
 import androidx.compose.material3.BadgedBox
 import androidx.compose.material3.Button
@@ -40,13 +45,16 @@ import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.costorah.phone.BuildConfig
 import com.costorah.phone.data.Approval
 import com.costorah.phone.data.UndoFile
 import com.costorah.phone.passkey.Purpose
@@ -60,10 +68,29 @@ import java.util.Date
 fun CostorahRoot(vm: AppViewModel) {
     val state by vm.state.collectAsStateWithLifecycle()
     val snack = remember { SnackbarHostState() }
+    val notifyPermission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { }
     LaunchedEffect(state.message) {
         val msg = state.message ?: return@LaunchedEffect
         snack.showSnackbar(msg, duration = if (state.messageError) SnackbarDuration.Long else SnackbarDuration.Short)
         vm.clearMessage()
+    }
+    if (state.askNotify) {
+        AlertDialog(
+            onDismissRequest = vm::skipNotifyPrompt,
+            title = { Text("Alerts when your laptop needs you") },
+            text = {
+                Text("Costorah can tell you on this phone when your laptop needs a decision, even if the app is closed. Approving still happens only inside the app, with your passkey.")
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    vm.acceptNotifyPrompt()
+                    if (Build.VERSION.SDK_INT >= 33) notifyPermission.launch(Manifest.permission.POST_NOTIFICATIONS)
+                }) { Text("Allow") }
+            },
+            dismissButton = {
+                TextButton(onClick = vm::skipNotifyPrompt) { Text("Not now") }
+            },
+        )
     }
 
     Box(Modifier.fillMaxSize()) {
@@ -171,15 +198,6 @@ private fun SignInScreen(state: UiState, vm: AppViewModel) {
         Text("Use the passkey on this phone. Your browser opens for it. Costorah never asks for a password.")
         state.unfinished?.let { UnfinishedStepCard(it, state.busy, vm::continueStep, vm::dropStep) }
 
-        OutlinedTextField(
-            value = state.originDraft,
-            onValueChange = vm::setOriginDraft,
-            label = { Text("Cloud origin") },
-            modifier = Modifier.fillMaxWidth(),
-            singleLine = true,
-        )
-        OutlinedButton(onClick = vm::applyOrigin, enabled = !state.busy) { Text("Use this origin") }
-
         when (state.authStep) {
             AuthStep.SignIn -> {
                 OutlinedTextField(
@@ -242,6 +260,27 @@ private fun SignInScreen(state: UiState, vm: AppViewModel) {
             "Your prompts, files and logs stay on your laptop. The account holds your e-mail, passkeys, laptop names, short approval summaries, and names of deleted files you can put back.",
             style = MaterialTheme.typography.bodySmall,
         )
+        DeveloperOrigin(state, vm, signedIn = false)
+    }
+}
+
+@Composable
+private fun DeveloperOrigin(state: UiState, vm: AppViewModel, signedIn: Boolean) {
+    if (!BuildConfig.SHOW_ORIGIN) return
+    var open by remember { mutableStateOf(false) }
+    TextButton(onClick = { open = !open }) {
+        Text(if (open) "Hide developer cloud address" else "Developer: cloud address")
+    }
+    if (!open) return
+    OutlinedTextField(
+        value = state.originDraft,
+        onValueChange = vm::setOriginDraft,
+        label = { Text("Cloud origin") },
+        modifier = Modifier.fillMaxWidth(),
+        singleLine = true,
+    )
+    OutlinedButton(onClick = vm::applyOrigin, enabled = !state.busy) {
+        Text(if (signedIn) "Save origin and sign out" else "Use this origin")
     }
 }
 
@@ -439,9 +478,6 @@ private fun AccountScreen(state: UiState, vm: AppViewModel) {
                 }
             }
         }
-        Text("Cloud origin", fontWeight = FontWeight.Medium)
-        OutlinedTextField(state.originDraft, vm::setOriginDraft, modifier = Modifier.fillMaxWidth(), singleLine = true)
-        OutlinedButton(onClick = vm::applyOrigin) { Text("Save origin and sign out") }
         Text("Passkeys", fontWeight = FontWeight.Medium)
         me.passkeys.forEach { p ->
             Card(Modifier.fillMaxWidth()) {
@@ -468,6 +504,7 @@ private fun AccountScreen(state: UiState, vm: AppViewModel) {
             style = MaterialTheme.typography.bodySmall,
         )
         OutlinedButton(onClick = vm::logout) { Text("Sign out") }
+        DeveloperOrigin(state, vm, signedIn = true)
     }
 }
 

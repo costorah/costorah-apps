@@ -7,7 +7,11 @@ import com.costorah.phone.passkey.PasskeyStep
 import org.json.JSONArray
 import org.json.JSONObject
 
-class LocalStore(context: Context, allowHttp: Boolean = BuildConfig.ALLOW_HTTP) {
+class LocalStore(
+    context: Context,
+    allowHttp: Boolean = BuildConfig.ALLOW_HTTP,
+    allowCustomOrigin: Boolean = customOriginForTests ?: BuildConfig.SHOW_ORIGIN,
+) {
     private val prefs = context.getSharedPreferences("costorah", Context.MODE_PRIVATE)
     val cookies = CookieStore(prefs)
 
@@ -16,10 +20,14 @@ class LocalStore(context: Context, allowHttp: Boolean = BuildConfig.ALLOW_HTTP) 
 
     init {
         val saved = prefs.getString(ORIGIN, null)
-        val refused = saved != null && runCatching { CloudApi.normalizeOrigin(saved, allowHttp) }.isFailure
+        val normalized = saved?.let { runCatching { CloudApi.normalizeOrigin(it, allowHttp) }.getOrNull() }
+        val refused = saved != null && (
+            normalized == null ||
+                (!allowCustomOrigin && normalized != CloudApi.DEFAULT_ORIGIN)
+            )
         refusedOrigin = if (refused) saved else null
         if (refused) {
-            prefs.edit().remove(ORIGIN).apply()
+            prefs.edit().remove(ORIGIN).remove(PUSH_TOKEN).apply()
             cookies.clear()
         }
     }
@@ -34,6 +42,18 @@ class LocalStore(context: Context, allowHttp: Boolean = BuildConfig.ALLOW_HTTP) 
         get() = prefs.getString(EMAIL, "") ?: ""
         set(value) {
             prefs.edit().putString(EMAIL, value).apply()
+        }
+
+    var pushToken: String?
+        get() = prefs.getString(PUSH_TOKEN, null)
+        set(value) {
+            prefs.edit().putString(PUSH_TOKEN, value).apply()
+        }
+
+    var askedNotifyPermission: Boolean
+        get() = prefs.getBoolean(ASKED_NOTIFY, false)
+        set(value) {
+            prefs.edit().putBoolean(ASKED_NOTIFY, value).apply()
         }
 
     /** Written at once: Android may close the app as soon as the browser tab is in front of it. */
@@ -63,10 +83,16 @@ class LocalStore(context: Context, allowHttp: Boolean = BuildConfig.ALLOW_HTTP) 
     }
 
     companion object {
+        /** Lets a unit test keep a stand-in cloud address. The app never sets this. */
+        @Volatile
+        var customOriginForTests: Boolean? = null
+
         private const val ORIGIN = "origin"
         private const val EMAIL = "email"
         private const val STEP = "passkey-step"
         private const val KEPT = "undo-kept"
         private const val SEEN = "undo-seen"
+        private const val PUSH_TOKEN = "push-token"
+        private const val ASKED_NOTIFY = "asked-notify"
     }
 }

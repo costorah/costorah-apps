@@ -25,6 +25,8 @@ import com.costorah.phone.passkey.PasskeyStep
 import com.costorah.phone.passkey.PasskeySteps
 import com.costorah.phone.passkey.Phone
 import com.costorah.phone.passkey.Purpose
+import com.costorah.phone.push.Push
+import com.costorah.phone.push.PushRegistration
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -70,6 +72,8 @@ data class UiState(
     /** A passkey step that was started and can still be continued. */
     val unfinished: Purpose? = null,
     val recoveryCodes: List<String> = emptyList(),
+    /** After sign-in, ask in plain language before the Android notification prompt. */
+    val askNotify: Boolean = false,
 )
 
 class AppViewModel @JvmOverloads constructor(
@@ -99,8 +103,13 @@ class AppViewModel @JvmOverloads constructor(
     val openTab = tabs.receiveAsFlow()
 
     init {
-        store.refusedOrigin?.let {
-            say("The saved cloud origin $it does not use https, so the app is back on ${store.origin}.", true)
+        store.refusedOrigin?.let { saved ->
+            val text = if (runCatching { CloudApi.normalizeOrigin(saved) }.isFailure) {
+                "The saved cloud origin $saved does not use https, so the app is back on ${store.origin}."
+            } else {
+                "The saved cloud origin $saved is not the default, so the app is back on ${store.origin}."
+            }
+            say(text, true)
         }
         // Android may have closed the app while the browser tab was open
         showUnfinished()
@@ -126,13 +135,14 @@ class AppViewModel @JvmOverloads constructor(
         viewModelScope.launch {
             try {
                 val next = CloudApi.normalizeOrigin(_state.value.originDraft)
+                withContextIo { PushRegistration.unregister(api, store) }
                 store.origin = next
                 store.cookies.clear()
                 api = CloudApi(next, store.cookies, http)
                 dropStep()
                 steps = PasskeySteps(api, store, phone)
                 stopPoll()
-                _state.update { it.copy(origin = next, originDraft = next, me = null, approvals = null, undo = null) }
+                _state.update { it.copy(origin = next, originDraft = next, me = null, approvals = null, undo = null, askNotify = false) }
                 say("Cloud origin set to $next")
                 loadSignupMode()
             } catch (e: Exception) {
@@ -147,8 +157,7 @@ class AppViewModel @JvmOverloads constructor(
                 val me = withContext(Dispatchers.IO) { parseAccount(api.get("/v1/me")) }
                 _state.update { it.copy(me = me, email = me.email) }
                 store.email = me.email
-                startPoll()
-                loadPhone()
+                signedInReady()
             } catch (e: CancellationException) {
                 throw e
             } catch (_: Exception) {
@@ -292,6 +301,7 @@ class AppViewModel @JvmOverloads constructor(
     fun browser(): String? = phone.browser()
 
     fun logout() = launchWork {
+        withContextIo { PushRegistration.unregister(api, store) }
         try {
             withContextIo { api.post("/v1/logout") }
         } catch (_: Exception) {
@@ -299,8 +309,23 @@ class AppViewModel @JvmOverloads constructor(
         store.cookies.clear()
         dropStep()
         stopPoll()
-        _state.update { it.copy(me = null, approvals = null, undo = null, tab = Tab.Approvals) }
+        _state.update { it.copy(me = null, approvals = null, undo = null, tab = Tab.Approvals, askNotify = false) }
         say("Signed out.")
+    }
+
+    fun openApprovalsFromNotification() {
+        _state.update { it.copy(tab = Tab.Approvals) }
+        loadPhone()
+    }
+
+    fun acceptNotifyPrompt() {
+        store.askedNotifyPermission = true
+        _state.update { it.copy(askNotify = false) }
+    }
+
+    fun skipNotifyPrompt() {
+        store.askedNotifyPermission = true
+        _state.update { it.copy(askNotify = false) }
     }
 
     private suspend fun begin(purpose: Purpose, fields: JSONObject = JSONObject(), next: Purpose? = null) {
@@ -392,8 +417,20 @@ class AppViewModel @JvmOverloads constructor(
         val me = withContextIo { parseAccount(api.get("/v1/me")) }
         store.email = me.email
         _state.update { it.copy(me = me, email = me.email) }
+        signedInReady()
+    }
+
+    private fun signedInReady() {
         startPoll()
         loadPhone()
+        maybeAskNotify()
+        viewModelScope.launch(Dispatchers.IO) { Push.sync(getApplication(), api, store) }
+    }
+
+    private fun maybeAskNotify() {
+        if (!Push.needsPermissionPrompt(getApplication())) return
+        if (store.askedNotifyPermission) return
+        _state.update { it.copy(askNotify = true) }
     }
 
     private fun loadSignupMode() {
@@ -419,8 +456,9 @@ class AppViewModel @JvmOverloads constructor(
             } catch (e: CloudException) {
                 if (e.status == 401) {
                     store.cookies.clear()
+                    store.pushToken = null
                     stopPoll()
-                    _state.update { it.copy(me = null) }
+                    _state.update { it.copy(me = null, askNotify = false) }
                 }
             } catch (_: Exception) {
             }

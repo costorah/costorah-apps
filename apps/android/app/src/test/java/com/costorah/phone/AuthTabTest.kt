@@ -24,10 +24,12 @@ import com.costorah.phone.passkey.AuthTab
 import com.costorah.phone.passkey.PasskeyStep
 import com.costorah.phone.passkey.Purpose
 import com.costorah.phone.ui.AppViewModel
+import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
+import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.Robolectric
@@ -41,6 +43,16 @@ import org.robolectric.annotation.Config
 class AuthTabTest {
     private val app: Application = RuntimeEnvironment.getApplication()
     private val packages = shadowOf(app.packageManager)
+
+    @Before
+    fun keepStandInOrigin() {
+        LocalStore.customOriginForTests = true
+    }
+
+    @After
+    fun forgetStandInOrigin() {
+        LocalStore.customOriginForTests = null
+    }
 
     private fun install(name: String, authTab: Boolean, default: Boolean = false) {
         val service = ComponentName(name, "$name.Tabs")
